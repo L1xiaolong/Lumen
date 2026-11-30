@@ -67,9 +67,28 @@ jobs:
       - name: Application tests (macOS)
         if: runner.os == 'macOS'
         run: ctest --test-dir build/macos-preset-debug --output-on-failure --no-tests=error
+      - name: Install QML analysis tool (macOS)
+        if: runner.os == 'macOS'
+        id: qml_lint_qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          # Qt 6.9's qmllint is killed while analyzing the browser QML on the hosted runner.
+          version: '6.11.1'
+          archives: 'qtbase qtdeclarative'
+          dir: '${{ runner.temp }}/qml-lint'
+          set-env: false
+          setup-python: false
+          cache: true
       - name: QML static analysis (macOS)
         if: runner.os == 'macOS'
-        run: cmake --build --preset macos-debug --target LumenQml_qmllint
+        working-directory: src/qml
+        env:
+          QT_LINT_ROOT: ${{ steps.qml_lint_qt.outputs.qt-root-dir }}
+        # Reuse the build's file list, generated type metadata and Qt 6.9 import paths.
+        run: >-
+          env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH
+          "$QT_LINT_ROOT/bin/qmllint"
+          "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/LumenQml.rsp"
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
