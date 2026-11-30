@@ -28,8 +28,8 @@ Menu {
 
     background: Rectangle {
         color: Theme.raisedSurface
-        radius: 8
+        radius: Theme.popupRadius
         border.color: Theme.borderStrong
-        border.width: 1
+        border.width: Theme.popupBorderWidth
     }
 }

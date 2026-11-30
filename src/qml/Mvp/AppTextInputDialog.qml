@@ -64,9 +64,9 @@ Dialog {
 
     background: Rectangle {
         color: Theme.paperWhite
-        radius: 10
-        border.color: Theme.opticalGray
-        border.width: 1
+        radius: Theme.popupRadius
+        border.color: Theme.borderStrong
+        border.width: Theme.popupBorderWidth
     }
 
     contentItem: ColumnLayout {

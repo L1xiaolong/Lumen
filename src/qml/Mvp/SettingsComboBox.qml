@@ -39,7 +39,7 @@ ComboBox {
         id: option
         required property int index
         required property var modelData
-        width: root.width - 2
+        width: root.popup.availableWidth
         height: 32
         highlighted: root.highlightedIndex === index
         contentItem: Text {
@@ -55,8 +55,8 @@ ComboBox {
     popup: Popup {
         y: root.height + 3
         width: root.width
-        implicitHeight: Math.min(contentItem.implicitHeight + 2, 210)
-        padding: 1
+        implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding, 210)
+        padding: Theme.popupBorderWidth + Theme.unit
         contentItem: ListView {
             clip: true
             implicitHeight: contentHeight
@@ -65,10 +65,10 @@ ComboBox {
             ScrollBar.vertical: ScrollBar { }
         }
         background: Rectangle {
-            radius: 6
+            radius: Theme.popupRadius
             color: Theme.raisedSurface
             border.color: Theme.borderStrong
-            ElevationShadow { radius: 6; spread: 1 }
+            border.width: Theme.popupBorderWidth
         }
     }
 }

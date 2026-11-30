@@ -58,9 +58,8 @@ ToolTip {
     }
     background: Rectangle {
         color: Theme.raisedSurface
-        radius: 6
-        border.width: 1
-        border.color: Theme.borderSubtle
-        ElevationShadow { radius: 6; spread: 1 }
+        radius: Theme.popupRadius
+        border.width: Theme.popupBorderWidth
+        border.color: Theme.borderStrong
     }
 }

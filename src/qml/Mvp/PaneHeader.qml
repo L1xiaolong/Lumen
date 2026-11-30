@@ -385,8 +385,8 @@ Rectangle {
                 background: Rectangle {
                     color: Theme.raisedSurface
                     border.color: Theme.borderStrong
-                    radius: 8
-                    ElevationShadow { radius: 8; spread: 2 }
+                    radius: Theme.popupRadius
+                    border.width: Theme.popupBorderWidth
                 }
                 enter: Transition {
                     ParallelAnimation {
@@ -508,9 +508,8 @@ Rectangle {
             background: Rectangle {
                 color: Theme.raisedSurface
                 border.color: Theme.borderStrong
-                border.width: 1
-                radius: 8
-                ElevationShadow { radius: 8; spread: 2 }
+                border.width: Theme.popupBorderWidth
+                radius: Theme.popupRadius
             }
             enter: Transition {
                 ParallelAnimation {
@@ -621,11 +620,10 @@ Rectangle {
                 if (root.controller) root.controller.setFilterText("")
             }
             background: Rectangle {
-                radius: 8
+                radius: Theme.popupRadius
                 color: Theme.raisedSurface
-                border.width: 1
+                border.width: Theme.popupBorderWidth
                 border.color: Theme.borderStrong
-                ElevationShadow { radius: 8; spread: 2 }
             }
             enter: Transition {
                 ParallelAnimation {
