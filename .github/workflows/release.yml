@@ -10,6 +10,13 @@ on:
         description: v* release tag to create or update
         required: true
         type: string
+      macos_runner:
+        description: macOS arm64 runner image
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -63,6 +70,8 @@ jobs:
     name: CI gate
     needs: validate
     uses: ./.github/workflows/build.yml
+    with:
+      macos_runner: ${{ inputs.macos_runner || 'macos-26' }}
 
   package:
     name: Package (${{ matrix.name }})
@@ -74,7 +83,7 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            os: macos-26
+            os: ${{ inputs.macos_runner || 'macos-26' }}
             asset_suffix: macos-arm64
           - name: Windows x64
             os: windows-latest
