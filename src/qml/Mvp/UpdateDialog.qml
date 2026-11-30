@@ -45,9 +45,10 @@ Dialog {
 
     Overlay.modal: Rectangle { color: Theme.overlay }
     background: Rectangle {
-        radius: 12
+        radius: Theme.popupRadius
         color: Theme.paperWhite
-        border.color: Theme.opticalGray
+        border.color: Theme.borderStrong
+        border.width: Theme.popupBorderWidth
     }
 
     contentItem: ColumnLayout {

@@ -12,8 +12,6 @@ QtObject {
     readonly property color opticalGray: darkMode ? "#2C2C32" : "#E5E5E7"
     readonly property color borderSubtle: darkMode ? "#14FFFFFF" : "#12000000"
     readonly property color borderStrong: darkMode ? "#26FFFFFF" : "#22000000"
-    readonly property color elevationShadow: darkMode ? "#4D000000" : "#16000000"
-    readonly property color elevationAmbient: darkMode ? "#2E000000" : "#0A000000"
     readonly property color softHover: darkMode ? "#28282E" : "#EEEEEF"
     readonly property color pressedSurface: darkMode ? "#303037" : "#E5E5E7"
     readonly property color graphiteInk: darkMode ? "#DDDDE2" : "#303036"
@@ -95,6 +93,8 @@ QtObject {
     readonly property int toolbarHeight: 38
     readonly property int sidebarWidth: 272
     readonly property int radius: 4
+    readonly property int popupRadius: 8
+    readonly property int popupBorderWidth: 1
     readonly property int iconSize: 20
     readonly property int touchTarget: 32
     readonly property int fast: 120

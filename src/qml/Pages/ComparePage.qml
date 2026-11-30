@@ -704,8 +704,10 @@ Item {
             anchors.topMargin: 10
             width: transientLabel.implicitWidth + 22
             height: 28
-            radius: 4
+            radius: Theme.popupRadius
             color: root.transientError ? "#E8B33B3B" : "#D91E2227"
+            border.width: Theme.popupBorderWidth
+            border.color: root.transientError ? Theme.dangerBorder : Theme.borderStrong
 
             Label {
                 id: transientLabel

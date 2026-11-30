@@ -23,6 +23,8 @@ Column {
         id: updatedNotice
         objectName: "updateInstalledNotice"
         severity: "success"
+        radius: Theme.popupRadius
+        border.width: Theme.popupBorderWidth
         text: visible ? qsTr("Updated to Lumen %1.").arg(root.settingsController.installedUpdateVersion) : ""
         visible: root.updatesVisible && !root.updatedNoticeDismissed &&
                  root.settingsController && root.settingsController.installedUpdateVersion.length > 0
@@ -39,10 +41,10 @@ Column {
         width: root.width
         height: diagnosticContent.implicitHeight + 28
         visible: root.hasDiagnostic
-        radius: 8
+        radius: Theme.popupRadius
         color: Theme.raisedSurface
         border.color: Theme.borderStrong
-        ElevationShadow { radius: 8; spread: 2 }
+        border.width: Theme.popupBorderWidth
         Column {
             id: diagnosticContent
             x: 14; y: 14
@@ -93,10 +95,10 @@ Column {
         width: root.width
         height: updateContent.implicitHeight + 28
         visible: root.hasUpdate
-        radius: 8
+        radius: Theme.popupRadius
         color: Theme.raisedSurface
         border.color: Theme.borderStrong
-        ElevationShadow { radius: 8; spread: 2 }
+        border.width: Theme.popupBorderWidth
         Column {
             id: updateContent
             x: 14; y: 14

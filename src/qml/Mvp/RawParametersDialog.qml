@@ -16,13 +16,14 @@ Dialog {
     height: parent ? Math.min(680, parent.height - 40) : 680
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    padding: 1
+    padding: Theme.popupBorderWidth
     closePolicy: Popup.CloseOnEscape
     Overlay.modal: Rectangle { color: Theme.overlay }
     background: Rectangle {
         color: Theme.paperWhite
-        radius: 8
-        border.color: Theme.opticalGray
+        radius: Theme.popupRadius
+        border.color: Theme.borderStrong
+        border.width: Theme.popupBorderWidth
     }
     function openForPath(path) {
         content.finishEditing()
@@ -48,6 +49,7 @@ Dialog {
     onClosed: { content.finishEditing(); if (controller) controller.clear() }
     contentItem: RawParametersContent {
         id: content
+        color: "transparent"
         modalParent: root.parent
         controller: root.controller
         iconPrefix: root.iconPrefix

@@ -345,10 +345,10 @@ Item {
         anchors.centerIn: parent
         width: Math.min(460, parent.width - 32)
         height: Math.max(42, messageText.contentHeight + 20)
-        radius: 6
+        radius: Theme.popupRadius
         color: Theme.raisedSurface
-        border.width: 1
-        border.color: root.imageError.length > 0 ? Theme.dangerBorder : Theme.opticalGray
+        border.width: Theme.popupBorderWidth
+        border.color: root.imageError.length > 0 ? Theme.dangerBorder : Theme.borderStrong
         Text {
             id: messageText
             anchors.centerIn: parent

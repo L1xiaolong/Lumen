@@ -30,9 +30,9 @@ Popup {
     }
     background: Rectangle {
         color: Theme.sensorWhite
-        radius: 10
+        radius: Theme.popupRadius
         border.color: Theme.borderStrong
-        ElevationShadow { radius: 10; spread: 3 }
+        border.width: Theme.popupBorderWidth
     }
 
     property int currentSection: 0
@@ -195,10 +195,11 @@ Popup {
 
     Rectangle {
         id: sidebar
-        x: 1; y: 1
+        x: Theme.popupBorderWidth
+        y: Theme.popupBorderWidth
         width: 183
-        height: parent.height - 2
-        radius: 7
+        height: parent.height - 2 * Theme.popupBorderWidth
+        radius: Theme.popupRadius - Theme.popupBorderWidth
         color: Theme.paperWhite
         Rectangle { anchors.right: parent.right; width: 8; height: parent.height; color: parent.color }
         Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.borderSubtle }
@@ -343,11 +344,11 @@ Popup {
         id: footer
         anchors.left: sidebar.right
         anchors.right: parent.right
-        anchors.rightMargin: 1
+        anchors.rightMargin: Theme.popupBorderWidth
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 1
+        anchors.bottomMargin: Theme.popupBorderWidth
         height: 56
-        color: Theme.sensorWhite
+        color: "transparent"
         Rectangle { width: parent.width; height: 1; color: Theme.borderSubtle }
         SettingsButton {
             objectName: "settingsRestoreButton"
@@ -641,7 +642,12 @@ Popup {
         focus: true
         padding: 20
         closePolicy: Popup.CloseOnEscape
-        background: Rectangle { color: Theme.paperWhite; radius: 8; border.color: Theme.opticalGray }
+        background: Rectangle {
+            color: Theme.paperWhite
+            radius: Theme.popupRadius
+            border.color: Theme.borderStrong
+            border.width: Theme.popupBorderWidth
+        }
         onClosed: {
             if (root.shortcutReturnFocus)
                 root.shortcutReturnFocus.forceActiveFocus()
