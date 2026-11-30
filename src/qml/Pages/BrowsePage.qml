@@ -75,6 +75,7 @@ Rectangle {
                                                        !trashDialog.visible &&
                                                        !transferDialog.visible &&
                                                        !directoryErrorDialog.visible &&
+                                                       !directoryAccessDialog.visible &&
                                                        !missingRecentDirectoryDialog.visible &&
                                                        !folderPicker.visible
     readonly property bool fileShortcutsEnabled: (workspaceController.hasActivePane === undefined ||
@@ -1569,8 +1570,10 @@ Rectangle {
 
     PlatformDialogs.FolderDialog {
         id: folderPicker
+        objectName: "folderPicker"
+        property QtObject targetController: null
         title: qsTr("Open folder")
-        onAccepted: root.controller.openDirectoryUrl(selectedFolder)
+        onAccepted: if (targetController) targetController.openDirectoryUrl(selectedFolder)
     }
 
     AppTextInputDialog {
@@ -1602,6 +1605,20 @@ Rectangle {
         id: directoryErrorDialog
         objectName: "directoryErrorDialog"
         parent: root
+    }
+
+    AppConfirmDialog {
+        id: directoryAccessDialog
+        objectName: "directoryAccessDialog"
+        parent: root
+        property string path: ""
+        dialogTitle: qsTr("Folder access denied")
+        message: qsTr("macOS denied access to %1. Choose this folder again to grant access. You can also enable access for Lumen in System Settings → Privacy & Security → Files & Folders.").arg(path)
+        confirmText: qsTr("Choose Folder…")
+        onConfirmed: {
+            close()
+            root.controller.chooseDirectory(path)
+        }
     }
 
     AppConfirmDialog {
@@ -1740,6 +1757,7 @@ Rectangle {
         ignoreUnknownSignals: true
 
         function onDirectorySelectionRequested(initialFolder) {
+            folderPicker.targetController = root.controller
             folderPicker.currentFolder = initialFolder
             folderPicker.open()
         }
@@ -1784,6 +1802,11 @@ Rectangle {
         function onDirectoryOpenFailed(path, message) {
             directoryErrorDialog.showConfirmation()
             directoryErrorDialog.complete(message)
+        }
+
+        function onDirectoryAccessDenied(path) {
+            directoryAccessDialog.path = path
+            directoryAccessDialog.showConfirmation()
         }
 
         function onRecentDirectoryMissing(path) {

@@ -335,6 +335,17 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     });
     QObject::connect(&appSettings, &mvpview::AppSettings::quitForUpdateRequested, mainWindow,
                      [mainWindow] { QMetaObject::invokeMethod(mainWindow, "beginApplicationExit"); });
+    QMetaObject::Connection browseFrameConnection;
+    browseFrameConnection = QObject::connect(mainWindow, &QQuickWindow::afterAnimating, mainWindow,
+        [mainWindow, &browseController, &browseFrameConnection] {
+            if (!mainWindow->property("browseReadyForRestore").toBool()) return;
+            QObject::disconnect(browseFrameConnection);
+            // The first window frame may contain only the shell. Wait for a frame containing
+            // the browser before a protected folder can trigger the macOS permission dialog.
+            QObject::connect(mainWindow, &QQuickWindow::frameSwapped, &browseController,
+                &mvpview::BrowseWorkspaceController::startDeferredInitialDirectory,
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        });
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     // A window sized to the display can be reported as maximized by AppKit.
     if (!uiTestDirectory.isEmpty() && uiTestVisibility == QWindow::Windowed)
@@ -385,22 +396,17 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
                          QSettings().setValue(QStringLiteral("window/maximized"),
                                               lastMainWindowStateWasMaximized);
                      });
-    auto firstFrameConnection = std::make_shared<QMetaObject::Connection>();
-    *firstFrameConnection = QObject::connect(mainWindow, &QQuickWindow::frameSwapped, &browseController,
-        [&browseController, &diagnosticService, firstFrameConnection] {
-            QObject::disconnect(*firstFrameConnection);
+    QObject::connect(mainWindow, &QQuickWindow::frameSwapped, &browseController,
+        [&diagnosticService] {
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
                 QStringLiteral("startup.first_frame"), mvpview::diagnostics::startupContext(), true);
-            // The user already sees the window, so the deferred folder restore owns the next
-            // milestone. Crash capture only needs to be ready for crashes after this point;
-            // spawning its helper process before the first frame would only compete with it.
-            browseController.startDeferredInitialDirectory();
+            // Launching the crash capture helper can wait until the first window frame.
             diagnosticService.startCrashCapture({});
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
                 QStringLiteral("crash_capture.started"),
                 mvpview::diagnostics::startupContext({{"status", diagnosticService.crashStatus()},
                                                       {"error", diagnosticService.error()}}), true);
-        }, Qt::QueuedConnection);
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
 
     if (!displayMode.isEmpty()) {
         const int mode = displayMode == QStringLiteral("list")

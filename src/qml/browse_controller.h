@@ -146,7 +146,7 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QModelIndex folderTreeIndex(const QString& path, const QString& branchPath = {}) const;
     Q_INVOKABLE QAbstractItemModel* folderTreeBranch(const QString& path);
     void restoreInitialDirectoryAsync(const QString& initialDirectory = {});
-    Q_INVOKABLE void chooseDirectory();
+    Q_INVOKABLE void chooseDirectory(const QString& initialFolder = {});
     Q_INVOKABLE void navigateBack();
     Q_INVOKABLE void navigateForward();
     Q_INVOKABLE void navigateUp();
@@ -230,18 +230,24 @@ class BrowseController final : public QObject {
     void transformBusyChanged();
     void transformFinished(const QString& path, const QString& error);
     void directoryOpenFailed(const QString& path, const QString& message);
+    void directoryAccessDenied(const QString& path);
+    void typedDirectoryOpenFailed(const QString& path, const QString& message);
     void recentDirectoryMissing(const QString& path);
     // The listing currently shown has been fully applied: every scanned or snapshotted batch is
     // in the model and a reconcile scan, when one is running, will merge its results from here.
     void contentSettled();
 
   private:
+    enum class DirectorySource { Navigation, Recent, TypedPath };
     void applySorting(int mode, bool descending);
     void openDirectoryInternal(const QString& path, bool addToHistory,
-                               bool pathAlreadyValidated = false,
-                               std::optional<QVector<ImageFileRecord>> preparedFiles = std::nullopt,
-                               bool fromRecents = false,
-                               std::optional<QVector<ImageFileRecord>> snapshotFiles = std::nullopt);
+                               DirectorySource source = DirectorySource::Navigation,
+                               QStringList initialSelection = {});
+    void applyDirectory(const QString& path, bool addToHistory,
+                        std::optional<QVector<ImageFileRecord>> preparedFiles = std::nullopt,
+                        std::optional<QVector<ImageFileRecord>> snapshotFiles = std::nullopt,
+                        const QStringList& initialSelection = {});
+    [[nodiscard]] static QString directoryAccessDeniedMessage(const QString& path);
     void failNetworkDirectory(bool timedOut);
     void rescanCurrentDirectory();
     void registerPendingDirectoryWatcher();
@@ -302,7 +308,7 @@ class BrowseController final : public QObject {
     // Snapshot restore state: rows stream in from the snapshot first, then one reconcile scan
     // replaces stale entries. A rescan requested mid-drain waits instead of merging against a
     // partially applied listing, which would duplicate the undrained rows.
-    DirectorySnapshotStore snapshotStore_;
+    std::shared_ptr<DirectorySnapshotStore> snapshotStore_ = std::make_shared<DirectorySnapshotStore>();
     bool snapshotReconcilePending_ = false;
     bool rescanAfterDrain_ = false;
     QString pendingWatcherDirectory_;

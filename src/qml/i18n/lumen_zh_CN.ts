@@ -116,6 +116,14 @@
 <context>
     <name>BrowseController</name>
     <message>
+        <source>macOS denied access to %1.</source>
+        <translation>macOS 拒绝访问 %1。</translation>
+    </message>
+    <message>
+        <source>Opening %1…</source>
+        <translation>正在打开 %1…</translation>
+    </message>
+    <message>
         <source>Connecting to network folder…</source>
         <translation type="vanished">正在连接网络文件夹…</translation>
     </message>
@@ -229,6 +237,18 @@
 </context>
 <context>
     <name>BrowsePage</name>
+    <message>
+        <source>Folder access denied</source>
+        <translation>无法访问文件夹</translation>
+    </message>
+    <message>
+        <source>macOS denied access to %1. Choose this folder again to grant access. You can also enable access for Lumen in System Settings → Privacy &amp; Security → Files &amp; Folders.</source>
+        <translation>macOS 拒绝访问 %1。请重新选择该文件夹以授予访问权限，也可以在「系统设置 → 隐私与安全性 → 文件与文件夹」中为 Lumen 开启访问权限。</translation>
+    </message>
+    <message>
+        <source>Choose Folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
     <message>
         <location filename="../Pages/BrowsePage.qml" line="1619"/>
         <source>Folder no longer exists</source>

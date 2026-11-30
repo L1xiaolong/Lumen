@@ -22,10 +22,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QLocale>
 #include <QPointer>
+#include <QPromise>
 #include <QSettings>
 #include <QSet>
 #include <QStandardPaths>
@@ -37,11 +39,15 @@
 #include <exception>
 #include <new>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #include <winnetwk.h>
+#elif defined(Q_OS_MACOS)
+#include <cerrno>
+#include <dirent.h>
 #endif
 
 namespace mvpview {
@@ -106,6 +112,67 @@ QString startupFallbackDirectory() {
     return QDir::homePath();
 #endif
 }
+
+#ifdef Q_OS_MACOS
+enum class DirectoryAccess { Allowed, Denied, Missing, NotDirectory, Unavailable };
+
+DirectoryAccess checkDirectoryAccess(const QString& path) {
+    // macOS-protected folders can allow metadata queries but deny listing their contents.
+    const QByteArray nativePath = QFile::encodeName(path);
+    if (DIR* directory = ::opendir(nativePath.constData())) {
+        ::closedir(directory);
+        return DirectoryScanner::isBrowsableEntry(QFileInfo(path))
+            ? DirectoryAccess::Allowed : DirectoryAccess::Unavailable;
+    } else {
+        switch (errno) {
+        case EACCES:
+        case EPERM: return DirectoryAccess::Denied;
+        case ENOENT: return DirectoryAccess::Missing;
+        case ENOTDIR: return DirectoryAccess::NotDirectory;
+        default: return DirectoryAccess::Unavailable;
+        }
+    }
+}
+#endif
+
+std::optional<QString> resolveStartupDirectory(const QString& path) {
+#ifdef Q_OS_MACOS
+    const auto access = checkDirectoryAccess(path);
+    if (access == DirectoryAccess::Denied) return std::nullopt;
+    if (access == DirectoryAccess::Allowed) return QFileInfo(path).absoluteFilePath();
+    return startupFallbackDirectory();
+#else
+    const QFileInfo info(path);
+    return info.isDir() && DirectoryScanner::isBrowsableEntry(info)
+        ? info.absoluteFilePath() : startupFallbackDirectory();
+#endif
+}
+
+template <typename Work, typename OnFinished>
+void runDirectoryAccessTask(QObject* context, Work work, OnFinished onFinished) {
+    using Result = std::invoke_result_t<Work>;
+    auto* watcher = new QFutureWatcher<Result>(context);
+    QObject::connect(watcher, &QFutureWatcher<Result>::finished, context,
+                     [watcher, onFinished = std::move(onFinished)]() mutable {
+        watcher->deleteLater();
+        onFinished(watcher->future().takeResult());
+    });
+    QPromise<Result> promise;
+    watcher->setFuture(promise.future());
+    // A pending permission dialog or offline volume can block indefinitely. The work owns
+    // its data so the app can close without waiting for the filesystem.
+    std::thread([work = std::move(work), promise = std::move(promise)]() mutable {
+        promise.start();
+        promise.addResult(work());
+        promise.finish();
+    }).detach();
+}
+
+struct InitialDirectoryResult {
+    std::optional<QString> directory;
+    std::optional<QVector<ImageFileRecord>> snapshot;
+    qint64 snapshotLoadMs = 0;
+};
 
 std::shared_ptr<const NetworkFolderAccess> defaultNetworkFolderAccess() {
     auto access = std::make_shared<NetworkFolderAccess>();
@@ -333,7 +400,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                 // instantly while this same scan reconciles it. Remote folders stay uncached:
                 // their listings arrive through the network path with preparedFiles instead.
                 if (!networkAccess_->isRemote(directory)) {
-                    snapshotStore_.saveAsync(directory, files);
+                    snapshotStore_->saveAsync(directory, files);
                 }
                 registerPendingDirectoryWatcher();
                 emit contentSettled();
@@ -573,7 +640,7 @@ QSize BrowseController::selectedImageSize() const {
 void BrowseController::openDirectory(const QString& path) { openDirectoryInternal(path, true); }
 
 void BrowseController::openRecentDirectory(const QString& path) {
-    openDirectoryInternal(path, true, false, std::nullopt, true);
+    openDirectoryInternal(path, true, DirectorySource::Recent);
 }
 
 void BrowseController::removeRecentDirectory(const QString& path) {
@@ -758,6 +825,8 @@ void BrowseController::refreshNativeDrivePlaces() {
 }
 
 void BrowseController::restoreInitialDirectoryAsync(const QString& initialDirectory) {
+    // A user navigation can arrive while the browser's first frame is being presented.
+    if (directoryRequestGeneration_ != 0) return;
     QString startupDirectory = initialDirectory;
     if (startupDirectory.isEmpty()) {
         startupDirectory =
@@ -774,49 +843,37 @@ void BrowseController::restoreInitialDirectoryAsync(const QString& initialDirect
     }
     const quint64 requestGeneration = ++directoryRequestGeneration_;
     setStatusText(QCoreApplication::translate("BrowseController", "Restoring the previous folder…"));
-    const QPointer<BrowseController> self(this);
-    auto restore = [self, startupDirectory, requestGeneration] {
-        QFileInfo startupInfo(startupDirectory);
-        QString resolvedDirectory;
-        if (startupInfo.isDir() && DirectoryScanner::isBrowsableEntry(startupInfo)) {
-            resolvedDirectory = startupInfo.absoluteFilePath();
-        } else {
-            resolvedDirectory = startupFallbackDirectory();
-        }
-        // Read the persisted listing on this worker so the GUI thread only receives finished
-        // records. A snapshot for a folder that no longer exists is simply absent.
-        std::optional<QVector<ImageFileRecord>> snapshot;
-        qint64 snapshotLoadMs = -1;
-        if (self) {
-            QElapsedTimer loadTimer;
-            loadTimer.start();
-            snapshot = self->snapshotStore_.load(resolvedDirectory);
-            snapshotLoadMs = loadTimer.elapsed();
-        }
-        if (!self) return;
-        QMetaObject::invokeMethod(
-            self,
-            [self, resolvedDirectory, requestGeneration, snapshot = std::move(snapshot),
-             snapshotLoadMs]() mutable {
-                if (!self || self->directoryRequestGeneration_ != requestGeneration ||
-                    !self->currentDirectory_.isEmpty()) {
-                    return;
-                }
-                diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
-                    QStringLiteral("directory.restored"),
-                    diagnostics::startupContext({{"directory", diagnostics::fileId(resolvedDirectory)},
-                                                 {"snapshot", snapshot ? snapshot->size() : 0},
-                                                 {"snapshotLoadMs", snapshotLoadMs}}), true);
-                self->openDirectoryInternal(resolvedDirectory, true, true, std::nullopt, false,
-                                             std::move(snapshot));
-            },
-            Qt::QueuedConnection);
-    };
-    QThreadPool::globalInstance()->start(std::move(restore), 100);
+    runDirectoryAccessTask(this,
+        [startupDirectory, snapshotStore = snapshotStore_] {
+            InitialDirectoryResult result;
+            result.directory = resolveStartupDirectory(startupDirectory);
+            if (result.directory) {
+                QElapsedTimer loadTimer;
+                loadTimer.start();
+                result.snapshot = snapshotStore->load(*result.directory);
+                result.snapshotLoadMs = loadTimer.elapsed();
+            }
+            return result;
+        },
+        [this, startupDirectory, requestGeneration](InitialDirectoryResult result) {
+            if (directoryRequestGeneration_ != requestGeneration || !currentDirectory_.isEmpty()) return;
+            if (!result.directory) {
+                startupScrollRestorePending_ = false;
+                setStatusText(directoryAccessDeniedMessage(startupDirectory));
+                return;
+            }
+            diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
+                QStringLiteral("directory.restored"),
+                diagnostics::startupContext({{"directory", diagnostics::fileId(*result.directory)},
+                                             {"snapshot", result.snapshot ? result.snapshot->size() : 0},
+                                             {"snapshotLoadMs", result.snapshotLoadMs}}), true);
+            applyDirectory(*result.directory, true, std::nullopt, std::move(result.snapshot));
+        });
 }
 
-void BrowseController::chooseDirectory() {
-    const QString start = currentDirectory_.isEmpty() ? QDir::homePath() : currentDirectory_;
+void BrowseController::chooseDirectory(const QString& initialFolder) {
+    QString start = initialFolder.isEmpty() ? currentDirectory_ : initialFolder;
+    if (start.isEmpty()) start = QDir::homePath();
     emit directorySelectionRequested(QUrl::fromLocalFile(start));
 }
 
@@ -865,11 +922,15 @@ QString BrowseController::navigateToTypedPath(const QString& path) {
         candidate = QDir(base).absoluteFilePath(candidate);
     }
 
+    candidate = QDir::cleanPath(candidate);
+#ifdef Q_OS_MACOS
+    openDirectoryInternal(candidate, true, DirectorySource::TypedPath);
+#else
     if (networkAccess_->isRemote(candidate)) {
-        openDirectoryInternal(QDir::cleanPath(candidate), true);
+        openDirectoryInternal(candidate, true);
         return {};
     }
-    const QFileInfo info(QDir::cleanPath(candidate));
+    const QFileInfo info(candidate);
     if (!info.exists())
         return QCoreApplication::translate("FileOperations", "Folder does not exist: %1").arg(QDir::toNativeSeparators(candidate));
     if (!info.isDir())
@@ -879,7 +940,8 @@ QString BrowseController::navigateToTypedPath(const QString& path) {
             .arg(QDir::toNativeSeparators(candidate));
 
     const QString resolved = info.absoluteFilePath();
-    if (resolved != currentDirectory_) openDirectoryInternal(resolved, true, true);
+    if (resolved != currentDirectory_) applyDirectory(resolved, true);
+#endif
     return {};
 }
 
@@ -1185,8 +1247,7 @@ void BrowseController::openDroppedUrls(const QList<QUrl>& urls) {
         if (info.absolutePath() == targetDirectory) images.append(info.absoluteFilePath());
     }
     if (targetDirectory.isEmpty()) return;
-    openDirectoryInternal(targetDirectory, true);
-    updateSelection(images);
+    openDirectoryInternal(targetDirectory, true, DirectorySource::Navigation, std::move(images));
 }
 
 void BrowseController::renameSelected() {
@@ -1541,7 +1602,7 @@ void BrowseController::failNetworkDirectory(bool timedOut) {
     ++directoryRequestGeneration_; // Discard any late redirector result.
     navigationHistoryIndex_ = confirmedHistoryIndex_;
     pendingActivationPath_.clear();
-    if (currentDirectory_.isEmpty()) openDirectoryInternal(startupFallbackDirectory(), true, true);
+    if (currentDirectory_.isEmpty()) applyDirectory(startupFallbackDirectory(), true);
     emit navigationStateChanged();
     const QString message = timedOut
         ? tr("Opening the network folder timed out after 10 seconds: %1\nReturned to the previous folder.").arg(path)
@@ -1550,29 +1611,33 @@ void BrowseController::failNetworkDirectory(bool timedOut) {
     emit directoryOpenFailed(path, message);
 }
 
+QString BrowseController::directoryAccessDeniedMessage(const QString& path) {
+    return QCoreApplication::translate("BrowseController", "macOS denied access to %1.")
+        .arg(QDir::toNativeSeparators(path));
+}
+
 void BrowseController::openDirectoryInternal(const QString& path, bool addToHistory,
-                                             bool pathAlreadyValidated,
-                                             std::optional<QVector<ImageFileRecord>> preparedFiles,
-                                             bool fromRecents,
-                                             std::optional<QVector<ImageFileRecord>> snapshotFiles) {
+                                             DirectorySource source, QStringList initialSelection) {
     networkDirectoryTimer_->stop();
     pendingNetworkPath_.clear();
     const quint64 requestGeneration = ++directoryRequestGeneration_;
-    if (!pathAlreadyValidated && networkAccess_->isRemote(path)) {
+    if (networkAccess_->isRemote(path)) {
         pendingNetworkPath_ = path;
         networkRequestElapsed_.start();
         networkDirectoryTimer_->start();
         setStatusText(tr("Connecting to network folder…"));
         const QPointer<BrowseController> self(this);
         const auto readNetwork = networkAccess_->read;
-        std::thread([self, readNetwork, path, addToHistory, requestGeneration] {
+        std::thread([self, readNetwork, path, addToHistory, requestGeneration,
+                     initialSelection = std::move(initialSelection)]() mutable {
             std::optional<QVector<ImageFileRecord>> files;
             try { files = readNetwork(path); }
             catch (const std::exception&) { /* Report through the same failure path. */ }
             if (!self) return;
             QMetaObject::invokeMethod(
                 self,
-                [self, path, addToHistory, requestGeneration, files = std::move(files)]() mutable {
+                [self, path, addToHistory, requestGeneration, files = std::move(files),
+                 initialSelection = std::move(initialSelection)]() mutable {
                     if (!self || self->directoryRequestGeneration_ != requestGeneration) return;
                     if (self->networkRequestElapsed_.elapsed() >= 10000) {
                         self->failNetworkDirectory(true);
@@ -1582,29 +1647,79 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
                         self->failNetworkDirectory(false);
                         return;
                     }
-                    self->openDirectoryInternal(path, addToHistory, true, std::move(files));
+                    self->applyDirectory(path, addToHistory, std::move(files), std::nullopt,
+                                         initialSelection);
                 },
                 Qt::QueuedConnection);
         }).detach();
         return;
     }
+#ifdef Q_OS_MACOS
+    setStatusText(QCoreApplication::translate("BrowseController", "Opening %1…")
+                      .arg(QDir::toNativeSeparators(path)));
+    runDirectoryAccessTask(this,
+        [path] { return checkDirectoryAccess(path); },
+        [this, path, addToHistory, source, requestGeneration,
+         initialSelection = std::move(initialSelection)](DirectoryAccess access) {
+            if (directoryRequestGeneration_ != requestGeneration) return;
+            if (access == DirectoryAccess::Allowed) {
+                if (addToHistory) navigationHistoryIndex_ = confirmedHistoryIndex_;
+                applyDirectory(path, addToHistory, std::nullopt, std::nullopt, initialSelection);
+                return;
+            }
+
+            navigationHistoryIndex_ = confirmedHistoryIndex_;
+            pendingActivationPath_.clear();
+            emit navigationStateChanged();
+            if (access == DirectoryAccess::Denied) {
+                setStatusText(directoryAccessDeniedMessage(path));
+                emit directoryAccessDenied(path);
+                return;
+            }
+            if (source == DirectorySource::Recent &&
+                (access == DirectoryAccess::Missing || access == DirectoryAccess::NotDirectory)) {
+                setStatusText(selectionStatusText());
+                emit recentDirectoryMissing(path);
+                return;
+            }
+            const QString displayPath = QDir::toNativeSeparators(path);
+            QString message = QCoreApplication::translate(
+                "BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(displayPath);
+            if (access == DirectoryAccess::Missing)
+                message = QCoreApplication::translate("FileOperations", "Folder does not exist: %1").arg(displayPath);
+            else if (access == DirectoryAccess::NotDirectory)
+                message = QCoreApplication::translate("FileOperations", "Path is not a folder: %1").arg(displayPath);
+            setStatusText(message);
+            if (source == DirectorySource::TypedPath) emit typedDirectoryOpenFailed(displayPath, message);
+        });
+#else
     const QFileInfo info(path);
-    if (fromRecents && !info.isDir()) {
+    if (source == DirectorySource::Recent && !info.isDir()) {
         emit recentDirectoryMissing(path);
         return;
     }
-    if (!pathAlreadyValidated &&
-        (!info.exists() || !info.isDir() || !DirectoryScanner::isBrowsableEntry(info))) {
+    if (!info.exists() || !info.isDir() || !DirectoryScanner::isBrowsableEntry(info)) {
         setStatusText(QCoreApplication::translate("BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(path));
         return;
     }
+    applyDirectory(path, addToHistory, std::nullopt, std::nullopt, initialSelection);
+#endif
+}
+
+void BrowseController::applyDirectory(const QString& path, bool addToHistory,
+                                      std::optional<QVector<ImageFileRecord>> preparedFiles,
+                                      std::optional<QVector<ImageFileRecord>> snapshotFiles,
+                                      const QStringList& initialSelection) {
+    networkDirectoryTimer_->stop();
+    pendingNetworkPath_.clear();
+    ++directoryRequestGeneration_;
     // The gallery owns an asynchronous decode independently of the thumbnail model. Clear it
     // before publishing the directory change so neither the old frame nor a late completion from
     // the previous folder can remain visible while the new folder is scanned.
     for (const auto& owner : viewportOwners_) loader_->updateViewport(owner, {}, false);
     setGalleryPath({});
     const QString previousDirectory = currentDirectory_;
-    currentDirectory_ = info.absoluteFilePath();
+    currentDirectory_ = QFileInfo(path).absoluteFilePath();
     recentImageFolderPending_ = true;
 #ifdef Q_OS_WIN
     if (windowsDriveRoot(previousDirectory) != windowsDriveRoot(currentDirectory_)
@@ -1677,6 +1792,7 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
     } else {
         scanGeneration_ = scanner_->scanAsync(currentDirectory_);
     }
+    if (!initialSelection.isEmpty()) updateSelection(initialSelection);
 }
 
 void BrowseController::rememberRecentImageFolder(const QVector<ImageFileRecord>& files) {

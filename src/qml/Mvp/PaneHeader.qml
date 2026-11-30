@@ -103,6 +103,18 @@ Rectangle {
     }
     onVisibleChanged: if (!visible) searchPopup.close()
 
+    Connections {
+        target: root.controller
+        ignoreUnknownSignals: true
+        function onTypedDirectoryOpenFailed(path, message) {
+            if (!root.active || !root.visible) return
+            root.beginLocationEdit()
+            locationField.text = path
+            locationField.locationError = message
+            locationField.selectAll()
+        }
+    }
+
         height: 38
         color: root.multiplePanes && root.active ? Theme.activePaneHeader : Theme.sensorWhite
 
@@ -221,7 +233,6 @@ Rectangle {
                             readonly property var allSegments: root.breadcrumbSegments(root.controller.currentDirectory)
                             readonly property bool isLast: index === allSegments.length - 1
                             readonly property string nextPath: index + 1 < allSegments.length ? allSegments[index + 1].fullPath : ""
-                            readonly property bool showChevron: !isLast || (root.controller && root.controller.childFolders !== undefined && root.controller.childFolders(modelData.fullPath).length > 0)
                             height: breadcrumbRow.height
                             spacing: 1
 
@@ -262,7 +273,8 @@ Rectangle {
 
                             Rectangle {
                                 id: crumbChevron
-                                visible: crumbDelegate.showChevron
+                                // Read the folder when the menu is opened. A binding here could
+                                // ask macOS for access while the browser first renders.
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 18
                                 height: 22

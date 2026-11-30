@@ -168,6 +168,9 @@ BrowseController* BrowseWorkspaceController::createPane(const QString& initialDi
 void BrowseWorkspaceController::connectPane(BrowseController* pane) {
     connect(pane, &BrowseController::directoryOpenFailed, this,
             &BrowseWorkspaceController::directoryOpenFailed);
+    connect(pane, &BrowseController::directoryAccessDenied, this, [this, pane](const QString& path) {
+        if (pane == activeBrowsePane()) emit directoryAccessDenied(path);
+    });
     connect(pane, &BrowseController::recentDirectoryMissing, this,
             &BrowseWorkspaceController::recentDirectoryMissing);
     connect(pane, &BrowseController::selectionChanged, this,
