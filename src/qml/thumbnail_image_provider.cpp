@@ -7,6 +7,7 @@
 #include "io/image_loader.h"
 
 #include <QAbstractFileIconProvider>
+#include <QColorSpace>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QCoreApplication>
@@ -48,6 +49,37 @@ QImage placeholder(const QString& text, const QSize& size) {
     painter.drawText(image.rect().adjusted(12, 12, -12, -12), Qt::AlignCenter | Qt::TextWordWrap,
                      text);
     return image;
+}
+
+QImage roundThumbnail(const QImage& image, const QSizeF& frameSize, qreal cornerRadius,
+                      bool fill = false) {
+    const QSizeF imageSize(image.size());
+    const qreal horizontalScale = imageSize.width() / frameSize.width();
+    const qreal verticalScale = imageSize.height() / frameSize.height();
+    const qreal sourceScale = fill ? qMin(horizontalScale, verticalScale)
+                                   : qMax(horizontalScale, verticalScale);
+    // In fill mode, round the centered crop so the displayed corners retain their mask.
+    const QSizeF cropSize = fill ? frameSize * sourceScale : imageSize;
+    const QRectF crop(QPointF((imageSize.width() - cropSize.width()) / 2.0,
+                              (imageSize.height() - cropSize.height()) / 2.0), cropSize);
+    const qreal outputScale = qMax(1.0, sourceScale);
+    const QSize outputSize = (cropSize * (outputScale / sourceScale)).toSize().expandedTo(QSize(1, 1));
+    QImage rounded(outputSize, QImage::Format_ARGB32_Premultiplied);
+    if (rounded.isNull()) return image;
+    rounded.setColorSpace(image.colorSpace());
+    rounded.fill(Qt::transparent);
+
+    const qreal radius = qMin(cornerRadius * outputScale, qMin(rounded.width(), rounded.height()) / 2.0);
+    const QRectF bounds(rounded.rect());
+    QPainter painter(&rounded);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Qt::white);
+    painter.drawRoundedRect(bounds, radius, radius);
+    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    painter.drawImage(bounds, image, crop);
+    painter.end();
+    return rounded;
 }
 
 class ThumbnailImageResponse final : public QQuickImageResponse {
@@ -139,6 +171,14 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
             image = placeholder(result.rawParametersRequired ? result.error
                                                              : QStringLiteral("Preview unavailable"),
                                 requestedSize_);
+        }
+        const auto shape = QStringView(id_).mid(id_.lastIndexOf(u'&') + 1);
+        if (shape == u"shape=list") {
+            image = roundThumbnail(image, QSizeF(18, 18), 2.0);
+        } else if (shape.startsWith(u"shape=grid")) {
+            image = roundThumbnail(image, QSizeF(160, 120), 4.0, shape.endsWith(u"-fill"));
+        } else if (shape.startsWith(u"shape=strip")) {
+            image = roundThumbnail(image, QSizeF(114, 72), 4.0, shape.endsWith(u"-fill"));
         }
         {
             const QMutexLocker lock(&mutex_);

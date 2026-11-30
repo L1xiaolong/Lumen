@@ -21,6 +21,15 @@ Item {
     property int bitDepth: 0
     property bool rawParametersRequired: false
     property string fileSizeText
+    property date modifiedAt
+    required property QtObject detailsColumns
+    property bool alternateRow: false
+    property bool activePane: true
+    readonly property bool detailsMode: displayMode === 1
+    readonly property bool macStyle: Qt.platform.os === "osx"
+    readonly property int detailsRowRadius: macStyle ? Theme.radius : 2
+    readonly property string modifiedText: detailsMode && !isNaN(modifiedAt.getTime())
+                                          ? modifiedAt.toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
     property bool requestThumbnail: true
     property bool componentReady: false
     property bool visualStarted: false
@@ -140,7 +149,7 @@ Item {
     Drag.hotSpot.y: Math.min(root.height / 2, 60)
 
     width: GridView.view ? GridView.view.cellWidth - 16 : 160
-    height: displayMode === 1 ? 68 : width * 0.75 + (displayMode === 2 ? 36 : 48)
+    height: detailsMode ? detailsColumns.rowHeight : width * 0.75 + (displayMode === 2 ? 36 : 48)
 
     FileToolTip {
         objectName: "thumbnailFileToolTip"
@@ -148,9 +157,10 @@ Item {
         path: root.path
         fileName: root.fileName
         technicalLabel: root.technicalLabel
+        modifiedText: root.modifiedText
         directory: root.directory
         visible: tileMouse.containsMouse && !tileDragHandler.active && root.path.length > 0
-                 && (root.displayMode === 2 || (visualLoader.item !== null && visualLoader.item.textTruncated))
+                 && (root.displayMode !== 0 || (visualLoader.item !== null && visualLoader.item.textTruncated))
     }
 
     Loader {
@@ -159,8 +169,8 @@ Item {
         anchors.fill: parent
         // Cache-buffer cells keep geometry without incubating all their text and
         // layout items. Once requested, retain the visual across delegate reuse.
-        active: root.visualStarted || root.directory
-        sourceComponent: root.displayMode === 1 ? listVisual : gridVisual
+        active: root.detailsMode || root.visualStarted || root.directory
+        sourceComponent: root.detailsMode ? listVisual : gridVisual
     }
 
     Component {
@@ -196,7 +206,9 @@ Item {
                     // Keep both URL and requested size stable while the GridView moves. Changing
                     // either one cancels the current async response and briefly clears the texture,
                     // which appears as periodic flashing during a long scroll.
-                    source: root.requestThumbnail && !root.directory ? root.thumbnailUrl : ""
+                    source: root.requestThumbnail && !root.directory
+                            ? root.thumbnailUrl.toString() + "&shape=grid"
+                              + (root.thumbnailFillMode === Image.PreserveAspectCrop ? "-fill" : "") : ""
                     visible: !root.directory
                     opacity: status === Image.Ready ? 1 : 0
                     Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
@@ -267,92 +279,89 @@ Item {
         id: listVisual
         Item {
             readonly property bool thumbnailReady: listPreview.status === Image.Ready
-            readonly property bool textTruncated: false
+            readonly property bool textTruncated: listName.truncated
             Rectangle {
                 anchors.fill: parent
-                color: root.selected ? Theme.fileSelectionSurface : tileMouse.containsMouse ? Theme.paperWhite : "transparent"
-                radius: 6
-                border.width: 1
-                border.color: root.selected ? Theme.fileSelectionBorder : tileMouse.containsMouse ? Theme.borderSubtle : "transparent"
+                color: root.selected ? (root.activePane ? Theme.accentHoverSurface : Theme.pressedSurface)
+                                     : tileMouse.containsMouse ? Theme.softHover
+                                     : root.macStyle && root.alternateRow ? Theme.paperWhite : "transparent"
+                radius: root.detailsRowRadius
             }
-            Rectangle {
-                id: listImageWell
-                anchors.left: parent.left
-                anchors.leftMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                width: 72
-                height: 52
-                radius: 4
-                color: Theme.thumbnailWell
-                border.color: Theme.borderSubtle
-                border.width: 0
-                clip: true
-                Image {
-                    id: listPreview
-                    objectName: "listImagePreview"
-                    anchors.fill: parent
-                    source: root.requestThumbnail && !root.directory ? root.thumbnailUrl : ""
-                    visible: !root.directory
-                    opacity: status === Image.Ready ? 1 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
-                    asynchronous: true
-                    cache: true
-                    sourceSize: Qt.size(256, 256)
-                    fillMode: root.thumbnailFillMode
-                    smooth: !root.settingsController || root.settingsController.smoothDisplay
-                    mipmap: !root.settingsController || root.settingsController.smoothDisplay
+
+            Row {
+                anchors.fill: parent
+                Item {
+                    width: root.detailsColumns.nameWidth
+                    height: parent.height
+                    clip: true
+
+                    Image {
+                        id: listFileIcon
+                        objectName: root.directory ? "listFolderIcon" : "listFileIcon"
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+                        visible: listPreview.status !== Image.Ready
+                        source: root.directory ? root.thumbnailUrl : Theme.iconPrefix + "thumbnail-preview.svg"
+                        sourceSize: Qt.size(36, 36)
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    Image {
+                        id: listPreview
+                        objectName: "listImagePreview"
+                        anchors.fill: listFileIcon
+                        source: root.requestThumbnail && !root.directory
+                                ? root.thumbnailUrl.toString() + "&shape=list" : ""
+                        visible: status === Image.Ready
+                        asynchronous: true
+                        sourceSize: Qt.size(48, 48)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: !root.settingsController || root.settingsController.smoothDisplay
+                    }
+                    Text {
+                        id: listName
+                        objectName: "listFileName"
+                        anchors.fill: parent
+                        anchors.leftMargin: 34
+                        anchors.rightMargin: 8
+                        text: root.fileName
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        verticalAlignment: Text.AlignVCenter
+                        color: Theme.graphiteInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: Theme.bodyFontSize
+                    }
                 }
-                Image {
-                    id: listFolderIcon
-                    objectName: "listFolderIcon"
-                    anchors.centerIn: parent
-                    width: 36
-                    height: 36
-                    source: root.directory ? root.thumbnailUrl : ""
-                    visible: root.directory
-                    asynchronous: true
-                    cache: true
-                    sourceSize: Qt.size(128, 128)
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
+                DetailsCell {
+                    width: root.detailsColumns.dateWidth
+                    text: root.modifiedText || "—"
                 }
-                PanoramaBadge {
-                    anchors.left: parent.left
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 4
-                    visible: root.panoramaCandidate
+                DetailsCell {
+                    width: root.detailsColumns.typeWidth
+                    text: root.directory ? qsTr("Folder") : root.fileType.toUpperCase()
                 }
-            }
-            Text {
-                id: listName
-                anchors.left: listImageWell.right
-                anchors.leftMargin: 14
-                anchors.right: parent.right
-                anchors.rightMargin: root.selected ? 38 : 16
-                anchors.top: parent.top
-                anchors.topMargin: 15
-                text: root.fileName
-                elide: Text.ElideMiddle
-                color: Theme.graphiteInk
-                font.family: Theme.uiFont
-                font.pixelSize: 13
-                font.weight: Font.Normal
-            }
-            MetadataStrip {
-                anchors.left: listName.left
-                anchors.right: listName.right
-                anchors.top: listName.bottom
-                anchors.topMargin: 2
-                typeText: root.fileType
-                imageDimensions: root.dimensions
-                sourceBitDepth: root.bitDepth
-                sizeText: root.fileSizeText
-                directory: root.directory
-                labelObjectName: "listTechnicalLabel"
-                badgeObjectName: "listTypeBadge"
+                DetailsCell {
+                    width: root.detailsColumns.sizeWidth
+                    text: root.fileSizeText || "—"
+                    horizontalAlignment: Text.AlignRight
+                }
             }
         }
+    }
+
+    component DetailsCell: Text {
+        height: parent.height
+        visible: width > 0
+        leftPadding: 8
+        rightPadding: 8
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+        color: root.selected && root.activePane ? Theme.selectionMutedInk : Theme.mutedInk
+        font.family: Theme.uiFont
+        font.pixelSize: Theme.captionFontSize
     }
 
     Rectangle {
@@ -360,16 +369,16 @@ Item {
         visible: root.keyboardCurrent
         anchors.fill: parent
         anchors.margins: 1
-        radius: Theme.radius
+        radius: root.detailsMode ? root.detailsRowRadius : Theme.radius
         color: "transparent"
-        border.width: 2
+        border.width: root.detailsMode ? 1 : 2
         border.color: Theme.keyboardFocus
     }
 
     Rectangle {
-        visible: root.selected
+        visible: root.selected && !root.detailsMode
         x: root.width - 30
-        y: root.displayMode === 1 ? Math.round((root.height - height) / 2) : 12
+        y: 12
         width: 18
         height: 18
         radius: 9

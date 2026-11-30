@@ -17,7 +17,7 @@ class ThumbnailFilterProxyModel final : public QSortFilterProxyModel {
     explicit ThumbnailFilterProxyModel(QObject* parent = nullptr);
     void setSourceModel(QAbstractItemModel* model) override;
 
-    void setSortMode(BrowserSortMode mode);
+    void setSorting(BrowserSortMode mode, Qt::SortOrder order);
     [[nodiscard]] BrowserSortMode sortMode() const { return sortMode_; }
 
   protected:

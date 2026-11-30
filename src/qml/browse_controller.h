@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QThreadPool>
 #include <QElapsedTimer>
 
@@ -65,6 +66,8 @@ class BrowseController final : public QObject {
     Q_PROPERTY(bool canCompare READ canCompare NOTIFY selectionChanged)
     Q_PROPERTY(QString filterText READ filterText NOTIFY filterTextChanged)
     Q_PROPERTY(int sortMode READ sortMode NOTIFY sortModeChanged)
+    Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortModeChanged)
+    Q_PROPERTY(QVariantMap detailsColumnWidths READ detailsColumnWidths NOTIFY detailsColumnWidthsChanged)
     Q_PROPERTY(int displayMode READ displayMode WRITE setDisplayMode NOTIFY displayModeChanged)
     Q_PROPERTY(int gridCellWidth READ gridCellWidth WRITE setGridCellWidth NOTIFY gridCellWidthChanged)
     Q_PROPERTY(QSize galleryImageSize READ galleryImageSize NOTIFY galleryImageChanged)
@@ -110,6 +113,8 @@ class BrowseController final : public QObject {
     [[nodiscard]] bool canCompare() const;
     [[nodiscard]] QString filterText() const { return filterText_; }
     [[nodiscard]] int sortMode() const;
+    [[nodiscard]] bool sortDescending() const;
+    [[nodiscard]] QVariantMap detailsColumnWidths() const { return detailsColumnWidths_; }
     [[nodiscard]] int displayMode() const { return displayMode_; }
     [[nodiscard]] int gridCellWidth() const { return gridCellWidth_; }
     [[nodiscard]] QSize galleryImageSize() const { return galleryImageSize_; }
@@ -163,6 +168,8 @@ class BrowseController final : public QObject {
     // only), or -1 when nothing should be restored.
     Q_INVOKABLE qreal consumeSavedViewportScroll();
     Q_INVOKABLE void setSortMode(int mode);
+    Q_INVOKABLE void sortByColumn(int mode);
+    Q_INVOKABLE void setDetailsColumnWidth(int column, int width);
     Q_INVOKABLE void setDisplayMode(int mode);
     Q_INVOKABLE QString createFolder(const QString& name);
     Q_INVOKABLE void refresh();
@@ -205,6 +212,7 @@ class BrowseController final : public QObject {
     void navigationStateChanged();
     void clipboardStateChanged();
     void sortModeChanged();
+    void detailsColumnWidthsChanged();
     void filterTextChanged();
     void displayModeChanged();
     void gridCellWidthChanged();
@@ -228,6 +236,7 @@ class BrowseController final : public QObject {
     void contentSettled();
 
   private:
+    void applySorting(int mode, bool descending);
     void openDirectoryInternal(const QString& path, bool addToHistory,
                                bool pathAlreadyValidated = false,
                                std::optional<QVector<ImageFileRecord>> preparedFiles = std::nullopt,
@@ -302,6 +311,7 @@ class BrowseController final : public QObject {
     QString startupScrollRestoreDirectory_;
     quint64 galleryRequestId_ = 0;
     int gridCellWidth_ = 144;
+    QVariantMap detailsColumnWidths_;
     QString pendingActivationPath_;
     int displayMode_ = 0;
     QString galleryPath_;

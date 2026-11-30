@@ -14,13 +14,14 @@ ThumbnailFilterProxyModel::ThumbnailFilterProxyModel(QObject* parent)
     sort(0, Qt::AscendingOrder);
 }
 
-void ThumbnailFilterProxyModel::setSortMode(BrowserSortMode mode) {
-    if (sortMode_ == mode) {
-        return;
-    }
+void ThumbnailFilterProxyModel::setSorting(BrowserSortMode mode, Qt::SortOrder order) {
+    const bool modeChanged = sortMode_ != mode;
     sortMode_ = mode;
-    invalidate();
-    sort(0, Qt::AscendingOrder);
+    if (sortOrder() != order) {
+        sort(0, order);
+    } else if (modeChanged) {
+        invalidate();
+    }
 }
 
 void ThumbnailFilterProxyModel::setSourceModel(QAbstractItemModel* model) {
@@ -35,10 +36,12 @@ bool ThumbnailFilterProxyModel::naturalNameLessThan(const QModelIndex& left,
 }
 
 bool ThumbnailFilterProxyModel::lessThan(const QModelIndex& left, const QModelIndex& right) const {
+    // Qt swaps the comparator arguments for descending order. Keep folders first in both orders.
+    const bool ascending = sortOrder() == Qt::AscendingOrder;
     if (const auto* model = thumbnailSource_.data()) {
         const auto& a = model->files().at(left.row());
         const auto& b = model->files().at(right.row());
-        if (a.isDirectory != b.isDirectory) return a.isDirectory;
+        if (a.isDirectory != b.isDirectory) return ascending ? a.isDirectory : b.isDirectory;
         switch (sortMode_) {
         case BrowserSortMode::ModifiedTime:
             if (a.modifiedAt != b.modifiedAt) return a.modifiedAt < b.modifiedAt;
@@ -67,7 +70,7 @@ bool ThumbnailFilterProxyModel::lessThan(const QModelIndex& left, const QModelIn
     const bool leftDirectory = left.data(ThumbnailModel::DirectoryRole).toBool();
     const bool rightDirectory = right.data(ThumbnailModel::DirectoryRole).toBool();
     if (leftDirectory != rightDirectory) {
-        return leftDirectory;
+        return ascending ? leftDirectory : rightDirectory;
     }
     switch (sortMode_) {
     case BrowserSortMode::ModifiedTime: {

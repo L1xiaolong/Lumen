@@ -16,6 +16,7 @@ Rectangle {
     property bool contentInteractionEnabled: true
     property string iconPrefix: Theme.iconPrefix
     property int displayMode: controller.displayMode
+    readonly property bool detailsMode: displayMode === 1
     signal newFolderRequested
     signal imageResizeRequested()
 
@@ -229,6 +230,168 @@ Rectangle {
     }
 
 
+    QtObject {
+        id: browserDetailsColumns
+        readonly property int rowHeight: Qt.platform.os === "osx" ? 26 : 28
+        readonly property int scrollbarGutter: 12
+        readonly property int availableWidth: Math.max(0, contactSheet.width - scrollbarGutter)
+        readonly property int defaultDateWidth: availableWidth >= 250 ? 144 : 0
+        readonly property int defaultTypeWidth: availableWidth >= 420 ? 76 : 0
+        readonly property int defaultSizeWidth: availableWidth >= 340 ? 84 : 0
+        readonly property int defaultNameWidth: availableWidth - defaultDateWidth - defaultTypeWidth - defaultSizeWidth
+        readonly property int nameWidth: preferredWidth(0, defaultNameWidth)
+        readonly property int dateWidth: defaultDateWidth > 0 ? preferredWidth(1, defaultDateWidth) : 0
+        readonly property int typeWidth: defaultTypeWidth > 0 ? preferredWidth(3, defaultTypeWidth) : 0
+        readonly property int sizeWidth: defaultSizeWidth > 0 ? preferredWidth(2, defaultSizeWidth) : 0
+        readonly property int width: Math.max(availableWidth, nameWidth + dateWidth + typeWidth + sizeWidth)
+        readonly property bool overflowing: width > availableWidth
+        property int resizingColumn: -1
+        property int resizingWidth: 0
+
+        function preferredWidth(column, defaultWidth) {
+            return resizingColumn === column ? resizingWidth
+                                             : root.controller.detailsColumnWidths[column] ?? defaultWidth
+        }
+    }
+
+    Rectangle {
+        id: detailsHeader
+        objectName: "fileDetailsHeader"
+        visible: root.detailsMode && root.controller.currentDirectory.length > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: paneHeader.bottom
+        height: 28
+        color: Theme.sensorWhite
+
+        Item {
+            x: contactSheet.x
+            width: contactSheet.width
+            height: parent.height - 1
+            clip: true
+
+            Item {
+                x: -contactSheet.contentX
+                width: browserDetailsColumns.width + browserDetailsColumns.scrollbarGutter
+                height: parent.height
+                Row {
+                    height: parent.height
+                    DetailsColumnHeader { id: nameHeader; width: browserDetailsColumns.nameWidth; sortMode: 0; text: qsTr("Name") }
+                    DetailsColumnHeader { id: dateHeader; width: browserDetailsColumns.dateWidth; sortMode: 1; text: qsTr("Date modified") }
+                    DetailsColumnHeader { id: typeHeader; width: browserDetailsColumns.typeWidth; sortMode: 3; text: qsTr("Type") }
+                    DetailsColumnHeader { id: sizeHeader; width: browserDetailsColumns.sizeWidth; sortMode: 2; text: qsTr("Size"); alignRight: true }
+                }
+                DetailsColumnGrip { column: nameHeader; minimumWidth: 100 }
+                DetailsColumnGrip { column: dateHeader; minimumWidth: 104 }
+                DetailsColumnGrip { column: typeHeader; minimumWidth: 56 }
+                DetailsColumnGrip { column: sizeHeader; minimumWidth: 64 }
+            }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Theme.opticalGray
+        }
+    }
+
+    component DetailsColumnHeader: Button {
+        id: headerButton
+        required property int sortMode
+        property bool alignRight: false
+        readonly property bool sorted: root.controller.sortMode === sortMode
+        objectName: "fileDetailsColumn-" + sortMode
+        height: parent.height
+        visible: width > 0
+        enabled: root.contentInteractionEnabled
+        focusPolicy: Qt.TabFocus
+        padding: 0
+        hoverEnabled: true
+        Accessible.description: !sorted ? "" : root.controller.sortDescending ? qsTr("Descending") : qsTr("Ascending")
+        onClicked: {
+            root.activate()
+            root.controller.sortByColumn(sortMode)
+        }
+
+        background: Rectangle {
+            color: headerButton.down ? Theme.pressedSurface
+                                     : headerButton.hovered ? Theme.softHover
+                                     : headerButton.sorted ? Theme.paperWhite : "transparent"
+            border.width: headerButton.visualFocus ? 1 : 0
+            border.color: Theme.keyboardFocus
+        }
+        contentItem: Item {
+            Text {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: sortArrow.visible ? 20 : 8
+                text: headerButton.text
+                color: headerButton.sorted ? Theme.graphiteInk : Theme.mutedInk
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.captionFontSize
+                font.weight: Theme.emphasisFontWeight
+                horizontalAlignment: headerButton.alignRight ? Text.AlignRight : Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+            Image {
+                id: sortArrow
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: 12
+                height: 12
+                visible: headerButton.sorted
+                source: visible ? root.iconPrefix + "chevron-down.svg" : ""
+                rotation: root.controller.sortDescending ? 0 : 180
+            }
+        }
+    }
+
+    component DetailsColumnGrip: MouseArea {
+        id: grip
+        required property DetailsColumnHeader column
+        required property int minimumWidth
+        property real startX
+        property int startWidth
+        objectName: "fileDetailsGrip-" + column.sortMode
+        x: column.x + column.width - width / 2
+        width: 10
+        height: parent.height
+        visible: column.visible
+        enabled: root.contentInteractionEnabled
+        hoverEnabled: true
+        preventStealing: true
+        cursorShape: Qt.SplitHCursor
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 1
+            height: parent.height - 10
+            color: grip.pressed ? Theme.accent : grip.containsMouse ? Theme.mutedInk : Theme.opticalGray
+        }
+
+        onPressed: function(mouse) {
+            root.activate()
+            startX = mapToItem(detailsHeader, mouse.x, mouse.y).x
+            startWidth = column.width
+        }
+        onPositionChanged: function(mouse) {
+            if (!pressed) return
+            const delta = Math.round(mapToItem(detailsHeader, mouse.x, mouse.y).x - startX)
+            browserDetailsColumns.resizingWidth = Math.max(minimumWidth, startWidth + delta)
+            browserDetailsColumns.resizingColumn = column.sortMode
+        }
+        onReleased: {
+            if (browserDetailsColumns.resizingColumn === column.sortMode && column.width !== startWidth)
+                root.controller.setDetailsColumnWidth(column.sortMode, column.width)
+            browserDetailsColumns.resizingColumn = -1
+        }
+        onCanceled: browserDetailsColumns.resizingColumn = -1
+    }
+
     GridView {
         id: contactSheet
         objectName: "paneContactSheet-" + root.paneIndex
@@ -236,9 +399,13 @@ Rectangle {
         z: 1
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: paneHeader.bottom
+        anchors.top: root.detailsMode ? detailsHeader.bottom : paneHeader.bottom
         anchors.bottom: parent.bottom
         anchors.margins: 16
+        anchors.leftMargin: root.detailsMode ? 8 : 16
+        anchors.rightMargin: root.detailsMode ? 4 : 16
+        anchors.topMargin: root.detailsMode ? 0 : 16
+        anchors.bottomMargin: root.detailsMode ? (browserDetailsColumns.overflowing ? detailsScrollBar.height : 0) : 16
         clip: true
         model: root.controller.thumbnails
         // Choose the closest density instead of always stretching fewer, larger cards.
@@ -247,8 +414,11 @@ Rectangle {
             Math.floor((width + 12) / 156),
             Math.round((width + 12) / (Math.max(144, root.controller.gridCellWidth) + 12))))
         readonly property int visualCellWidth: Math.max(1, Math.floor(width / gridColumns) - 12)
-        cellWidth: root.displayMode === 1 ? width : Math.floor(width / gridColumns)
-        cellHeight: root.displayMode === 1 ? 76 : Math.round(visualCellWidth * 0.75) + 52
+        // The details grid stays one column wide while its rows can extend past the viewport.
+        contentWidth: root.detailsMode ? browserDetailsColumns.width + browserDetailsColumns.scrollbarGutter : -1
+        cellWidth: root.detailsMode ? width : Math.floor(width / gridColumns)
+        cellHeight: root.detailsMode ? browserDetailsColumns.rowHeight
+                                     : Math.round(visualCellWidth * 0.75) + 52
         boundsBehavior: Flickable.StopAtBounds
         interactive: root.contentInteractionEnabled
         reuseItems: true
@@ -260,7 +430,7 @@ Rectangle {
         Component.onCompleted: tryRestoreStartupScroll()
         Connections {
             target: root.controller
-            function onContentSettled() { tryRestoreStartupScroll() }
+            function onContentSettled() { contactSheet.tryRestoreStartupScroll() }
         }
         // Restore exactly once per launch, for the startup folder. Whichever arrives later
         // wins: the asynchronously composed pane, or the settle signal of its content.
@@ -319,19 +489,22 @@ Rectangle {
             required property int bitDepth
             required property bool rawParametersRequired
             required property string fileSizeText
+            required property date modifiedAt
             required property url thumbnailUrl
             required property bool isDirectory
             required property bool isSelected
             required property int selectionOrdinal
-            width: contactSheet.cellWidth
+            width: root.detailsMode ? contactSheet.contentWidth : contactSheet.cellWidth
             height: contactSheet.cellHeight
             ThumbnailTile {
                 id: thumbnailTile
-                x: root.displayMode === 1 ? 0 : 6
-                width: root.displayMode === 1 ? Math.min(parent.width - 12, 760)
-                                              : contactSheet.visualCellWidth
-                height: root.displayMode === 1 ? 68 : parent.height - 6
+                x: root.detailsMode ? 0 : 6
+                width: root.detailsMode ? browserDetailsColumns.width : contactSheet.visualCellWidth
+                height: root.detailsMode ? parent.height : parent.height - 6
                 displayMode: root.displayMode
+                detailsColumns: browserDetailsColumns
+                alternateRow: parent.index % 2 === 1
+                activePane: root.active
                 controller: root.controller
                 workspaceController: root.workspaceController
                 settingsController: root.settingsController
@@ -345,6 +518,7 @@ Rectangle {
                 bitDepth: parent.bitDepth
                 rawParametersRequired: parent.rawParametersRequired
                 fileSizeText: parent.fileSizeText
+                modifiedAt: parent.modifiedAt
                 requestThumbnail: parent.thumbnailDemand
                 thumbnailUrl: parent.thumbnailUrl
                 directory: parent.isDirectory
@@ -366,6 +540,20 @@ Rectangle {
         }
 
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.horizontal: ScrollBar {
+            id: detailsScrollBar
+            objectName: "fileDetailsHorizontalScrollBar"
+            parent: root
+            z: 2
+            anchors.left: contactSheet.left
+            anchors.right: contactSheet.right
+            anchors.rightMargin: browserDetailsColumns.scrollbarGutter
+            anchors.bottom: parent.bottom
+            height: implicitHeight
+            enabled: root.contentInteractionEnabled
+            visible: root.detailsMode && contactSheet.visible && browserDetailsColumns.overflowing
+            policy: ScrollBar.AlwaysOn
+        }
 
 
         MouseArea {
