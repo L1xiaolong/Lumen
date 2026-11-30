@@ -143,7 +143,7 @@ ApplicationWindow {
             // which froze the fullscreen image for tens of seconds with large folders.
             // Hiding the covered window stops its rendering for the whole presentation;
             // as a bonus the thumbnail pipeline of the browse page pauses as well.
-            window.visible = false
+            window.hide()
         }
         fullScreenPage.forceActiveFocus()
     }
@@ -194,7 +194,10 @@ ApplicationWindow {
             // The viewer presentation kept the browser window hidden so it could not
             // render while covered. Restore it before handing activation back, and keep
             // its saved maximized/normal state through the hidden period.
-            window.visibility = browserVisibilityBeforePresentation
+            if (browserVisibilityBeforePresentation === Window.Maximized)
+                window.showMaximized()
+            else
+                window.showNormal()
             window.requestActivate()
         }
         fullScreenUsesWindow = false

@@ -366,6 +366,8 @@ Item {
     AppMenu {
         id: fullScreenContextMenu
         objectName: "fullScreenContextMenu"
+        // Hiding the viewer can stop its render loop before an exit transition completes.
+        exit: null
         // Menu.visible opens the popup. Hide the submenu's entry in its parent instead.
         delegate: AppMenuItem {
             visible: subMenu !== scaleMenu || !root.panoramaActive
@@ -384,6 +386,7 @@ Item {
         AppMenu {
             title: qsTr("Display")
             objectName: "fullScreenDisplayMenu"
+            exit: null
             AppMenuItem {
                 objectName: "toggleFullScreenFileInformationAction"
                 text: root.fileInformationVisible ? qsTr("Hide file information")
@@ -412,6 +415,7 @@ Item {
             id: scaleMenu
             title: qsTr("Scale")
             objectName: "fullScreenScaleMenu"
+            exit: null
             AppMenuItem {
                 objectName: "fullScreenFitAction"
                 text: qsTr("Fit to window")
