@@ -4,6 +4,11 @@ on:
   # CI is a reusable release gate. Ordinary pushes and pull requests do not
   # run it; the Release workflow calls it immediately before packaging.
   workflow_call:
+    inputs:
+      macos_runner:
+        description: macOS arm64 runner image
+        type: string
+        default: macos-26
 
 permissions:
   contents: read
@@ -19,7 +24,7 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-          - os: macos-26
+          - os: ${{ inputs.macos_runner }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
