@@ -285,10 +285,13 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
         if (offset > 0) viewportScrollPositions_.insert(it.key(), offset);
     }
     settings.remove(QStringLiteral("browser/qmlInspectorVisible"));
+    detailsColumnWidths_ = settings.value(QStringLiteral("browser/detailsColumnWidths")).toMap();
     const int savedSortMode = settings.value(QStringLiteral("browser/sortMode"), 0).toInt();
     if (savedSortMode >= static_cast<int>(BrowserSortMode::Name) &&
         savedSortMode <= static_cast<int>(BrowserSortMode::Type)) {
-        filterModel_->setSortMode(static_cast<BrowserSortMode>(savedSortMode));
+        const bool descending = settings.value(QStringLiteral("browser/sortDescending"), false).toBool();
+        filterModel_->setSorting(static_cast<BrowserSortMode>(savedSortMode),
+                                 descending ? Qt::DescendingOrder : Qt::AscendingOrder);
     }
 
     connect(scanner_, &DirectoryScanner::scanBatchReady, this,
@@ -530,6 +533,7 @@ bool BrowseController::canGoUp() const {
 bool BrowseController::canPaste() const { return FileClipboard::hasFiles(); }
 
 int BrowseController::sortMode() const { return static_cast<int>(filterModel_->sortMode()); }
+bool BrowseController::sortDescending() const { return filterModel_->sortOrder() == Qt::DescendingOrder; }
 
 bool BrowseController::canCompare() const {
     const qsizetype count = selectedImagePaths().size();
@@ -1017,15 +1021,42 @@ void BrowseController::setDisplayMode(int mode) {
 }
 
 void BrowseController::setSortMode(int mode) {
+    if (mode != sortMode()) {
+        applySorting(mode, false);
+    }
+}
+
+void BrowseController::sortByColumn(int mode) {
+    applySorting(mode, mode == sortMode() && !sortDescending());
+}
+
+void BrowseController::setDetailsColumnWidth(int column, int width) {
+    if (column < static_cast<int>(BrowserSortMode::Name) ||
+        column > static_cast<int>(BrowserSortMode::Type) || width <= 0) {
+        return;
+    }
+    const QString columnKey = QString::number(column);
+    if (detailsColumnWidths_.value(columnKey).toInt() == width) return;
+
+    detailsColumnWidths_.insert(columnKey, width);
+    QSettings settings;
+    const QString settingsKey = QStringLiteral("browser/detailsColumnWidths");
+    auto savedWidths = settings.value(settingsKey).toMap();
+    savedWidths.insert(columnKey, width);
+    settings.setValue(settingsKey, savedWidths);
+    emit detailsColumnWidthsChanged();
+}
+
+void BrowseController::applySorting(int mode, bool descending) {
     if (mode < static_cast<int>(BrowserSortMode::Name) ||
         mode > static_cast<int>(BrowserSortMode::Type)) {
         return;
     }
-    if (mode == sortMode()) {
-        return;
-    }
-    filterModel_->setSortMode(static_cast<BrowserSortMode>(mode));
-    QSettings().setValue(QStringLiteral("browser/sortMode"), mode);
+    filterModel_->setSorting(static_cast<BrowserSortMode>(mode),
+                             descending ? Qt::DescendingOrder : Qt::AscendingOrder);
+    QSettings settings;
+    settings.setValue(QStringLiteral("browser/sortMode"), mode);
+    settings.setValue(QStringLiteral("browser/sortDescending"), descending);
     emit sortModeChanged();
 }
 

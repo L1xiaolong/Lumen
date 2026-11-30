@@ -6,12 +6,15 @@ ToolTip {
     property string path: ""
     property string fileName: path.split(/[\\/]/).pop() || path
     property string technicalLabel: ""
+    property string modifiedText: ""
     property bool directory: false
     readonly property string details: {
-        if (!directory)
-            return technicalLabel
-        const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
-        return separatorIndex >= 0 ? path.slice(0, separatorIndex) : ""
+        let summary = technicalLabel
+        if (directory) {
+            const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+            summary = separatorIndex >= 0 ? path.slice(0, separatorIndex) : ""
+        }
+        return [summary, modifiedText].filter(entry => entry.length > 0).join("\n")
     }
     text: details.length > 0 ? fileName + "\n" + details : fileName
     delay: 800

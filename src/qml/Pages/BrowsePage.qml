@@ -1304,6 +1304,7 @@ Rectangle {
                             anchors.margins: 5
                             height: 72
                             visible: !galleryDelegate.isDirectory
+                            radius: 4
                             color: Theme.thumbnailWell
                         }
                         Image {
@@ -1314,14 +1315,15 @@ Rectangle {
                             anchors.top: parent.top
                             anchors.margins: 5
                             height: 72
+                            readonly property bool cropToFill: root.settingsController && root.settingsController.thumbnailPresentation === "fill"
                             source: galleryDelegate.thumbnailDemand && !galleryDelegate.isDirectory
-                                    ? galleryDelegate.thumbnailUrl : ""
+                                    ? galleryDelegate.thumbnailUrl.toString() + "&shape=strip"
+                                      + (cropToFill ? "-fill" : "") : ""
                             visible: !galleryDelegate.isDirectory
                             sourceSize: Qt.size(320, 240)
                             asynchronous: true
                             cache: true
-                            fillMode: root.settingsController && root.settingsController.thumbnailPresentation === "fill"
-                                      ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                            fillMode: cropToFill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
                             smooth: root.smoothDisplay
                             mipmap: root.smoothDisplay
                         }
