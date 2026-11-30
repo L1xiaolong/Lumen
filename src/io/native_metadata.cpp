@@ -254,7 +254,8 @@ void readExr(QFile& file, ImageMetadata& metadata) {
         ++parts;
         if (!multipart) break;
     }
-    metadata.embeddedProperties[index].properties.append({QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Part count")), QString::number(parts), {}});
+    metadata.embeddedProperties[index].properties.append(Property{
+        QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Part count")), QString::number(parts), {}});
 }
 
 QString jxlChannelType(JxlExtraChannelType type) {
@@ -291,7 +292,7 @@ void addJxlChannels(const JxlDecoder* decoder, const JxlBasicInfo& info, ImageMe
             if (JxlDecoderGetExtraChannelName(decoder, i, bytes.data(), static_cast<size_t>(bytes.size())) == JXL_DEC_SUCCESS)
                 name += QStringLiteral(" · ") + contentText(QByteArrayView(bytes).first(channel.name_length));
         }
-        group.properties.append({std::move(name), std::move(value), {}});
+        group.properties.append(Property{std::move(name), std::move(value), {}});
     }
     if (!group.properties.isEmpty()) metadata.embeddedProperties.append(std::move(group));
 }
@@ -312,7 +313,7 @@ QString jxlTransferName(JxlTransferFunction transfer) {
 void addJxlColor(const JxlDecoder* decoder, ImageMetadata& metadata) {
     Group group{QStringLiteral("jxl-color"), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL encoded color")), {}, {}};
     const auto add = [&](QString name, QString value) {
-        group.properties.append({std::move(name), std::move(value), {}});
+        group.properties.append(Property{std::move(name), std::move(value), {}});
     };
     JxlColorEncoding encoding{};
     const bool structured = JxlDecoderGetColorAsEncodedProfile(decoder, JXL_COLOR_PROFILE_TARGET_ORIGINAL, &encoding) == JXL_DEC_SUCCESS;
@@ -366,7 +367,7 @@ void addJxlBoxes(QFile& file, ImageMetadata& metadata) {
         QString type = contentText(QByteArrayView(header).sliced(4));
         if (type == QStringLiteral("brob") && size >= static_cast<quint64>(headerSize + 4))
             type += QStringLiteral(" · ") + contentText(file.read(4));
-        group.properties.append({QStringLiteral("%1 · %2").arg(++index).arg(type),
+        group.properties.append(Property{QStringLiteral("%1 · %2").arg(++index).arg(type),
             QStringLiteral("%1 B · @ %2").arg(size).arg(offset), {}});
         if (!file.seek(offset + static_cast<qint64>(size))) break;
     }
@@ -402,7 +403,7 @@ bool readJxl(QFile& file, ImageMetadata& metadata) {
             container = info.have_container;
             Group group{QStringLiteral("jxl"), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL codestream")), {}, {}};
             const auto add = [&](QString name, QString value) {
-                group.properties.append({std::move(name), std::move(value), {}});
+                group.properties.append(Property{std::move(name), std::move(value), {}});
             };
             add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Storage")), container ? QStringLiteral("Container") : QStringLiteral("Codestream"));
             add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Encoded dimensions")), QStringLiteral("%1 × %2").arg(info.xsize).arg(info.ysize));

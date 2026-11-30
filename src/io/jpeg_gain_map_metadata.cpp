@@ -188,7 +188,7 @@ bool parseMetadata(const QByteArray& bytes, const JpegHeader& header,
     }
 
     const auto add = [&](const char* name, QString value) {
-        group.properties.append({QString::fromUtf8(name), std::move(value), {}});
+        group.properties.append(ImageMetadata::Property{QString::fromUtf8(name), std::move(value), {}});
     };
     add(QT_TRANSLATE_NOOP("ImageProperties", "Gain map dimensions"),
         QStringLiteral("%1 × %2 px").arg(header.size.width()).arg(header.size.height()));

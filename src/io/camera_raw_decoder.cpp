@@ -166,7 +166,7 @@ void addSensorProperties(ImageMetadata& metadata, LibRaw& processor) {
     ImageMetadata::PropertyGroup sensor{QStringLiteral("camera-raw-sensor"),
         QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "RAW sensor")), {}, {}};
     const auto add = [&](QString label, QString value) {
-        sensor.properties.append({std::move(label), std::move(value), {}});
+        sensor.properties.append(ImageMetadata::Property{std::move(label), std::move(value), {}});
     };
     const auto& sizes = data.sizes;
     const auto& color = data.color;
