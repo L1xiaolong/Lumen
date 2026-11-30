@@ -83,6 +83,7 @@ class BrowseWorkspaceController final : public QObject {
     void favoriteChildrenLoaded(const QString& path, const QStringList& children, bool available);
     void compareRequested(const QStringList& paths);
     void directoryOpenFailed(const QString& path, const QString& message);
+    void directoryAccessDenied(const QString& path);
     void recentDirectoryMissing(const QString& path);
     void transferConfirmationRequested(bool move, int itemCount,
                                        const QString& targetDirectory);

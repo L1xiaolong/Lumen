@@ -51,6 +51,8 @@ ApplicationWindow {
     // frame presents the shell immediately instead of waiting for the whole workspace.
     property var browsePage: browseLoader.item
     property bool browseActivated: false
+    readonly property bool browseReadyForRestore: browseLoader.status === Loader.Ready
+                                                   && browseLoader.visible && !showingFullScreen
     // Any of the three notice sources can require the notices column: an installed-update
     // banner, a diagnostic report from the previous session, or an asynchronously discovered
     // update. When none can, the column's whole subtree stays uninstantiated.
