@@ -79,6 +79,8 @@ class ImageLoader final : public QObject {
     void invalidateRawPresets();
     [[nodiscard]] QString displayRevision() const;
     [[nodiscard]] std::optional<RawImageParameters> rawParameters(const QString& path) const;
+    // File-derived defaults remain available to the inspector, but are not decode overrides.
+    [[nodiscard]] std::optional<RawImageParameters> rawParametersOverride(const QString& path) const;
     // Non-blocking scheduling hint from the last worker snapshot, not a freshness guarantee.
     [[nodiscard]] bool isCached(DecodeRequest request) const;
     [[nodiscard]] qsizetype cachedBytes() const;

@@ -15,6 +15,7 @@
 #include <QVariantMap>
 #include <QThreadPool>
 #include <QElapsedTimer>
+#include <QWindow>
 
 #include <memory>
 #include <deque>
@@ -77,7 +78,9 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QString galleryInfoText READ galleryInfoText NOTIFY galleryImageChanged)
     Q_PROPERTY(bool canEditRaw READ canEditRaw NOTIFY selectionChanged)
     Q_PROPERTY(bool canTransform READ canTransform NOTIFY selectionChanged)
+    Q_PROPERTY(QStringList exportableSelection READ exportableSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool transformBusy READ transformBusy NOTIFY transformBusyChanged)
+    Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY transformBusyChanged)
     Q_PROPERTY(bool canRestoreSelected READ canRestoreSelected NOTIFY selectionChanged)
     Q_PROPERTY(QSize selectedImageSize READ selectedImageSize NOTIFY selectionChanged)
 
@@ -126,7 +129,9 @@ class BrowseController final : public QObject {
     [[nodiscard]] QString galleryInfoText() const { return galleryInfoText_; }
     [[nodiscard]] bool canEditRaw() const;
     [[nodiscard]] bool canTransform() const;
+    [[nodiscard]] QStringList exportableSelection() const;
     [[nodiscard]] bool transformBusy() const { return transformBusy_; }
+    [[nodiscard]] bool exportBusy() const { return exportBusy_; }
     [[nodiscard]] bool canRestoreSelected() const;
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
@@ -195,6 +200,9 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString rotateSelectedClockwise();
     Q_INVOKABLE QString rotateSelectedCounterClockwise();
     Q_INVOKABLE QString resizeSelected(int width, int height);
+    Q_INVOKABLE void openImageExportPicker(const QStringList& sources, QWindow* parentWindow);
+    Q_INVOKABLE QString startImageExport(const QStringList& sources, const QUrl& destination,
+                                          const QString& format, bool overwrite);
     Q_INVOKABLE QString restoreSelected();
     Q_INVOKABLE void setGalleryPath(const QString& path);
     Q_INVOKABLE QString probeGalleryPixel(int x, int y);
@@ -229,6 +237,10 @@ class BrowseController final : public QObject {
     void imageTransformed(const QString& path);
     void transformBusyChanged();
     void transformFinished(const QString& path, const QString& error);
+    void imageExportPickerFinished(const QUrl& destination, const QString& format, bool overwrite,
+                                   const QString& error);
+    void imageExportFinished(const QString& summary, const QStringList& errors);
+    void imageExportProgress(int completed);
     void directoryOpenFailed(const QString& path, const QString& message);
     void directoryAccessDenied(const QString& path);
     void typedDirectoryOpenFailed(const QString& path, const QString& message);
@@ -254,6 +266,8 @@ class BrowseController final : public QObject {
     void rememberRecentImageFolder(const QVector<ImageFileRecord>& files);
     void persistViewportScrollPositions();
     void setStatusText(const QString& text);
+    void beginImageOperation(QStringList paths, const QString& status);
+    void finishImageOperation();
     void requestGalleryFull();
     void applyGalleryFrame(const ImageFramePtr& frame, bool fullResolution);
     void updateSelection(const QStringList& paths);
@@ -270,6 +284,7 @@ class BrowseController final : public QObject {
     ImageLoader* loader_ = nullptr;
     QThreadPool transformPool_;
     bool transformBusy_ = false;
+    bool exportBusy_ = false;
     DirectoryScanner* scanner_ = nullptr;
     ThumbnailModel* thumbnailModel_ = nullptr;
     ThumbnailFilterProxyModel* filterModel_ = nullptr;

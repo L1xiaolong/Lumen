@@ -8,6 +8,8 @@ AppMenu {
     property var workspaceController: controller
     property string itemPath: ""
     property bool isFolder: false
+    readonly property int exportCount: controller && controller.exportableSelection
+                                       ? controller.exportableSelection.length : 0
     readonly property bool isRawFile: {
         const path = itemPath.toLowerCase()
         return !isFolder && (path.endsWith(".raw") || path.endsWith(".yuv"))
@@ -17,6 +19,7 @@ AppMenu {
         workspaceController.isFavoriteFolder(itemPath)
     signal openRequested()
     signal resizeRequested()
+    signal exportRequested()
 
     // Menu.visible controls the popup. Filter the entry in its parent instead.
     delegate: AppMenuItem {
@@ -44,6 +47,13 @@ AppMenu {
         text: qsTr("RAW/YUV parameters…")
         enabled: root.controller.canEditRaw
         onTriggered: root.controller.editSelectedRawParameters()
+    }
+    AppMenuItem {
+        objectName: "imageExportAction"
+        visible: !root.isFolder
+        enabled: root.exportCount > 0
+        text: root.exportCount > 1 ? qsTr("Export selected images…") : qsTr("Save As…")
+        onTriggered: root.exportRequested()
     }
     ImageOperationsMenu {
         id: imageOperations

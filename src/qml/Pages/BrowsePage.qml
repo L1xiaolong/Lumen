@@ -70,6 +70,7 @@ Rectangle {
                                                        !(rawParametersPanelLoader.item &&
                                                          rawParametersPanelLoader.item.blockingPopupVisible) &&
                                                        !imageResizeDialog.visible &&
+                                                       !imageExportDialog.blockingPopupVisible &&
                                                        !newFolderDialog.visible &&
                                                        !renameDialog.visible &&
                                                        !trashDialog.visible &&
@@ -239,9 +240,15 @@ Rectangle {
         parent: Overlay.overlay
     }
 
+    ImageExportDialog {
+        id: imageExportDialog
+        modalParent: Overlay.overlay
+    }
+
     component WorkspaceBrowserPane: BrowserPane {
         id: pane
         onImageResizeRequested: imageResizeDialog.openForSelection(pane.controller)
+        onImageExportRequested: imageExportDialog.openForSelection(pane.controller)
     }
 
     Rectangle {
@@ -1149,7 +1156,7 @@ Rectangle {
                 anchors.margins: 8
                 clip: true
                 function isBlankAt(x, y) {
-                    const item = itemAtIndex(indexAt(x + contentX, y + contentY));
+                    const item = itemAt(x + contentX, y + contentY);
                     if (!item) return true;
                     const localX = x + contentX - item.x;
                     const localY = y + contentY - item.y;
@@ -1424,7 +1431,11 @@ Rectangle {
                     anchors.fill: parent
                     enabled: root.contentInteractionEnabled
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
-                    propagateComposedEvents: true
+                    // Let the current delegate receive the original press, even after reuse.
+                    onPressed: function(mouse) {
+                        mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
+                                         galleryStrip.isBlankAt(mouse.x, mouse.y);
+                    }
                     onClicked: function (mouse) {
                         if (mouse.button === Qt.BackButton) {
                             root.controller.navigateBack();
@@ -1434,17 +1445,14 @@ Rectangle {
                             root.controller.navigateForward();
                             return;
                         }
-                        const blank = galleryStrip.isBlankAt(mouse.x, mouse.y);
-                        if (blank && mouse.button === Qt.RightButton) {
+                        if (!galleryStrip.isBlankAt(mouse.x, mouse.y)) return;
+                        if (mouse.button === Qt.RightButton) {
                             const point = mapToItem(root, mouse.x, mouse.y);
                             workspaceContextMenu.popup(point.x, point.y);
                             return;
                         }
-                        if (blank) {
-                            root.workspaceController.clearSelection();
-                            galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
-                        }
-                        mouse.accepted = blank;
+                        root.workspaceController.clearSelection();
+                        galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
                     }
                 }
             }
@@ -1566,6 +1574,7 @@ Rectangle {
         isFolder: galleryWorkspace.contextIsDirectory
         onOpenRequested: root.controller.activatePath(galleryWorkspace.contextPath)
         onResizeRequested: imageResizeDialog.openForSelection(root.controller)
+        onExportRequested: imageExportDialog.openForSelection(root.controller)
     }
 
     PlatformDialogs.FolderDialog {

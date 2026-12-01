@@ -247,6 +247,7 @@ void BrowseWorkspaceController::activatePane(int index) {
 
 void BrowseWorkspaceController::closePane(int index) {
     if (index < 0 || index >= panes_.size()) return;
+    if (panes_.at(index)->exportBusy()) return;
     if (panes_.size() == 1) {
         BrowseController* removed = panes_.takeFirst();
         if (pendingTransferPane_ == removed) pendingTransferPane_ = nullptr;
