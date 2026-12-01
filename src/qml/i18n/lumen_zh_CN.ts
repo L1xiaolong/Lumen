@@ -3049,6 +3049,14 @@ Choose another folder or drop images here</source>
 <context>
     <name>ItemContextMenu</name>
     <message>
+        <source>Save As…</source>
+        <translation>另存为…</translation>
+    </message>
+    <message>
+        <source>Export selected images…</source>
+        <translation>批量导出…</translation>
+    </message>
+    <message>
         <location filename="../Mvp/ItemContextMenu.qml" line="28"/>
         <source>Open full screen</source>
         <translation>全屏打开</translation>
@@ -5327,6 +5335,54 @@ Choose another folder or drop images here</source>
 <context>
     <name>mvpview::BrowseController</name>
     <message>
+        <source>Export %1 images</source>
+        <translation>导出 %1 张图片</translation>
+    </message>
+    <message>
+        <source>Save Image As</source>
+        <translation>另存图片</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Could not open the system export dialog.</source>
+        <translation>无法打开系统导出窗口。</translation>
+    </message>
+    <message>
+        <source>Select an image to export.</source>
+        <translation>请选择要导出的图片。</translation>
+    </message>
+    <message>
+        <source>This export format is unavailable.</source>
+        <translation>当前无法使用此导出格式。</translation>
+    </message>
+    <message>
+        <source>Choose a local export folder.</source>
+        <translation>请选择本地文件夹作为导出位置。</translation>
+    </message>
+    <message>
+        <source>Exporting %1 images…</source>
+        <translation>正在导出 %1 张图片…</translation>
+    </message>
+    <message>
+        <source>Saving %1…</source>
+        <translation>正在保存 %1…</translation>
+    </message>
+    <message>
+        <source>%1 saved, %2 failed</source>
+        <translation>已保存 %1 张，失败 %2 张</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>已保存 %1</translation>
+    </message>
+    <message>
+        <source>Could not save image</source>
+        <translation>无法保存图片</translation>
+    </message>
+    <message>
         <location filename="../browse_controller.cpp" line="1546"/>
         <source>Connecting to network folder…</source>
         <translation>正在连接网络文件夹…</translation>
@@ -5544,6 +5600,76 @@ Returned to the previous folder.</source>
         <location filename="../raw_parameters_controller.cpp" line="194"/>
         <source>Parameters applied to %1 %2 file(s) in this folder</source>
         <translation>已将参数应用到此文件夹中的 %1 个 %2 文件</translation>
+    </message>
+</context>
+<context>
+    <name>ImageExport</name>
+    <message>
+        <source>Full-resolution pixels are unavailable.</source>
+        <translation>无法读取原尺寸像素。</translation>
+    </message>
+    <message>
+        <source>The destination already exists. Choose another name or confirm replacement.</source>
+        <translation>目标文件已存在。请选择其他名称，或确认替换。</translation>
+    </message>
+    <message>
+        <source>Choose a local file to save to.</source>
+        <translation>请选择本地保存位置。</translation>
+    </message>
+    <message>
+        <source>Use the .%1 extension for the selected format.</source>
+        <translation>所选格式的文件扩展名应为 .%1。</translation>
+    </message>
+    <message>
+        <source>Choose a different name to keep the original image.</source>
+        <translation>请选择其他文件名，以保留原图。</translation>
+    </message>
+    <message>
+        <source>Choose a regular file as the destination.</source>
+        <translation>请选择普通文件作为保存目标。</translation>
+    </message>
+    <message>
+        <source>Could not prepare pixels for export.</source>
+        <translation>无法转换图片像素。</translation>
+    </message>
+    <message>
+        <source>Could not export the image.</source>
+        <translation>无法导出图片。</translation>
+    </message>
+</context>
+<context>
+    <name>ImageExportDialog</name>
+    <message>
+        <source>Save Image As</source>
+        <translation>另存图片</translation>
+    </message>
+    <message>
+        <source>Could not export images</source>
+        <translation>无法导出图片</translation>
+    </message>
+    <message>
+        <source>Could not save image</source>
+        <translation>无法保存图片</translation>
+    </message>
+    <message>
+        <source>Export %1 images</source>
+        <translation>导出 %1 张图片</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Saving image…</source>
+        <translation>正在保存图片…</translation>
+    </message>
+    <message>
+        <source>%1 of %2 processed</source>
+        <translation>已处理 %1 / %2 张</translation>
+    </message>
+    <message>
+        <source>Export progress</source>
+        <translation>导出进度</translation>
     </message>
 </context>
 </TS>

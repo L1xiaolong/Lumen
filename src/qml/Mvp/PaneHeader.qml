@@ -734,6 +734,7 @@ Rectangle {
             id: closeButton
             objectName: "closePaneButton-" + root.paneIndex
             visible: root.multiplePanes
+            enabled: !root.controller.exportBusy
             anchors.right: parent.right
             anchors.rightMargin: 4
             anchors.verticalCenter: navigationButtons.verticalCenter

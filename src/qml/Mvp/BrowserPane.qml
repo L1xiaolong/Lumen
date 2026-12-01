@@ -19,6 +19,7 @@ Rectangle {
     readonly property bool detailsMode: displayMode === 1
     signal newFolderRequested
     signal imageResizeRequested()
+    signal imageExportRequested()
 
     color: Theme.sensorWhite
     border.width: multiplePanes ? 1 : 0
@@ -447,7 +448,7 @@ Rectangle {
         property bool keyboardNavigating: false
         readonly property bool keyboardFocusVisible: activeFocus && keyboardNavigating
         function isBlankAt(x, y) {
-            const item = itemAtIndex(indexAt(x + contentX, y + contentY))
+            const item = itemAt(x + contentX, y + contentY)
             return !item || !item.containsThumbnailPoint(x, y)
         }
         onActiveFocusChanged: keyboardNavigating = activeFocus
@@ -536,6 +537,7 @@ Rectangle {
                     root.controller.activatePath(path)
                 }
                 onImageResizeRequested: root.imageResizeRequested()
+                onImageExportRequested: root.imageExportRequested()
             }
         }
 
@@ -560,7 +562,12 @@ Rectangle {
             anchors.fill: parent
             enabled: root.contentInteractionEnabled
             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
-            propagateComposedEvents: true
+            // Hand thumbnail presses to normal Qt hit testing. Composed event
+            // propagation can reach a pooled delegate after a row is removed.
+            onPressed: function(mouse) {
+                mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
+                                 contactSheet.isBlankAt(mouse.x, mouse.y)
+            }
             onClicked: function(mouse) {
                 root.activate()
                 if (mouse.button === Qt.BackButton) {
@@ -571,13 +578,12 @@ Rectangle {
                     root.controller.navigateForward()
                     return
                 }
-                const blank = contactSheet.isBlankAt(mouse.x, mouse.y)
-                if (blank && mouse.button === Qt.RightButton) {
+                if (!contactSheet.isBlankAt(mouse.x, mouse.y)) return
+                if (mouse.button === Qt.RightButton) {
                     workspaceMenu.popup(mouse.x, mouse.y)
                     return
                 }
-                if (blank) root.workspaceController.clearSelection()
-                mouse.accepted = blank
+                root.workspaceController.clearSelection()
             }
         }
     }

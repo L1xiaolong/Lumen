@@ -6,12 +6,14 @@
 #include "core/raw_plane_access.h"
 #include "io/directory_scanner.h"
 #include "io/drop_copy_operation.h"
+#include "io/image_exporter.h"
 #include "io/image_loader.h"
 #include "io/image_transformer.h"
 #include "io/raw_preset_store.h"
 #include "io/single_file_rename.h"
 #include "io/supported_image_formats.h"
 #include "platform/platform_services.h"
+#include "platform/image_export_picker.h"
 #include "browser/file_clipboard.h"
 #include "browser/thumbnail_model.h"
 
@@ -52,9 +54,9 @@
 
 namespace mvpview {
 namespace {
-// GUI-thread-only admission: editing is serialized across all browser panes.
+// GUI-thread-only admission: image operations are serialized across all browser panes.
 QSet<BrowseController*> transformObservers;
-QString transformingPath;
+QStringList imageOperationPaths;
 std::atomic<int> pendingTransfers{0};
 QString transformInProgress() {
     return QCoreApplication::translate("FileOperations", "An image operation is in progress. Please wait.");
@@ -65,12 +67,13 @@ void notifyTransformAvailability() {
 }
 
 bool conflictsWithTransform(const QStringList& paths) {
-    if (transformingPath.isEmpty()) return false;
     for (const auto& path : paths) {
-        const QString relative = QDir(path).relativeFilePath(transformingPath);
-        if (relative == QStringLiteral(".") ||
-            (!QDir::isAbsolutePath(relative) && relative != QStringLiteral("..") &&
-             !relative.startsWith(QStringLiteral("../")))) return true;
+        for (const auto& processingPath : imageOperationPaths) {
+            const QString relative = QDir(path).relativeFilePath(processingPath);
+            if (relative == QStringLiteral(".") ||
+                (!QDir::isAbsolutePath(relative) && relative != QStringLiteral("..") &&
+                 !relative.startsWith(QStringLiteral("../")))) return true;
+        }
     }
     return false;
 }
@@ -508,7 +511,7 @@ BrowseController::~BrowseController() {
     // Let an atomic file operation finish before destroying its completion target.
     transformPool_.waitForDone();
     if (transformBusy_) {
-        transformingPath.clear();
+        imageOperationPaths.clear();
         notifyTransformAvailability();
     }
 }
@@ -616,9 +619,14 @@ bool BrowseController::canEditRaw() const {
 }
 
 bool BrowseController::canTransform() const {
-    if (!transformingPath.isEmpty()) return false;
+    if (!imageOperationPaths.isEmpty()) return false;
     const auto paths = selectedImagePaths();
     return paths.size() == 1 && ImageTransformer::supportsEditing(paths.first());
+}
+
+QStringList BrowseController::exportableSelection() const {
+    if (!imageOperationPaths.isEmpty() || writableExportFormats().isEmpty()) return {};
+    return selectedImagePaths();
 }
 
 bool BrowseController::canRestoreSelected() const {
@@ -1355,13 +1363,25 @@ void BrowseController::editSelectedRawParameters() {
     if (canEditRaw()) emit rawParametersRequested(selectedPaths_.first());
 }
 
-QString BrowseController::startTransform(const QString& path, std::function<QString()> work) {
-    if (!transformingPath.isEmpty()) return transformInProgress();
-    transformingPath = path;
+void BrowseController::beginImageOperation(QStringList paths, const QString& status) {
+    imageOperationPaths = std::move(paths);
     transformBusy_ = true;
     emit transformBusyChanged();
     notifyTransformAvailability();
-    setStatusText(QCoreApplication::translate("BrowseController", "Processing %1…").arg(QFileInfo(path).fileName()));
+    setStatusText(status);
+}
+
+void BrowseController::finishImageOperation() {
+    imageOperationPaths.clear();
+    transformBusy_ = false;
+    exportBusy_ = false;
+    emit transformBusyChanged();
+}
+
+QString BrowseController::startTransform(const QString& path, std::function<QString()> work) {
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
+    beginImageOperation({path}, QCoreApplication::translate("BrowseController", "Processing %1…")
+                                    .arg(QFileInfo(path).fileName()));
     const QPointer<BrowseController> self(this);
     transformPool_.start([self, path, work = std::move(work)] {
         QString error;
@@ -1371,9 +1391,7 @@ QString BrowseController::startTransform(const QString& path, std::function<QStr
         if (!self) return;
         QMetaObject::invokeMethod(self, [self, path, error] {
             if (!self) return;
-            transformingPath.clear();
-            self->transformBusy_ = false;
-            emit self->transformBusyChanged();
+            self->finishImageOperation();
             if (error.isEmpty()) {
                 self->refreshTransformedPath(path);
                 self->setStatusText(QCoreApplication::translate("BrowseController", "Finished processing %1").arg(QFileInfo(path).fileName()));
@@ -1386,7 +1404,7 @@ QString BrowseController::startTransform(const QString& path, std::function<QStr
 }
 
 QString BrowseController::transformSelected(bool clockwise) {
-    if (!transformingPath.isEmpty()) return transformInProgress();
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
     if (!canTransform()) return QCoreApplication::translate("FileOperations", "Select one image first.");
     const QString path = selectedImagePaths().first();
     std::optional<RawImageParameters> raw = loader_->rawParameters(path);
@@ -1408,7 +1426,7 @@ QString BrowseController::rotateSelectedClockwise() { return transformSelected(t
 QString BrowseController::rotateSelectedCounterClockwise() { return transformSelected(false); }
 
 QString BrowseController::resizeSelected(int width, int height) {
-    if (!transformingPath.isEmpty()) return transformInProgress();
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
     if (!canTransform()) return QCoreApplication::translate("FileOperations", "Select one image first.");
     if (width <= 0 || height <= 0 || width > 100000 || height > 100000)
         return QCoreApplication::translate("FileOperations", "Enter dimensions between 1 and 100,000 pixels.");
@@ -1432,10 +1450,96 @@ QString BrowseController::resizeSelected(int width, int height) {
 }
 
 QString BrowseController::restoreSelected() {
-    if (!transformingPath.isEmpty()) return transformInProgress();
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
     if (!canRestoreSelected()) return QCoreApplication::translate("FileOperations", "No original image backup is available.");
     const QString path = selectedImagePaths().first();
     return startTransform(path, [path] { return ImageTransformer::restore(path); });
+}
+
+void BrowseController::openImageExportPicker(const QStringList& sources, QWindow* parentWindow) {
+    const auto formats = writableExportFormats();
+    if (sources.isEmpty() || formats.isEmpty()) {
+        emit imageExportPickerFinished({}, {}, false, tr("Select an image to export."));
+        return;
+    }
+    const QFileInfo source(sources.first());
+    ImageExportPickerOptions options;
+    options.directory = QDir::toNativeSeparators(source.absolutePath());
+    options.fileName = source.completeBaseName() + QStringLiteral("-export.") + formats.first();
+    options.batch = sources.size() > 1;
+    options.title = options.batch ? tr("Export %1 images").arg(sources.size()) : tr("Save Image As");
+    options.exportLabel = tr("Export");
+    options.formats = formats;
+
+    const QPointer<BrowseController> self(this);
+    showImageExportPicker(parentWindow, options, [self, batch = options.batch](ImageExportPickerResult result) {
+        if (!self) return;
+        const QString error = result.failed ? tr("Could not open the system export dialog.") : QString{};
+        // The save panel confirms replacement for the exact path it returns.
+        const bool overwrite = !batch && QFileInfo::exists(result.destination.toLocalFile());
+        emit self->imageExportPickerFinished(result.destination, result.format, overwrite, error);
+    });
+}
+
+QString BrowseController::startImageExport(const QStringList& paths, const QUrl& destination,
+                                            const QString& format, bool overwrite) {
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
+    if (paths.isEmpty()) return tr("Select an image to export.");
+    if (!writableExportFormats().contains(format)) return tr("This export format is unavailable.");
+
+    const bool batch = paths.size() > 1;
+    const QString target = destination.toLocalFile();
+    if (batch) {
+        if (target.isEmpty() || !QFileInfo(target).isDir()) return tr("Choose a local export folder.");
+    } else {
+        const QString error = imageExportDestinationError(paths.first(), target, format);
+        if (!error.isEmpty()) return error;
+    }
+
+    QVector<ImageExportSource> sources;
+    sources.reserve(paths.size());
+    for (const QString& path : paths) {
+        const auto raw = RawPresetStore::isHeaderlessImage(path) ? loader_->rawParameters(path)
+                                                               : loader_->rawParametersOverride(path);
+        sources.append({path, raw});
+    }
+    QStringList processingPaths = paths;
+    processingPaths.append(target);
+    exportBusy_ = true;
+    beginImageOperation(std::move(processingPaths), batch ? tr("Exporting %1 images…").arg(paths.size())
+                                          : tr("Saving %1…").arg(QFileInfo(target).fileName()));
+
+    const QPointer<BrowseController> self(this);
+    transformPool_.start([self, sources = std::move(sources), target, format, batch, overwrite] {
+        const auto reportProgress = [self](qsizetype completed) {
+            if (!self) return;
+            QMetaObject::invokeMethod(self, [self, completed] {
+                if (self) emit self->imageExportProgress(static_cast<int>(completed));
+            }, Qt::QueuedConnection);
+        };
+        ImageExportResult result = mvpview::exportImages(sources, target, format, batch, overwrite, reportProgress);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, batch, result = std::move(result)] {
+            if (!self) return;
+            self->finishImageOperation();
+            if (!result.savedPaths.isEmpty() &&
+                QFileInfo(result.savedPaths.first()).absolutePath() == self->currentDirectory_) {
+                self->rescanCurrentDirectory();
+            }
+            QString summary;
+            if (batch) {
+                summary = tr("%1 saved, %2 failed").arg(result.savedPaths.size()).arg(result.errors.size());
+            } else if (result.errors.isEmpty()) {
+                summary = tr("Saved %1").arg(QFileInfo(result.savedPaths.first()).fileName());
+            } else {
+                summary = tr("Could not save image");
+            }
+            self->setStatusText(batch || result.errors.isEmpty() ? summary : result.errors.first());
+            notifyTransformAvailability();
+            emit self->imageExportFinished(summary, result.errors);
+        }, Qt::QueuedConnection);
+    });
+    return {};
 }
 
 void BrowseController::refreshTransformedPath(const QString& path) {
@@ -1995,7 +2099,7 @@ void BrowseController::transferPaths(const QStringList& paths, bool move,
 }
 
 bool BrowseController::hasPendingFileOperations() {
-    return !transformingPath.isEmpty() || pendingTransfers.load() > 0;
+    return !imageOperationPaths.isEmpty() || pendingTransfers.load() > 0;
 }
 
 QStringList BrowseController::selectedImagePaths() const {

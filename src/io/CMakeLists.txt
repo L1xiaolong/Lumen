@@ -78,6 +78,8 @@ qt_add_library(mvpview_io STATIC
     image_loader.cpp
     image_transformer.h
     image_transformer.cpp
+    image_exporter.h
+    image_exporter.cpp
     single_file_rename.h
     single_file_rename.cpp
     drop_copy_operation.h

@@ -52,6 +52,7 @@ Item {
     signal activated
     signal selectionRequested(bool extend, bool toggle)
     signal imageResizeRequested()
+    signal imageExportRequested()
 
     component MetadataStrip: Item {
         id: metadataStrip
@@ -494,6 +495,7 @@ Item {
             isFolder: root.directory
             onOpenRequested: root.activated()
             onResizeRequested: root.imageResizeRequested()
+            onExportRequested: root.imageExportRequested()
         }
     }
 

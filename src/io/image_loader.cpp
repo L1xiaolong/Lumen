@@ -1008,6 +1008,15 @@ std::optional<RawImageParameters> ImageLoader::rawParameters(const QString& path
                                           : std::optional<RawImageParameters>(*found);
 }
 
+std::optional<RawImageParameters> ImageLoader::rawParametersOverride(const QString& path) const {
+    const QString normalized = QFileInfo(path).absoluteFilePath();
+    const QReadLocker lock(&rawParametersLock_);
+    if (!rawParameterRevisions_.contains(normalized)) return std::nullopt;
+    const auto found = rawParameters_.constFind(normalized);
+    return found == rawParameters_.cend() ? std::nullopt
+                                          : std::optional<RawImageParameters>(*found);
+}
+
 bool ImageLoader::isCached(DecodeRequest request) const {
     Q_ASSERT(thread() == QThread::currentThread());
     const auto snapshot = fileSnapshots_.constFind(request.path);

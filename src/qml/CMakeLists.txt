@@ -72,6 +72,7 @@ qt_add_qml_module(LumenQml
         Mvp/ImageOperationsMenu.qml
         Mvp/ImageReadout.qml
         Mvp/ImageResizeDialog.qml
+        Mvp/ImageExportDialog.qml
         Mvp/PropertiesHistogram.qml
         Mvp/PropertyFieldList.qml
         Mvp/RawNumberField.qml
