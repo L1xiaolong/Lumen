@@ -5,13 +5,14 @@ import QtQuick.Controls
 
 ComboBox {
     id: root
-    implicitHeight: 32
-    implicitWidth: 210
+    implicitHeight: 28
+    implicitWidth: 200
     leftPadding: 10
-    rightPadding: 28
+    rightPadding: 26
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : Theme.disabledOpacity
+
     contentItem: Text {
         text: root.displayText
         color: Theme.graphiteInk
@@ -21,14 +22,19 @@ ComboBox {
         elide: Text.ElideRight
     }
     indicator: Image {
-        x: root.width - width - 9
+        x: root.width - width - 8
         y: (root.height - height) / 2
-        width: 14
-        height: 14
+        width: 10
+        height: 10
+        opacity: 0.6
         source: Theme.iconPrefix + "chevron-down.svg"
+        sourceSize: Qt.size(20, 20)
+        fillMode: Image.PreserveAspectFit
+        smooth: true
+        mipmap: true
     }
     background: Rectangle {
-        radius: Theme.radius
+        radius: 6
         color: root.down ? Theme.pressedSurface : root.hovered ? Theme.softHover : Theme.raisedSurface
         border.width: root.visualFocus ? 2 : 1
         border.color: root.visualFocus ? Theme.probeBlue : root.hovered ? Theme.searchFieldHoverBorder : Theme.borderStrong
@@ -40,7 +46,9 @@ ComboBox {
         required property int index
         required property var modelData
         width: root.popup.availableWidth
-        height: 32
+        height: 26
+        leftPadding: 8
+        rightPadding: 8
         highlighted: root.highlightedIndex === index
         contentItem: Text {
             text: option.modelData
@@ -50,13 +58,16 @@ ComboBox {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        background: Rectangle { color: option.highlighted ? Theme.explorerSelectionBg : Theme.raisedSurface }
+        background: Rectangle {
+            radius: 4
+            color: option.highlighted ? Theme.softHover : "transparent"
+        }
     }
     popup: Popup {
-        y: root.height + 3
+        y: root.height + 4
         width: root.width
         implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding, 210)
-        padding: Theme.popupBorderWidth + Theme.unit
+        padding: 4
         contentItem: ListView {
             clip: true
             implicitHeight: contentHeight
@@ -69,6 +80,16 @@ ComboBox {
             color: Theme.raisedSurface
             border.color: Theme.borderStrong
             border.width: Theme.popupBorderWidth
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -2
+                z: -1
+                radius: Theme.popupRadius + 2
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.elevationHalo
+            }
         }
     }
 }

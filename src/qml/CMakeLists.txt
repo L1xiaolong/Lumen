@@ -92,6 +92,7 @@ qt_add_qml_module(LumenQml
         Mvp/NavigationThumbnail.qml
         Mvp/FileToolTip.qml
         Mvp/ThumbnailTile.qml
+        Mvp/ThumbnailBadge.qml
         Mvp/PanoramaBadge.qml
         Pages/BrowsePage.qml
         Pages/ComparePage.qml

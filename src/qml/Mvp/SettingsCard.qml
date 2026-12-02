@@ -481,6 +481,16 @@ Popup {
                 }
             }
             SettingsRow {
+                title: qsTr("Show thumbnail format badges")
+                controlWidth: 40
+                SettingsToggle {
+                    objectName: "settingsShowThumbnailFormatBadges"
+                    text: qsTr("Show thumbnail format badges")
+                    checked: root.settingsController ? root.settingsController.showThumbnailFormatBadges : true
+                    onToggled: if (root.settingsController) root.settingsController.showThumbnailFormatBadges = checked
+                }
+            }
+            SettingsRow {
                 title: qsTr("Honor EXIF orientation")
                 description: qsTr("Automatically rotate images according to their metadata.")
                 controlWidth: 40

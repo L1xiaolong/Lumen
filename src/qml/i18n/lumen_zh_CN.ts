@@ -3676,6 +3676,12 @@ Choose another folder or drop images here</source>
         <translation>填满预览框</translation>
     </message>
     <message>
+        <location filename="../Mvp/SettingsCard.qml" line="484"/>
+        <location filename="../Mvp/SettingsCard.qml" line="488"/>
+        <source>Show thumbnail format badges</source>
+        <translation>显示缩略图格式徽章</translation>
+    </message>
+    <message>
         <location filename="../Mvp/SettingsCard.qml" line="54"/>
         <source>View all shortcuts and change customizable bindings.</source>
         <translation>查看全部快捷键，并修改可自定义的按键。</translation>

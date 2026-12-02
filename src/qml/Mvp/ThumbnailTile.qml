@@ -49,6 +49,29 @@ Item {
     property bool selected: false
     property int selectionOrdinal: 0
     property int displayMode: 0
+    readonly property string normalizedFileType: fileType.toUpperCase()
+    readonly property bool isYuvFormat: normalizedFileType === "YUV"
+    readonly property bool isRawFormat:
+        normalizedFileType === "RAW" || normalizedFileType === "DNG" ||
+        normalizedFileType === "CR2" || normalizedFileType === "CR3" ||
+        normalizedFileType === "NEF" || normalizedFileType === "NRW" ||
+        normalizedFileType === "ARW" || normalizedFileType === "SR2" ||
+        normalizedFileType === "SRF" || normalizedFileType === "RAF" ||
+        normalizedFileType === "ORF" || normalizedFileType === "ORW" ||
+        normalizedFileType === "RW2" || normalizedFileType === "PEF" ||
+        normalizedFileType === "IIQ" || normalizedFileType === "3FR" ||
+        normalizedFileType === "ERF" || normalizedFileType === "MEF" ||
+        normalizedFileType === "MOS" || normalizedFileType === "MRW" ||
+        normalizedFileType === "X3F"
+    readonly property bool isProfessionalFormat: isYuvFormat || isRawFormat ||
+        normalizedFileType === "EXR" || normalizedFileType === "JXL" ||
+        normalizedFileType === "HDR" || normalizedFileType === "TIFF" || normalizedFileType === "TIF"
+    readonly property color formatBadgeSurface: isYuvFormat ? Theme.yuvBadgeSurface
+                                                            : isRawFormat ? Theme.rawBadgeSurface
+                                                                          : Theme.encodedBadgeSurface
+    readonly property color formatBadgeText: isYuvFormat ? Theme.yuvBadgeText
+                                                        : isRawFormat ? Theme.rawBadgeText
+                                                                      : Theme.encodedBadgeText
     signal activated
     signal selectionRequested(bool extend, bool toggle)
     signal imageResizeRequested()
@@ -56,36 +79,12 @@ Item {
 
     component MetadataStrip: Item {
         id: metadataStrip
-        required property string typeText
         required property var imageDimensions
         required property int sourceBitDepth
         required property string sizeText
         required property bool directory
         property string labelObjectName
-        property string badgeObjectName
 
-        readonly property string normalizedType: typeText.toUpperCase()
-        readonly property bool yuvType: normalizedType === "YUV"
-        readonly property bool rawType: normalizedType === "RAW" || normalizedType === "DNG" ||
-                                        normalizedType === "CR2" || normalizedType === "CR3" ||
-                                        normalizedType === "NEF" || normalizedType === "NRW" ||
-                                        normalizedType === "ARW" || normalizedType === "SR2" ||
-                                        normalizedType === "SRF" || normalizedType === "RAF" ||
-                                        normalizedType === "ORF" || normalizedType === "ORW" ||
-                                        normalizedType === "RW2" || normalizedType === "PEF" ||
-                                        normalizedType === "IIQ" || normalizedType === "3FR" ||
-                                        normalizedType === "ERF" || normalizedType === "MEF" ||
-                                        normalizedType === "MOS" || normalizedType === "MRW" ||
-                                        normalizedType === "X3F"
-        readonly property color badgeSurface: yuvType ? Theme.yuvBadgeSurface
-                                                     : rawType ? Theme.rawBadgeSurface
-                                                               : Theme.encodedBadgeSurface
-        readonly property color badgeBorder: yuvType ? Theme.yuvBadgeBorder
-                                                    : rawType ? Theme.rawBadgeBorder
-                                                              : Theme.encodedBadgeBorder
-        readonly property color badgeInk: yuvType ? Theme.yuvBadgeText
-                                                 : rawType ? Theme.rawBadgeText
-                                                           : Theme.encodedBadgeText
         readonly property string dimensionText:
             imageDimensions && imageDimensions.width > 0 && imageDimensions.height > 0
                 ? imageDimensions.width + "×" + imageDimensions.height
@@ -103,19 +102,18 @@ Item {
 
             Rectangle {
                 id: typeBadge
-                objectName: metadataStrip.badgeObjectName
-                visible: !metadataStrip.directory
+                visible: !metadataStrip.directory && root.detailsMode
                 Layout.preferredWidth: typeLabel.implicitWidth + 10
                 Layout.preferredHeight: 17
                 radius: 4
-                color: metadataStrip.badgeSurface
+                color: root.formatBadgeSurface
                 border.width: 0
 
                 Text {
                     id: typeLabel
                     anchors.centerIn: parent
-                    text: metadataStrip.normalizedType
-                    color: metadataStrip.badgeInk
+                    text: root.normalizedFileType
+                    color: root.formatBadgeText
                     font.family: Theme.uiFont
                     font.pixelSize: 10
                     font.weight: Theme.emphasisFontWeight
@@ -126,12 +124,18 @@ Item {
                 id: technicalText
                 objectName: metadataStrip.labelObjectName
                 Layout.fillWidth: true
+                readonly property string compactSize:
+                    metadataStrip.sizeText
+                        .replace(" MiB", "M").replace(" KiB", "K").replace(" GiB", "G")
+                        .replace(" MB", "M").replace(" KB", "K").replace(" GB", "G")
+                readonly property bool showBitDepth: metadataStrip.width >= 150
                 text: metadataStrip.directory
                       ? qsTr("Folder")
                       : root.rawParametersRequired
                         ? qsTranslate("RawParameters", "Set image parameters")
-                        : metadataStrip.dimensionText + " · " +
-                        metadataStrip.depthText + " · " + metadataStrip.sizeText
+                        : (showBitDepth
+                           ? metadataStrip.dimensionText + " · " + metadataStrip.depthText + " · " + compactSize
+                           : metadataStrip.dimensionText + " · " + compactSize)
                 elide: Text.ElideRight
                 color: root.selected ? Theme.selectionMutedInk : Theme.mutedInk
                 font.family: Theme.uiFont
@@ -232,11 +236,24 @@ Item {
                     smooth: true
                     mipmap: true
                 }
-                PanoramaBadge {
+                Row {
                     anchors.left: parent.left
-                    anchors.bottom: parent.bottom
+                    anchors.top: parent.top
                     anchors.margins: 4
-                    visible: root.panoramaCandidate
+                    spacing: 4
+                    visible: !root.directory
+
+                    ThumbnailBadge {
+                        objectName: "gridTypeBadge"
+                        visible: root.isProfessionalFormat &&
+                                 (!root.settingsController || root.settingsController.showThumbnailFormatBadges)
+                        text: root.normalizedFileType
+                        color: root.formatBadgeSurface
+                        textColor: root.formatBadgeText
+                    }
+                    PanoramaBadge {
+                        visible: root.panoramaCandidate
+                    }
                 }
             }
             Text {
@@ -262,13 +279,11 @@ Item {
                 anchors.right: gridName.right
                 anchors.top: gridName.bottom
                 anchors.topMargin: 3
-                typeText: root.fileType
                 imageDimensions: root.dimensions
                 sourceBitDepth: root.bitDepth
                 sizeText: root.fileSizeText
                 directory: root.directory
                 labelObjectName: "gridTechnicalLabel"
-                badgeObjectName: "gridTypeBadge"
             }
         }
     }

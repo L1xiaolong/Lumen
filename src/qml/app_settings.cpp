@@ -57,6 +57,7 @@ constexpr auto kDisplayColorSpaceKey = "color/displayColorSpace";
 constexpr auto kHonorExifOrientationKey = "display/honorExifOrientation";
 constexpr auto kCanvasBackgroundKey = "display/canvasBackground";
 constexpr auto kThumbnailPresentationKey = "display/thumbnailPresentation";
+constexpr auto kShowThumbnailFormatBadgesKey = "display/showThumbnailFormatBadges";
 constexpr auto kSmoothDisplayKey = "display/smoothDisplay";
 constexpr auto kLastUpdateCheckKey = "updates/lastCheckUtc";
 constexpr auto kIgnoredUpdateVersionKey = "updates/ignoredVersion";
@@ -240,6 +241,7 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
         settings.value(QLatin1String(kCanvasBackgroundKey), QStringLiteral("neutral")).toString());
     thumbnailPresentation_ = settings.value(QLatin1String(kThumbnailPresentationKey)).toString() == QStringLiteral("fill")
                                  ? QStringLiteral("fill") : QStringLiteral("fit");
+    showThumbnailFormatBadges_ = settings.value(QLatin1String(kShowThumbnailFormatBadgesKey), true).toBool();
     smoothDisplay_ = settings.value(QLatin1String(kSmoothDisplayKey), true).toBool();
     EncodedColorManagement::setEnabled(applyEmbeddedColorProfiles_);
     applyDisplayColorSpace();
@@ -384,6 +386,7 @@ void AppSettings::setSurfaceColorSpace(const QColorSpace& surface) {
 bool AppSettings::honorExifOrientation() const { return honorExifOrientation_; }
 QString AppSettings::canvasBackground() const { return canvasBackground_; }
 QString AppSettings::thumbnailPresentation() const { return thumbnailPresentation_; }
+bool AppSettings::showThumbnailFormatBadges() const { return showThumbnailFormatBadges_; }
 bool AppSettings::smoothDisplay() const { return smoothDisplay_; }
 bool AppSettings::colorManagementAvailable() const { return EncodedColorManagement::isAvailable(); }
 
@@ -514,6 +517,13 @@ void AppSettings::setThumbnailPresentation(const QString& mode) {
     thumbnailPresentation_ = normalized;
     QSettings().setValue(QLatin1String(kThumbnailPresentationKey), normalized);
     emit thumbnailPresentationChanged();
+}
+
+void AppSettings::setShowThumbnailFormatBadges(bool show) {
+    if (showThumbnailFormatBadges_ == show) return;
+    showThumbnailFormatBadges_ = show;
+    QSettings().setValue(QLatin1String(kShowThumbnailFormatBadgesKey), show);
+    emit showThumbnailFormatBadgesChanged();
 }
 
 void AppSettings::setSmoothDisplay(bool enabled) {
@@ -1035,6 +1045,7 @@ void AppSettings::restoreDefaults() {
     setHonorExifOrientation(true);
     setCanvasBackground(QStringLiteral("neutral"));
     setThumbnailPresentation(QStringLiteral("fit"));
+    setShowThumbnailFormatBadges(true);
     setSmoothDisplay(true);
     resetShortcuts();
 }
