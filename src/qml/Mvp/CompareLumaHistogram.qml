@@ -6,16 +6,18 @@ Rectangle {
 
     required property var controller
     property int slot: 0
-    readonly property color plotColor: "#E8ECEF"
+    readonly property color plotFillColor: "#40E8ECEF"
+    readonly property color plotStrokeColor: "#E6F4F4F6"
+    readonly property color gridColor: "#14FFFFFF"
     property var histogramData: {
         const revision = root.controller.histogramRevision
         return root.controller.histogram(root.slot)
     }
 
-    implicitWidth: 156
-    implicitHeight: 64
-    radius: 4
-    color: Theme.inspectionOverlayMuted
+    implicitWidth: 164
+    implicitHeight: 58
+    radius: 6
+    color: Theme.inspectionOverlay
     border.width: 1
     border.color: Theme.inspectionOverlayBorder
     clip: true
@@ -34,12 +36,23 @@ Rectangle {
     Canvas {
         id: graph
         anchors.fill: parent
-        anchors.margins: 5
+        anchors.margins: 6
         antialiasing: true
 
         onPaint: {
             const context = getContext("2d")
             context.reset()
+
+            // Subtle quarter gridlines for Studio scope readability
+            context.strokeStyle = root.gridColor
+            context.lineWidth = 1
+            for (let q = 1; q <= 3; ++q) {
+                const gx = Math.round(width * q / 4) + 0.5
+                context.beginPath()
+                context.moveTo(gx, 0)
+                context.lineTo(gx, height)
+                context.stroke()
+            }
 
             const channels = root.histogramData.channels || []
             const channel = channels.length > 0 ? channels[0] : null
@@ -67,15 +80,23 @@ Rectangle {
             context.moveTo(0, bottom)
             for (let point = 0; point < samples; ++point) {
                 const x = point * width / (samples - 1)
-                const y = bottom - (height - 3) * values[point] / maximum
+                const y = bottom - (height - 4) * values[point] / maximum
                 context.lineTo(x, y)
             }
             context.lineTo(width, bottom)
             context.closePath()
-            context.fillStyle = root.plotColor
+            context.fillStyle = root.plotFillColor
             context.fill()
-            context.strokeStyle = root.plotColor
-            context.lineWidth = 1
+
+            context.beginPath()
+            for (let point = 0; point < samples; ++point) {
+                const x = point * width / (samples - 1)
+                const y = bottom - (height - 4) * values[point] / maximum
+                if (point === 0) context.moveTo(x, y)
+                else context.lineTo(x, y)
+            }
+            context.strokeStyle = root.plotStrokeColor
+            context.lineWidth = 1.2
             context.stroke()
         }
     }

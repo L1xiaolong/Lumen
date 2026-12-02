@@ -2,11 +2,11 @@ import QtQuick
 import "."
 
 Text {
-    color: "#00FF00"
-    font.family: Theme.monoFont
-    font.pixelSize: 12
-    font.weight: Font.Bold
+    property bool monospace: false
+
+    color: Theme.inspectionText
+    font.family: monospace ? Theme.monoFont : Theme.uiFont
+    font.pixelSize: 11
+    font.weight: Font.Medium
     textFormat: Text.PlainText
-    style: Text.Outline
-    styleColor: "#D9000000"
 }

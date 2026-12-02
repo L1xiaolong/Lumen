@@ -3,7 +3,7 @@ import QtQuick
 
 QtObject {
     property bool darkMode: false
-    property string canvasBackgroundMode: "neutral"
+    property string canvasBackgroundMode: "dark"
 
     // Neutral workbench surfaces keep image content visually dominant.
     readonly property color sensorWhite: darkMode ? "#121214" : "#FAFAFA"
@@ -40,19 +40,22 @@ QtObject {
     readonly property color searchFieldHoverBorder: darkMode ? "#76767E" : "#A5A5AC"
     readonly property color searchFieldFocusBorder: accent
     readonly property color canvasBackground:
-        canvasBackgroundMode === "dark" ? "#2D2D30"
+        canvasBackgroundMode === "dark" ? "#141416"
         : canvasBackgroundMode === "black" ? "#000000"
         : canvasBackgroundMode === "white" ? "#FFFFFF"
-        : "#A0A0A0"
+        : "#7A7A7E"
 
-    // Image inspection overlays sit on top of arbitrary pixels, so they intentionally
-    // remain theme-independent and use a high-contrast photographic HUD palette.
-    readonly property color inspectionOverlay: "#E61B1F23"
-    readonly property color inspectionOverlayMuted: "#D91B1F23"
-    readonly property color inspectionOverlayBorder: "#66FFFFFF"
-    readonly property color inspectionText: "#FFFFFFFF"
-    readonly property color inspectionMutedText: "#DDE7EBEE"
-    readonly property color inspectionAccentText: "#FF9BCBFF"
+    // Studio inspection chrome and floating HUD overlays stay dark and translucent
+    // so image edges, highlights, and color fidelity remain visually uncompromised.
+    readonly property color studioToolbar: "#18181B"
+    readonly property color studioToolbarBorder: "#1FFFFFFF"
+    readonly property color studioDivider: "#26FFFFFF"
+    readonly property color inspectionOverlay: "#CC141416"
+    readonly property color inspectionOverlayMuted: "#D9141416"
+    readonly property color inspectionOverlayBorder: "#29FFFFFF"
+    readonly property color inspectionText: "#F4F4F6"
+    readonly property color inspectionMutedText: "#A1A1AA"
+    readonly property color inspectionAccentText: "#A5A5FF"
 
     // Compact file-type badges used by image metadata rows.
     readonly property color encodedBadgeSurface: darkMode ? "#22364D" : "#E8F1FC"

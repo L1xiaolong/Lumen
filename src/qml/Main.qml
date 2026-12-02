@@ -337,6 +337,7 @@ ApplicationWindow {
         controller: windowChrome
         enabled: !window.fullScreenUsesWindow
         maximized: window.visibility === Window.Maximized
+        forceDark: window.showingCompare
         visible: windowChrome.supported && window.visibility !== Window.FullScreen
     }
     Loader {
