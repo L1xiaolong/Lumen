@@ -207,7 +207,7 @@ class AppSettings final : public QObject {
     bool appliedOnce_ = false;
     QColorSpace surfaceColorSpace_;
     bool honorExifOrientation_ = true;
-    QString canvasBackground_ = QStringLiteral("neutral");
+    QString canvasBackground_ = QStringLiteral("dark");
     QString thumbnailPresentation_ = QStringLiteral("fit");
     bool smoothDisplay_ = true;
     QString updateState_ = QStringLiteral("idle");

@@ -6,6 +6,8 @@ Row {
     id: root
     required property var controller
     property bool maximized: false
+    property bool forceDark: false
+    readonly property string effectiveIconPrefix: forceDark ? "qrc:/icons/ui-dark/" : Theme.iconPrefix
     height: 44
     width: 138
     Repeater {
@@ -32,8 +34,10 @@ Row {
             background: Rectangle {
                 color: captionButton.index === 2
                     ? captionButton.visualPressed ? "#A82319" : captionButton.visualHover ? "#C42B1C" : "transparent"
-                    : captionButton.visualPressed ? Theme.explorerSelectionBg
-                    : captionButton.visualHover ? Theme.softHover : "transparent"
+                    : root.forceDark
+                      ? (captionButton.visualPressed ? "#303037" : captionButton.visualHover ? "#28282E" : "transparent")
+                      : (captionButton.visualPressed ? Theme.explorerSelectionBg
+                         : captionButton.visualHover ? Theme.softHover : "transparent")
                 border.width: captionButton.visualFocus ? 1 : 0
                 border.color: Theme.keyboardFocus
             }
@@ -44,7 +48,7 @@ Row {
                     width: 12
                     height: 12
                     sourceSize: Qt.size(24, 24)
-                    source: Theme.iconPrefix + "caption-" + (captionButton.index === 0 ? "minimize"
+                    source: root.effectiveIconPrefix + "caption-" + (captionButton.index === 0 ? "minimize"
                         : captionButton.index === 1 ? (root.maximized ? "restore" : "maximize")
                         : captionButton.visualHover || captionButton.visualPressed ? "close-white" : "close") + ".svg"
                 }

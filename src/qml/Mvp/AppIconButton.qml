@@ -13,6 +13,7 @@ Button {
     property string shortcutText: ""
     property bool compact: text.length === 0
     property bool suppressCheckedBackground: false
+    property bool forceDark: false
     property int controlSize: Theme.touchTarget
     property int renderedIconSize: Theme.iconSize
 
@@ -25,8 +26,12 @@ Button {
 
     background: Rectangle {
         color: (control.checked && !control.suppressCheckedBackground)
-               ? (control.down || control.hovered ? Theme.accentHoverSurface : Theme.accentSurface)
-               : control.down ? Theme.pressedSurface : control.hovered ? Theme.softHover : "transparent"
+               ? (control.forceDark
+                  ? (control.down || control.hovered ? "#383852" : "#2D2D43")
+                  : (control.down || control.hovered ? Theme.accentHoverSurface : Theme.accentSurface))
+               : control.forceDark
+                 ? (control.down ? "#303037" : control.hovered ? "#28282E" : "transparent")
+                 : (control.down ? Theme.pressedSurface : control.hovered ? Theme.softHover : "transparent")
         radius: 6
         border.width: control.visualFocus ? 1 : 0
         border.color: Theme.probeBlue
@@ -51,7 +56,9 @@ Button {
             Text {
                 visible: !control.compact
                 text: control.text
-                color: control.checked ? Theme.accent : Theme.graphiteInk
+                color: control.forceDark
+                       ? (control.checked ? "#A5A5FF" : "#DDDDE2")
+                       : (control.checked ? Theme.accent : Theme.graphiteInk)
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 font.weight: Font.Medium
