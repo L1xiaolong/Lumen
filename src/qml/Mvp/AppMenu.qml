@@ -5,10 +5,10 @@ Menu {
     id: control
     // Keep all custom menus attached to the Qt Quick window's input and focus routing.
     popupType: Popup.Item
-    implicitWidth: 220
-    padding: 6
-    topPadding: 6
-    bottomPadding: 6
+    implicitWidth: 196
+    padding: 4
+    topPadding: 4
+    bottomPadding: 4
     margins: 8
 
     delegate: AppMenuItem {}
@@ -31,5 +31,15 @@ Menu {
         radius: Theme.popupRadius
         border.color: Theme.borderStrong
         border.width: Theme.popupBorderWidth
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -2
+            z: -1
+            radius: Theme.popupRadius + 2
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.elevationHalo
+        }
     }
 }

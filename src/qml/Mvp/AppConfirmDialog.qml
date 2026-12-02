@@ -52,9 +52,19 @@ Dialog {
     }
     background: Rectangle {
         color: Theme.raisedSurface
-        radius: Theme.popupRadius
+        radius: 10
         border.color: Theme.borderStrong
         border.width: Theme.popupBorderWidth
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            z: -1
+            radius: 13
+            color: "transparent"
+            border.width: 3
+            border.color: Theme.elevationHalo
+        }
     }
     contentItem: Column {
         id: dialogContent

@@ -109,8 +109,7 @@ Item {
                 Layout.preferredHeight: 17
                 radius: 4
                 color: metadataStrip.badgeSurface
-                border.width: 1
-                border.color: metadataStrip.badgeBorder
+                border.width: 0
 
                 Text {
                     id: typeLabel
@@ -181,10 +180,8 @@ Item {
             readonly property bool textTruncated: gridName.truncated || gridMetaStrip.truncated
             Rectangle {
                 anchors.fill: parent
-                color: root.selected ? Theme.fileSelectionSurface : tileMouse.containsMouse ? Theme.paperWhite : "transparent"
+                color: tileMouse.containsMouse && !root.selected ? Theme.paperWhite : "transparent"
                 radius: 6
-                border.width: 1
-                border.color: root.selected ? Theme.fileSelectionBorder : tileMouse.containsMouse ? Theme.borderSubtle : "transparent"
             }
             Rectangle {
                 id: imageWell
@@ -195,10 +192,10 @@ Item {
                 anchors.rightMargin: 8
                 anchors.topMargin: 6
                 height: Math.round(width * 0.75)
-                radius: 4
+                radius: 5
                 color: Theme.thumbnailWell
-                border.color: Theme.borderSubtle
-                border.width: 0
+                border.color: root.selected ? Theme.accent : Theme.borderSubtle
+                border.width: root.selected ? 1.5 : 0
                 clip: true
                 Image {
                     id: gridPreview
@@ -386,20 +383,11 @@ Item {
         color: Theme.fileSelectionBadge
         Text {
             anchors.centerIn: parent
-            visible: root.selectionOrdinal > 0
-            text: root.selectionOrdinal
+            text: root.selectionOrdinal > 0 ? root.selectionOrdinal : "✓"
             color: Theme.primaryButtonText
             font.family: Theme.monoFont
             font.pixelSize: 10
             font.weight: Font.Medium
-        }
-        Rectangle {
-            anchors.centerIn: parent
-            visible: root.selectionOrdinal <= 0
-            width: 6
-            height: 6
-            radius: 3
-            color: Theme.primaryButtonText
         }
     }
 

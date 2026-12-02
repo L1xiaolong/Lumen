@@ -14,23 +14,26 @@ ToolTip {
             const separatorIndex = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
             summary = separatorIndex >= 0 ? path.slice(0, separatorIndex) : ""
         }
-        return [summary, modifiedText].filter(entry => entry.length > 0).join("\n")
+        return [summary, modifiedText].filter(entry => entry.length > 0).join(" · ")
     }
     text: details.length > 0 ? fileName + "\n" + details : fileName
-    delay: 800
+    delay: 650
     timeout: 8000
-    padding: 12
+    leftPadding: 10
+    rightPadding: 10
+    topPadding: 6
+    bottomPadding: 6
     margins: 8
-    implicitWidth: Math.min(480, Math.max(240, Math.max(nameLabel.implicitWidth, detailsLabel.implicitWidth) + 24))
+    implicitWidth: Math.min(380, Math.max(nameLabel.implicitWidth, detailsLabel.implicitWidth) + 20)
     contentItem: Column {
-        spacing: 6
+        spacing: 2
         Text {
             id: nameLabel
             width: parent.width
             text: control.fileName
             textFormat: Text.PlainText
-            wrapMode: Text.WrapAnywhere
-            color: Theme.graphiteInk
+            elide: Text.ElideMiddle
+            color: Theme.inspectionText
             font.family: Theme.uiFont
             font.pixelSize: 12
             font.weight: Font.Medium
@@ -40,9 +43,9 @@ ToolTip {
             width: parent.width
             text: control.details
             textFormat: Text.PlainText
-            wrapMode: Text.WrapAnywhere
+            elide: Text.ElideRight
             visible: text.length > 0
-            color: Theme.mutedInk
+            color: Theme.inspectionMutedText
             font.family: Theme.uiFont
             font.pixelSize: 11
         }
@@ -50,16 +53,16 @@ ToolTip {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: Theme.motionFast; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionFast; easing.type: Easing.OutCubic }
         }
     }
     exit: Transition {
         NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
     }
     background: Rectangle {
-        color: Theme.raisedSurface
-        radius: Theme.popupRadius
-        border.width: Theme.popupBorderWidth
-        border.color: Theme.borderStrong
+        color: "#EB18181B"
+        radius: 6
+        border.width: 1
+        border.color: "#24FFFFFF"
     }
 }
