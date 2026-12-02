@@ -386,11 +386,20 @@ Item {
         color: Theme.fileSelectionBadge
         Text {
             anchors.centerIn: parent
-            text: root.selectionOrdinal > 0 ? root.selectionOrdinal : "✓"
+            visible: root.selectionOrdinal > 0
+            text: root.selectionOrdinal
             color: Theme.primaryButtonText
             font.family: Theme.monoFont
             font.pixelSize: 10
             font.weight: Font.Medium
+        }
+        Rectangle {
+            anchors.centerIn: parent
+            visible: root.selectionOrdinal <= 0
+            width: 6
+            height: 6
+            radius: 3
+            color: Theme.primaryButtonText
         }
     }
 

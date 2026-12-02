@@ -115,7 +115,7 @@ Rectangle {
         }
     }
 
-        height: 38
+        height: root.multiplePanes ? 38 : 34
         color: root.multiplePanes && root.active ? Theme.activePaneHeader : Theme.sensorWhite
 
         MouseArea {
@@ -125,7 +125,7 @@ Rectangle {
 
         Row {
             id: navigationButtons
-            y: 5
+            anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
             anchors.leftMargin: 4
             spacing: 0
@@ -185,14 +185,17 @@ Rectangle {
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: selectionCount.visible || closeButton.visible ? 6 : 8
             anchors.verticalCenter: navigationButtons.verticalCenter
-            height: 28
+            height: root.multiplePanes ? 28 : 26
             radius: 6
-            color: showTextInput ? Theme.searchFieldSurface : Theme.paperWhite
+            color: showTextInput ? Theme.searchFieldSurface
+                 : (!root.multiplePanes && !locationHover.hovered && !locationPopup.opened) ? "transparent"
+                 : Theme.paperWhite
             border.width: 1
             border.color: locationField.locationError.length > 0 ? Theme.danger
                         : locationField.activeFocus ? Theme.searchFieldFocusBorder
-                        : locationHover.hovered ? Theme.searchFieldHoverBorder
-                                                : Theme.borderSubtle
+                        : locationHover.hovered || locationPopup.opened ? Theme.searchFieldHoverBorder
+                        : root.multiplePanes || showTextInput ? Theme.borderSubtle
+                        : "transparent"
             Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
             Behavior on color { ColorAnimation { duration: Theme.motionFast } }
 
@@ -366,6 +369,8 @@ Rectangle {
                 renderedIconSize: 14
                 enabled: root.controller.recentLocations.length > 0
                 checked: locationPopup.opened
+                opacity: (!root.multiplePanes && !locationFrame.showTextInput && !locationHover.hovered && !locationPopup.opened)
+                         ? (enabled ? 0.5 : Theme.disabledOpacity) : (enabled ? 1 : Theme.disabledOpacity)
                 iconSource: root.iconPrefix + "chevron-down.svg"
                 toolTipText: qsTranslate("BrowserPane", "Recent folders")
                 onClicked: {

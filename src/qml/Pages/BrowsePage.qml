@@ -62,6 +62,8 @@ Rectangle {
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
     readonly property rect titleBarLeftControls: toolbar.leftControlsBounds
+    readonly property rect titleBarCenterControls: toolbar.centerControlsBounds
+    readonly property rect titleBarRightControls: toolbar.rightControlsBounds
     signal fullScreenRequested(var paths, int initialIndex)
     signal settingsRequested()
     // Use visible, not opened: block input throughout popup enter/exit transitions.
@@ -78,7 +80,8 @@ Rectangle {
                                                        !directoryErrorDialog.visible &&
                                                        !directoryAccessDialog.visible &&
                                                        !missingRecentDirectoryDialog.visible &&
-                                                       !folderPicker.visible
+                                                       !folderPicker.visible &&
+                                                       !commandPalette.visible
     readonly property bool fileShortcutsEnabled: (workspaceController.hasActivePane === undefined ||
                                                   workspaceController.hasActivePane) &&
                                                   !shortcutContext.textInputFocused &&
@@ -151,11 +154,13 @@ Rectangle {
         iconPrefix: root.iconPrefix
         displayMode: root.displayMode
         sortMode: root.controller.sortMode
+        currentFolderName: root.controller ? root.controller.currentFolderName : ""
+        compareSelectionCount: root.workspaceController.workspaceSelectionCount !== undefined
+                               ? root.workspaceController.workspaceSelectionCount : 0
         openFolderShortcutText: root.configuredShortcutLabel("openFolder", Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O")
         compareShortcutText: root.configuredShortcutLabel("compare", "C")
         navigatorVisible: root.navigatorVisible
         navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", Qt.platform.os === "osx" ? "⌃B" : "Ctrl+B")
-        newFolderShortcutText: root.configuredShortcutLabel("newFolder", Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N")
         searchShortcutText: root.configuredShortcutLabel("find", Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F")
         compareEnabled: root.workspaceController.canCompare
         activePaneAvailable: root.workspaceController.hasActivePane === undefined
@@ -167,7 +172,6 @@ Rectangle {
                      root.workspaceController.paneCount <= 2
         galleryEnabled: root.workspaceController.paneCount === undefined ||
                         root.workspaceController.paneCount === 1
-        smoothDisplay: root.smoothDisplay
         navigationWidth: root.navigatorWidth
     }
 
@@ -194,8 +198,8 @@ Rectangle {
         function onClicked() { root.controller.chooseDirectory(); }
     }
     Connections {
-        target: toolbar.newFolderControl
-        function onClicked() { newFolderDialog.open(); }
+        target: toolbar.commandPaletteControl
+        function onClicked() { commandPalette.open(); }
     }
     Connections {
         target: toolbar.folderCompareControl
@@ -204,10 +208,6 @@ Rectangle {
     Connections {
         target: toolbar.compareControl
         function onClicked() { root.workspaceController.compareSelected(); }
-    }
-    Connections {
-        target: toolbar.smoothDisplayControl
-        function onClicked() { root.setSmoothDisplay(toolbar.smoothDisplayControl.checked); }
     }
     Connections {
         target: toolbar.navigatorControl
@@ -235,6 +235,23 @@ Rectangle {
         controller: root.controller
     }
 
+    CommandPalette {
+        id: commandPalette
+        modalParent: Overlay.overlay
+        controller: root.controller
+        workspaceController: root.workspaceController
+        settingsController: root.settingsController
+        navigatorVisible: root.navigatorVisible
+        smoothDisplay: root.smoothDisplay
+        iconPrefix: root.iconPrefix
+        onToggleNavigatorRequested: root.navigatorVisible = !root.navigatorVisible
+        onToggleSmoothDisplayRequested: root.setSmoothDisplay(!root.smoothDisplay)
+        onNewFolderRequested: newFolderDialog.open()
+        onImageResizeRequested: imageResizeDialog.openForSelection(root.controller)
+        onImageExportRequested: imageExportDialog.openForSelection(root.controller)
+        onSettingsRequested: root.settingsRequested()
+    }
+
     ImageResizeDialog {
         id: imageResizeDialog
         parent: Overlay.overlay
@@ -247,6 +264,8 @@ Rectangle {
 
     component WorkspaceBrowserPane: BrowserPane {
         id: pane
+        smoothDisplay: root.smoothDisplay
+        onSmoothDisplayToggled: function(enabled) { root.setSmoothDisplay(enabled) }
         onImageResizeRequested: imageResizeDialog.openForSelection(pane.controller)
         onImageExportRequested: imageExportDialog.openForSelection(pane.controller)
     }
@@ -262,8 +281,14 @@ Rectangle {
         Button {
             id: sidebarSettings
             objectName: "settingsButton"
-            anchors.fill: parent
-            anchors.margins: 6
+            anchors.left: parent.left
+            anchors.right: themeToggleButton.visible ? themeToggleButton.left : parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 6
+            anchors.rightMargin: themeToggleButton.visible ? 4 : 6
+            anchors.topMargin: 6
+            anchors.bottomMargin: 6
             text: qsTranslate("TopToolbar.ui", "Settings")
             Accessible.name: text
             hoverEnabled: true
@@ -277,28 +302,35 @@ Rectangle {
             }
             contentItem: Item {
                 Image {
-                    x: 12
+                    x: 10
                     anchors.verticalCenter: parent.verticalCenter
                     width: 16; height: 16
                     source: root.iconPrefix + "settings.svg"
                 }
                 Text {
-                    x: 38
+                    x: 34
                     anchors.verticalCenter: parent.verticalCenter
                     text: sidebarSettings.text
                     color: Theme.graphiteInk
                     font.family: Theme.uiFont
                     font.pixelSize: 13
                 }
-                Text {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.configuredShortcutLabel("settings", "Ctrl+,")
-                    color: Theme.faintInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: 11
-                }
+            }
+        }
+        AppIconButton {
+            id: themeToggleButton
+            objectName: "themeToggleButton"
+            visible: !!root.settingsController
+            anchors.right: parent.right
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            controlSize: 32
+            renderedIconSize: 16
+            iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
+            toolTipText: Theme.darkMode ? qsTr("Switch to light theme") : qsTr("Switch to dark theme")
+            onClicked: {
+                if (root.settingsController)
+                    root.settingsController.theme = Theme.darkMode ? "light" : "dark"
             }
         }
     }
@@ -1559,6 +1591,12 @@ Rectangle {
         SortMenu {
             controller: root.controller
         }
+        AppMenuSeparator {}
+        AppMenuItem {
+            objectName: "workspaceSmoothDisplayAction"
+            text: root.smoothDisplay ? qsTr("Disable smooth display") : qsTr("Enable smooth display")
+            onTriggered: root.setSmoothDisplay(!root.smoothDisplay)
+        }
     }
 
     // Shared item context menu for the gallery view. Its flavor follows the item
@@ -1852,6 +1890,11 @@ Rectangle {
         enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
                  galleryWorkspace.currentPreviewPath.length > 0
         onActivated: galleryWorkspace.showActualPixels()
+    }
+    Shortcut {
+        sequence: "Ctrl+K"
+        enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused
+        onActivated: commandPalette.open()
     }
     Shortcut {
         sequence: root.configuredShortcut("openFolder", "Ctrl+O")

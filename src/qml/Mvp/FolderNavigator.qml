@@ -61,6 +61,15 @@ Rectangle {
         return a === b
     }
 
+    function openInNewPane(path) {
+        if (!root.workspaceController || !root.workspaceController.canAddPane)
+            return
+        root.workspaceController.addFileManagerPane()
+        const pane = root.workspaceController.activePane
+        if (pane)
+            pane.openDirectory(path)
+    }
+
     function quickAccessEntries() {
         const entries = []
         const seen = ({})
@@ -188,6 +197,7 @@ Rectangle {
         color: "transparent"
         readonly property bool isCurrentDir: root.samePath(entry.path, root.controller.currentDirectory)
         readonly property bool selected: entry.kind !== "recent" && entry.kind !== "favorite" && isCurrentDir
+        readonly property bool rowHovered: sidebarPlaceMouse.containsMouse || openPaneMouse.containsMouse
 
         ToolTip.visible: (entry.kind === "recent" || entry.kind === "favorite") &&
                          sidebarPlaceMouse.containsMouse
@@ -196,13 +206,13 @@ Rectangle {
 
         Rectangle {
             anchors.fill: parent
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
             anchors.topMargin: 1
             anchors.bottomMargin: 1
-            radius: 5
+            radius: 6
             color: parent.selected ? root.selectionBg
-                   : sidebarPlaceMouse.containsMouse ? root.hoverBg : "transparent"
+                   : parent.rowHovered ? root.hoverBg : "transparent"
         }
 
         Image {
@@ -218,7 +228,7 @@ Rectangle {
         Text {
             objectName: "sidebarPlaceLabel-" + parent.entry.path
             x: place.iconX + 24
-            width: Math.max(0, parent.width - x - 12)
+            width: Math.max(0, parent.width - x - (openNewPaneBtn.visible ? 36 : 14))
             anchors.verticalCenter: parent.verticalCenter
             text: parent.entry.label
             elide: Text.ElideMiddle
@@ -246,6 +256,42 @@ Rectangle {
                     root.controller.openRecentDirectory(entry.path)
                 else
                     root.controller.openDirectory(entry.path)
+            }
+        }
+
+        Rectangle {
+            id: openNewPaneBtn
+            visible: place.rowHovered && !!root.workspaceController && root.workspaceController.canAddPane
+            anchors.right: parent.right
+            anchors.rightMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: 20
+            height: 20
+            radius: 4
+            color: openPaneMouse.pressed ? Theme.pressedSurface
+                 : openPaneMouse.containsMouse ? Theme.raisedSurface : "transparent"
+            border.width: openPaneMouse.containsMouse ? 1 : 0
+            border.color: Theme.borderSubtle
+
+            Text {
+                anchors.centerIn: parent
+                text: "+"
+                color: openPaneMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
+                font.family: root.nativeFont
+                font.pixelSize: 13
+                font.weight: Font.Medium
+            }
+
+            ToolTip.visible: openPaneMouse.containsMouse
+            ToolTip.text: qsTr("Open in new pane")
+            ToolTip.delay: 500
+
+            MouseArea {
+                id: openPaneMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openInNewPane(place.entry.path)
             }
         }
     }
@@ -283,10 +329,11 @@ Rectangle {
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Recent")
-                    color: recentHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
+                    color: recentHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
                     font.family: root.nativeFont
                     font.pixelSize: 11
-                    font.weight: Theme.emphasisFontWeight
+                    font.weight: Font.Medium
+                    font.letterSpacing: 0.6
                 }
                 Image {
                     anchors.right: parent.right
@@ -296,7 +343,8 @@ Rectangle {
                     height: 11
                     source: root.iconPrefix + "chevron-down.svg"
                     rotation: root.recentExpanded ? 0 : -90
-                    opacity: recentHeaderMouse.containsMouse ? 0.8 : 0.4
+                    opacity: recentHeaderMouse.containsMouse ? 0.75 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
                     Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
                 }
                 MouseArea {
@@ -334,10 +382,11 @@ Rectangle {
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Quick Access")
-                    color: quickHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
+                    color: quickHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
                     font.family: root.nativeFont
                     font.pixelSize: 11
-                    font.weight: Theme.emphasisFontWeight
+                    font.weight: Font.Medium
+                    font.letterSpacing: 0.6
                 }
                 Image {
                     anchors.right: parent.right
@@ -347,7 +396,8 @@ Rectangle {
                     height: 11
                     source: root.iconPrefix + "chevron-down.svg"
                     rotation: root.quickAccessExpanded ? 0 : -90
-                    opacity: quickHeaderMouse.containsMouse ? 0.8 : 0.4
+                    opacity: quickHeaderMouse.containsMouse ? 0.75 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
                     Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
                 }
                 MouseArea {
@@ -376,8 +426,8 @@ Rectangle {
                 id: favoritesHeader
                 objectName: "favoritesHeading"
                 Layout.fillWidth: true
-                implicitHeight: 26
-                visible: !!root.favoritesModel
+                visible: !!root.favoritesModel && favoriteRoots.count > 0
+                implicitHeight: visible ? 26 : 0
                 checkable: true
                 checked: true
                 hoverEnabled: true
@@ -393,10 +443,11 @@ Rectangle {
                         x: 16
                         anchors.verticalCenter: parent.verticalCenter
                         text: favoritesHeader.text
-                        color: favoritesHeader.hovered ? Theme.graphiteInk : Theme.mutedInk
+                        color: favoritesHeader.hovered ? Theme.graphiteInk : Theme.faintInk
                         font.family: root.nativeFont
-                        font.pixelSize: Theme.metadataFontSize
-                        font.weight: Theme.emphasisFontWeight
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        font.letterSpacing: 0.6
                     }
                     Image {
                         anchors.right: parent.right
@@ -406,23 +457,11 @@ Rectangle {
                         height: 11
                         source: root.iconPrefix + "chevron-down.svg"
                         rotation: favoritesHeader.checked ? 0 : -90
-                        opacity: favoritesHeader.hovered ? 0.8 : 0.4
+                        opacity: favoritesHeader.hovered ? 0.75 : 0
+                        Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
                         Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
                     }
                 }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 12
-                Layout.bottomMargin: 5
-                visible: favoritesHeader.visible && favoritesHeader.checked && favoriteRoots.count === 0
-                text: qsTr("Right-click a folder to pin it here.")
-                color: Theme.mutedInk
-                font.family: root.nativeFont
-                font.pixelSize: Theme.metadataFontSize
-                wrapMode: Text.Wrap
             }
 
             Repeater {
@@ -527,10 +566,11 @@ Rectangle {
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Locations")
-                    color: locationsHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
+                    color: locationsHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
                     font.family: root.nativeFont
                     font.pixelSize: 11
-                    font.weight: Theme.emphasisFontWeight
+                    font.weight: Font.Medium
+                    font.letterSpacing: 0.6
                 }
                 Image {
                     anchors.right: parent.right
@@ -540,7 +580,8 @@ Rectangle {
                     height: 11
                     source: root.iconPrefix + "chevron-down.svg"
                     rotation: root.locationsExpanded ? 0 : -90
-                    opacity: locationsHeaderMouse.containsMouse ? 0.8 : 0.4
+                    opacity: locationsHeaderMouse.containsMouse ? 0.75 : 0
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
                     Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
                 }
                 MouseArea {
@@ -717,6 +758,8 @@ Rectangle {
             readonly property bool isDirectory: hasChildren || isTreeNode
             readonly property bool isCurrentFolder:
                 filePath === root.controller.currentDirectory
+            readonly property bool rowHovered:
+                disclosureMouse.containsMouse || directoryMouse.containsMouse || treeOpenPaneMouse.containsMouse
             function toggleDirectoryExpansion() {
                 if (!treeDelegate.isDirectory)
                     return
@@ -731,14 +774,13 @@ Rectangle {
 
             Rectangle {
                 anchors.fill: parent
-                anchors.leftMargin: 6
-                anchors.rightMargin: 6
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
-                radius: 5
+                radius: 6
                 color: treeDelegate.isCurrentFolder ? root.selectionBg
-                       : disclosureMouse.containsMouse || directoryMouse.containsMouse
-                         ? root.hoverBg : "transparent"
+                       : treeDelegate.rowHovered ? root.hoverBg : "transparent"
             }
 
             Repeater {
@@ -779,7 +821,7 @@ Rectangle {
             Text {
                 x: (treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0)) * root.indentWidth + root.indentWidth +
                    root.iconSize_ + (root.macStyle ? 14 : 15)
-                width: Math.max(0, parent.width - x - 10)
+                width: Math.max(0, parent.width - x - (treeOpenNewPaneBtn.visible ? 36 : 12))
                 anchors.verticalCenter: parent.verticalCenter
                 text: treeDelegate.display
                 elide: Text.ElideMiddle
@@ -823,6 +865,42 @@ Rectangle {
                     root.controller.openDirectory(treeDelegate.filePath)
                 }
             }
+
+            Rectangle {
+                id: treeOpenNewPaneBtn
+                visible: treeDelegate.rowHovered && !!root.workspaceController && root.workspaceController.canAddPane
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                width: 20
+                height: 20
+                radius: 4
+                color: treeOpenPaneMouse.pressed ? Theme.pressedSurface
+                     : treeOpenPaneMouse.containsMouse ? Theme.raisedSurface : "transparent"
+                border.width: treeOpenPaneMouse.containsMouse ? 1 : 0
+                border.color: Theme.borderSubtle
+
+                Text {
+                    anchors.centerIn: parent
+                    text: "+"
+                    color: treeOpenPaneMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
+                    font.family: root.nativeFont
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+
+                ToolTip.visible: treeOpenPaneMouse.containsMouse
+                ToolTip.text: qsTr("Open in new pane")
+                ToolTip.delay: 500
+
+                MouseArea {
+                    id: treeOpenPaneMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.openInNewPane(treeDelegate.filePath)
+                }
+            }
         }
 
     }
@@ -843,14 +921,7 @@ Rectangle {
             text: qsTr("Open in new pane")
             visible: !!root.workspaceController
             enabled: !!root.workspaceController && root.workspaceController.canAddPane
-            onTriggered: {
-                if (!root.workspaceController || !root.workspaceController.canAddPane)
-                    return
-                root.workspaceController.addFileManagerPane()
-                const pane = root.workspaceController.activePane
-                if (pane)
-                    pane.openDirectory(root.contextPath)
-            }
+            onTriggered: root.openInNewPane(root.contextPath)
         }
         AppMenuItem {
             objectName: "sidebarPinFolderAction"

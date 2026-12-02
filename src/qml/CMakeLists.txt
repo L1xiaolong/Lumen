@@ -85,6 +85,7 @@ qt_add_qml_module(LumenQml
         Mvp/ProductionFullScreenCanvas.qml
         Mvp/ProductionPanoramaCanvas.qml
         Mvp/TopToolbar.ui.qml
+        Mvp/CommandPalette.qml
         Mvp/WindowCaptionButtons.qml
         Mvp/ApplicationNotices.qml
         Mvp/ThumbnailViewport.qml
@@ -161,6 +162,8 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/settings.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sidebar.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sync.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/sun.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/moon.svg
 )
 qt_add_resources(LumenQml "mvpview_qml_icons"
     PREFIX "/icons/ui"
