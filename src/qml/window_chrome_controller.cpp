@@ -112,8 +112,16 @@ void WindowChromeController::activateCaptionButton(int index) {
     QTimer::singleShot(0, this, [this, index] {
         if (!window_ || suspended_) return;
         setCaptionState(-1, -1);
-        if (index == 0) window_->showMinimized();
-        else if (index == 1) {
+        if (index == 0) {
+#ifdef Q_OS_WIN
+            if (supported()) {
+                // Let Windows retain the pre-minimize state for taskbar restores.
+                SendMessageW(reinterpret_cast<HWND>(nativeHandle_), WM_SYSCOMMAND, SC_MINIMIZE, 0);
+                return;
+            }
+#endif
+            window_->showMinimized();
+        } else if (index == 1) {
             if (window_->visibility() == QWindow::Maximized) window_->showNormal();
             else window_->showMaximized();
         } else if (index == 2) window_->close();
