@@ -53,6 +53,8 @@ class AppSettings final : public QObject {
                    colorDisplayChanged)
     Q_PROPERTY(QString thumbnailPresentation READ thumbnailPresentation WRITE setThumbnailPresentation
                    NOTIFY thumbnailPresentationChanged)
+    Q_PROPERTY(bool showThumbnailFormatBadges READ showThumbnailFormatBadges WRITE
+                   setShowThumbnailFormatBadges NOTIFY showThumbnailFormatBadgesChanged)
     Q_PROPERTY(
         bool smoothDisplay READ smoothDisplay WRITE setSmoothDisplay NOTIFY smoothDisplayChanged)
     Q_PROPERTY(bool colorManagementAvailable READ colorManagementAvailable CONSTANT)
@@ -91,6 +93,7 @@ class AppSettings final : public QObject {
     [[nodiscard]] bool honorExifOrientation() const;
     [[nodiscard]] QString canvasBackground() const;
     [[nodiscard]] QString thumbnailPresentation() const;
+    [[nodiscard]] bool showThumbnailFormatBadges() const;
     [[nodiscard]] bool smoothDisplay() const;
     [[nodiscard]] bool colorManagementAvailable() const;
     [[nodiscard]] QString updateState() const;
@@ -130,6 +133,7 @@ class AppSettings final : public QObject {
     void setHonorExifOrientation(bool enabled);
     void setCanvasBackground(const QString& background);
     void setThumbnailPresentation(const QString& mode);
+    void setShowThumbnailFormatBadges(bool show);
     void setSmoothDisplay(bool enabled);
 
     Q_INVOKABLE QString nativeShortcutText(const QString& sequence) const;
@@ -166,6 +170,7 @@ class AppSettings final : public QObject {
     void shortcutsChanged();
     void colorDisplayChanged();
     void thumbnailPresentationChanged();
+    void showThumbnailFormatBadgesChanged();
     void smoothDisplayChanged();
 
   private:
@@ -209,6 +214,7 @@ class AppSettings final : public QObject {
     bool honorExifOrientation_ = true;
     QString canvasBackground_ = QStringLiteral("dark");
     QString thumbnailPresentation_ = QStringLiteral("fit");
+    bool showThumbnailFormatBadges_ = true;
     bool smoothDisplay_ = true;
     QString updateState_ = QStringLiteral("idle");
     QString latestVersion_;

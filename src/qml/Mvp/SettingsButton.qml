@@ -5,8 +5,9 @@ Button {
     id: root
     property bool primary: false
     property bool destructive: false
-    implicitHeight: 32
-    implicitWidth: Math.max(72, label.implicitWidth + 24)
+
+    implicitHeight: 28
+    implicitWidth: Math.max(68, label.implicitWidth + 24)
     leftPadding: 12
     rightPadding: 12
     hoverEnabled: true
@@ -14,22 +15,41 @@ Button {
     opacity: enabled ? 1 : Theme.disabledOpacity
     scale: root.down ? 0.97 : 1.0
     Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+
     contentItem: Text {
         id: label
         text: root.text
-        color: root.primary ? Theme.primaryButtonText : root.destructive ? Theme.danger : Theme.graphiteInk
+        color: (root.primary || root.destructive) ? "#FFFFFF" : Theme.graphiteInk
         font.family: Theme.uiFont
         font.pixelSize: 12
-        font.weight: root.primary ? Theme.emphasisFontWeight : Theme.bodyFontWeight
+        font.weight: (root.primary || root.destructive) ? Theme.emphasisFontWeight : Theme.bodyFontWeight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
+
     background: Rectangle {
-        radius: Theme.radius
-        color: root.primary ? (root.down ? Theme.primaryButton : root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
-               : root.down ? Theme.pressedSurface : root.hovered ? Theme.softHover : "transparent"
-        border.width: root.visualFocus ? 2 : root.destructive ? 1 : 0
-        border.color: root.visualFocus ? Theme.probeBlue : root.destructive ? Theme.dangerBorder : "transparent"
+        radius: 6
+        color: root.primary
+               ? (root.down ? Theme.primaryButtonPressed : root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
+               : root.destructive
+                 ? (root.down || root.hovered ? Theme.dangerHover : Theme.danger)
+                 : (root.down ? Theme.pressedSurface : root.hovered ? Theme.softHover : Theme.raisedSurface)
+        border.width: root.visualFocus ? 2 : (root.primary || root.destructive) ? 0 : 1
+        border.color: root.visualFocus ? Theme.probeBlue : Theme.borderStrong
+        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+
+        // Subtle top inner highlight on filled action buttons
+        Rectangle {
+            visible: root.primary || root.destructive
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 1
+            anchors.rightMargin: 1
+            height: 1
+            radius: 1
+            color: "#26FFFFFF"
+        }
     }
 }
