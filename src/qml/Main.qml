@@ -25,9 +25,11 @@ ApplicationWindow {
     readonly property rect titleBarLeftControls: showingCompare && comparePage
         ? comparePage.titleBarLeftControls
         : browsePage ? browsePage.titleBarLeftControls : Qt.rect(0, 0, 0, 0)
+    readonly property rect titleBarCenterControls: !showingCompare && browsePage
+        ? browsePage.titleBarCenterControls : Qt.rect(0, 0, 0, 0)
     readonly property rect titleBarRightControls: showingCompare && comparePage
         ? comparePage.titleBarRightControls
-        : Qt.rect(0, 0, 0, 0)
+        : browsePage ? browsePage.titleBarRightControls : Qt.rect(0, 0, 0, 0)
     color: Theme.sensorWhite
     palette.window: Theme.sensorWhite
     palette.windowText: Theme.graphiteInk

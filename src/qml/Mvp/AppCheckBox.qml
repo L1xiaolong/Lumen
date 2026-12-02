@@ -26,14 +26,13 @@ CheckBox {
         border.color: root.visualFocus ? Theme.probeBlue
                     : root.checked ? Theme.primaryButton
                     : root.hovered ? Theme.searchFieldHoverBorder : Theme.searchFieldBorder
-        Text {
+        Rectangle {
             anchors.centerIn: parent
             visible: root.checked
-            text: "✓"
+            width: 6
+            height: 6
+            radius: 3
             color: Theme.primaryButtonText
-            font.family: Theme.uiFont
-            font.pixelSize: 12
-            font.weight: Theme.emphasisFontWeight
         }
     }
 

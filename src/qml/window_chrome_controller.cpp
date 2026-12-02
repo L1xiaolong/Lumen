@@ -176,7 +176,7 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
         }
         const QPointF local(point.x / window_->devicePixelRatio(), point.y / window_->devicePixelRatio());
         if (local.y() < window_->property("unifiedTitleBarHeight").toReal()) {
-            for (const char* name : {"titleBarLeftControls", "titleBarRightControls"}) {
+            for (const char* name : {"titleBarLeftControls", "titleBarCenterControls", "titleBarRightControls"}) {
                 if (window_->property(name).toRectF().contains(local)) { *result = HTCLIENT; return true; }
             }
             *result = HTCAPTION;

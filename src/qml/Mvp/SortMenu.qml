@@ -12,22 +12,30 @@ AppMenu {
 
     AppMenuItem {
         objectName: "sortByNameAction"
-        text: (root.controller.sortMode === 0 ? "✓  " : "    ") + qsTr("Name")
+        showCheckSlot: true
+        checkedMark: root.controller.sortMode === 0
+        text: qsTr("Name")
         onTriggered: root.controller.setSortMode(0)
     }
     AppMenuItem {
         objectName: "sortByModifiedAction"
-        text: (root.controller.sortMode === 1 ? "✓  " : "    ") + qsTr("Modified time")
+        showCheckSlot: true
+        checkedMark: root.controller.sortMode === 1
+        text: qsTr("Modified time")
         onTriggered: root.controller.setSortMode(1)
     }
     AppMenuItem {
         objectName: "sortBySizeAction"
-        text: (root.controller.sortMode === 2 ? "✓  " : "    ") + qsTr("File size")
+        showCheckSlot: true
+        checkedMark: root.controller.sortMode === 2
+        text: qsTr("File size")
         onTriggered: root.controller.setSortMode(2)
     }
     AppMenuItem {
         objectName: "sortByTypeAction"
-        text: (root.controller.sortMode === 3 ? "✓  " : "    ") + qsTr("File type")
+        showCheckSlot: true
+        checkedMark: root.controller.sortMode === 3
+        text: qsTr("File type")
         onTriggered: root.controller.setSortMode(3)
     }
 }

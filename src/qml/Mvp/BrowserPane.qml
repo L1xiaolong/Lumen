@@ -17,6 +17,8 @@ Rectangle {
     property string iconPrefix: Theme.iconPrefix
     property int displayMode: controller.displayMode
     readonly property bool detailsMode: displayMode === 1
+    property bool smoothDisplay: true
+    signal smoothDisplayToggled(bool enabled)
     signal newFolderRequested
     signal imageResizeRequested()
     signal imageExportRequested()
@@ -679,11 +681,39 @@ Rectangle {
             onTriggered: root.controller.openCurrentDirectoryInFileManager()
         }
         AppMenuSeparator {}
-        AppMenuItem { text: qsTr("Refresh"); onTriggered: root.controller.refresh() }
-        AppMenuItem { text: qsTr("Select all"); onTriggered: root.controller.selectAll() }
-        AppMenuItem { text: qsTr("Paste"); enabled: root.controller.canPaste; onTriggered: root.controller.pasteItems() }
+        AppMenuItem {
+            text: qsTr("Refresh")
+            shortcutText: Qt.platform.os === "osx" ? "⌘R" : "Ctrl+R"
+            onTriggered: root.controller.refresh()
+        }
+        AppMenuItem {
+            text: qsTr("Select all")
+            shortcutText: Qt.platform.os === "osx" ? "⌘A" : "Ctrl+A"
+            onTriggered: root.controller.selectAll()
+        }
+        AppMenuItem {
+            text: qsTr("Paste")
+            shortcutText: Qt.platform.os === "osx" ? "⌘V" : "Ctrl+V"
+            enabled: root.controller.canPaste
+            onTriggered: root.controller.pasteItems()
+        }
         AppMenuSeparator {}
-        AppMenuItem { text: qsTr("New folder…"); onTriggered: root.newFolderRequested() }
+        AppMenuItem {
+            text: qsTr("New folder…")
+            shortcutText: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
+            onTriggered: root.newFolderRequested()
+        }
+        AppMenuSeparator {}
+        SortMenu {
+            controller: root.controller
+        }
+        AppMenuSeparator {}
+        AppMenuItem {
+            objectName: "paneSmoothDisplayAction"
+            text: root.smoothDisplay ? qsTranslate("BrowsePage", "Disable smooth display")
+                                     : qsTranslate("BrowsePage", "Enable smooth display")
+            onTriggered: root.smoothDisplayToggled(!root.smoothDisplay)
+        }
     }
 
 }
