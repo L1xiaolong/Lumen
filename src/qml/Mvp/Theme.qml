@@ -3,15 +3,16 @@ import QtQuick
 
 QtObject {
     property bool darkMode: false
-    property string canvasBackgroundMode: "dark"
+    property string canvasBackgroundMode: "neutral"
 
     // Neutral workbench surfaces keep image content visually dominant.
     readonly property color sensorWhite: darkMode ? "#121214" : "#FAFAFA"
     readonly property color paperWhite: darkMode ? "#19191D" : "#F4F4F5"
     readonly property color raisedSurface: darkMode ? "#202024" : "#FFFFFF"
     readonly property color opticalGray: darkMode ? "#2C2C32" : "#E5E5E7"
-    readonly property color borderSubtle: darkMode ? "#14FFFFFF" : "#12000000"
-    readonly property color borderStrong: darkMode ? "#26FFFFFF" : "#22000000"
+    readonly property color borderSubtle: darkMode ? "#12FFFFFF" : "#0C000000"
+    readonly property color borderStrong: darkMode ? "#20FFFFFF" : "#14000000"
+    readonly property color elevationHalo: darkMode ? "#28000000" : "#0A000000"
     readonly property color softHover: darkMode ? "#28282E" : "#EEEEEF"
     readonly property color pressedSurface: darkMode ? "#303037" : "#E5E5E7"
     readonly property color graphiteInk: darkMode ? "#DDDDE2" : "#303036"
@@ -34,28 +35,29 @@ QtObject {
     readonly property color primaryButton: accent
     readonly property color primaryButtonHover: darkMode ? "#B7B7FF" : "#4D4DC1"
     readonly property color primaryButtonText: darkMode ? "#1B1B31" : "#FFFFFF"
-    readonly property color overlay: darkMode ? "#73000000" : "#660E1820"
+    readonly property color overlay: darkMode ? "#52000000" : "#29000000"
     readonly property color searchFieldSurface: darkMode ? "#242426" : "#FFFFFF"
     readonly property color searchFieldBorder: darkMode ? "#525258" : "#D9D9DC"
     readonly property color searchFieldHoverBorder: darkMode ? "#76767E" : "#A5A5AC"
     readonly property color searchFieldFocusBorder: accent
     readonly property color canvasBackground:
-        canvasBackgroundMode === "dark" ? "#141416"
+        canvasBackgroundMode === "dark" ? "#2D2D30"
         : canvasBackgroundMode === "black" ? "#000000"
         : canvasBackgroundMode === "white" ? "#FFFFFF"
-        : "#7A7A7E"
+        : "#A0A0A0"
 
-    // Studio inspection chrome and floating HUD overlays stay dark and translucent
-    // so image edges, highlights, and color fidelity remain visually uncompromised.
     readonly property color studioToolbar: "#18181B"
     readonly property color studioToolbarBorder: "#1FFFFFFF"
     readonly property color studioDivider: "#26FFFFFF"
-    readonly property color inspectionOverlay: "#CC141416"
-    readonly property color inspectionOverlayMuted: "#D9141416"
-    readonly property color inspectionOverlayBorder: "#29FFFFFF"
-    readonly property color inspectionText: "#F4F4F6"
-    readonly property color inspectionMutedText: "#A1A1AA"
-    readonly property color inspectionAccentText: "#A5A5FF"
+
+    // Image inspection overlays sit on top of arbitrary pixels, so they intentionally
+    // remain theme-independent and use a high-contrast photographic HUD palette.
+    readonly property color inspectionOverlay: "#E61B1F23"
+    readonly property color inspectionOverlayMuted: "#D91B1F23"
+    readonly property color inspectionOverlayBorder: "#66FFFFFF"
+    readonly property color inspectionText: "#FFFFFFFF"
+    readonly property color inspectionMutedText: "#DDE7EBEE"
+    readonly property color inspectionAccentText: "#FF9BCBFF"
 
     // Compact file-type badges used by image metadata rows.
     readonly property color encodedBadgeSurface: darkMode ? "#22364D" : "#E8F1FC"
