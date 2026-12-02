@@ -1,6 +1,5 @@
 #include "platform/image_export_picker.h"
 
-#include <QFileInfo>
 #include <QGuiApplication>
 #include <QWindow>
 
@@ -43,8 +42,8 @@
 #include <shobjidl.h>
 #include <shlobj.h>
 
-#include <atomic>
 #include <memory>
+#include <vector>
 #endif
 
 namespace mvpview {
@@ -108,61 +107,6 @@ struct ComApartment {
     ~ComApartment() { if (SUCCEEDED(status)) CoUninitialize(); }
 };
 
-// Keep the Windows file name and default extension in sync with the labeled format control.
-class SaveFormatEvents final : public IFileDialogEvents, public IFileDialogControlEvents {
-  public:
-    SaveFormatEvents(IFileDialog* dialog, const QStringList& formats)
-        : dialog_(dialog), formats_(formats) {}
-
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override {
-        if (!object) return E_POINTER;
-        *object = nullptr;
-        if (id == IID_IUnknown || id == IID_IFileDialogEvents)
-            *object = static_cast<IFileDialogEvents*>(this);
-        else if (id == IID_IFileDialogControlEvents)
-            *object = static_cast<IFileDialogControlEvents*>(this);
-        else return E_NOINTERFACE;
-        AddRef();
-        return S_OK;
-    }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
-    ULONG STDMETHODCALLTYPE Release() override {
-        const ULONG left = --references_;
-        if (!left) delete this;
-        return left;
-    }
-    HRESULT STDMETHODCALLTYPE OnItemSelected(IFileDialogCustomize*, DWORD control, DWORD item) override {
-        if (control != formatCombo || item >= static_cast<DWORD>(formats_.size())) return S_OK;
-        const QString& extension = formats_.at(static_cast<qsizetype>(item));
-        LPWSTR rawName = nullptr;
-        if (SUCCEEDED(dialog_->GetFileName(&rawName)) && rawName) {
-            const QString name = QString::fromWCharArray(rawName);
-            CoTaskMemFree(rawName);
-            const QString previous = QFileInfo(name).suffix().toLower();
-            if (previous != extension && (formats_.contains(previous) || previous == QStringLiteral("jpeg"))) {
-                const QString updated = name.left(name.size() - previous.size()) + extension;
-                dialog_->SetFileName(wide(updated));
-            }
-        }
-        return dialog_->SetDefaultExtension(wide(extension));
-    }
-    HRESULT STDMETHODCALLTYPE OnFileOk(IFileDialog*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnFolderChanging(IFileDialog*, IShellItem*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnFolderChange(IFileDialog*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnSelectionChange(IFileDialog*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnShareViolation(IFileDialog*, IShellItem*, FDE_SHAREVIOLATION_RESPONSE*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnOverwrite(IFileDialog*, IShellItem*, FDE_OVERWRITE_RESPONSE*) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnButtonClicked(IFileDialogCustomize*, DWORD) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnCheckButtonToggled(IFileDialogCustomize*, DWORD, BOOL) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE OnControlActivating(IFileDialogCustomize*, DWORD) override { return S_OK; }
-
-  private:
-    std::atomic<ULONG> references_{1};
-    IFileDialog* dialog_;
-    const QStringList& formats_;
-};
-
 ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPickerOptions& options) {
     const ImageExportPickerResult failure{{}, {}, true};
     const ComApartment apartment;
@@ -175,13 +119,38 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
     FILEOPENDIALOGOPTIONS flags{};
     if (FAILED(dialog->GetOptions(&flags))) return failure;
     flags |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
-    flags |= options.batch ? (FOS_PICKFOLDERS | FOS_FILEMUSTEXIST) : (FOS_OVERWRITEPROMPT | FOS_NODEREFERENCELINKS);
+    flags |= options.batch ? (FOS_PICKFOLDERS | FOS_FILEMUSTEXIST)
+                           : (FOS_OVERWRITEPROMPT | FOS_NODEREFERENCELINKS | FOS_STRICTFILETYPES);
     if (FAILED(dialog->SetOptions(flags))) return failure;
     dialog->SetTitle(wide(options.title));
-    if (options.batch) dialog->SetOkButtonLabel(wide(options.exportLabel));
-    else {
-        dialog->SetFileName(wide(options.fileName));
-        dialog->SetDefaultExtension(wide(options.formats.first()));
+
+    ComPtr<IFileDialogCustomize> controls;
+    if (options.batch) {
+        dialog->SetOkButtonLabel(wide(options.exportLabel));
+        // Folder pickers do not support native file-type filters.
+        IFileDialogCustomize* rawControls = nullptr;
+        if (FAILED(dialog->QueryInterface(IID_PPV_ARGS(&rawControls)))) return failure;
+        controls.reset(rawControls);
+        if (FAILED(controls->StartVisualGroup(formatGroup, wide(formatLabel))) ||
+            FAILED(controls->AddComboBox(formatCombo))) return failure;
+        for (qsizetype index = 0; index < options.formats.size(); ++index) {
+            const QString label = formatName(options.formats.at(index));
+            if (FAILED(controls->AddControlItem(formatCombo, static_cast<DWORD>(index), wide(label)))) return failure;
+        }
+        if (FAILED(controls->EndVisualGroup()) ||
+            FAILED(controls->SetSelectedControlItem(formatCombo, 0))) return failure;
+    } else {
+        std::vector<COMDLG_FILTERSPEC> filters;
+        filters.reserve(static_cast<std::size_t>(options.formats.size()));
+        for (const QString& extension : options.formats) {
+            filters.push_back(extension == QStringLiteral("jpg")
+                ? COMDLG_FILTERSPEC{L"JPEG (*.jpg;*.jpeg)", L"*.jpg;*.jpeg"}
+                : COMDLG_FILTERSPEC{L"PNG (*.png)", L"*.png"});
+        }
+        if (FAILED(dialog->SetFileTypes(static_cast<UINT>(filters.size()), filters.data())) ||
+            FAILED(dialog->SetFileTypeIndex(1)) ||
+            FAILED(dialog->SetDefaultExtension(wide(options.formats.first()))) ||
+            FAILED(dialog->SetFileName(wide(options.fileName)))) return failure;
     }
 
     IShellItem* rawFolder = nullptr;
@@ -190,28 +159,21 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
         dialog->SetFolder(folder.get());
     }
 
-    IFileDialogCustomize* rawControls = nullptr;
-    if (FAILED(dialog->QueryInterface(IID_PPV_ARGS(&rawControls)))) return failure;
-    const ComPtr<IFileDialogCustomize> controls(rawControls);
-    if (FAILED(controls->StartVisualGroup(formatGroup, wide(formatLabel))) ||
-        FAILED(controls->AddComboBox(formatCombo))) return failure;
-    for (qsizetype index = 0; index < options.formats.size(); ++index) {
-        const QString label = formatName(options.formats.at(index));
-        if (FAILED(controls->AddControlItem(formatCombo, static_cast<DWORD>(index), wide(label)))) return failure;
-    }
-    if (FAILED(controls->EndVisualGroup()) || FAILED(controls->SetSelectedControlItem(formatCombo, 0))) return failure;
-
-    DWORD cookie = 0;
-    const ComPtr<IFileDialogEvents> events(options.batch ? nullptr : new SaveFormatEvents(dialog.get(), options.formats));
-    if (events && FAILED(dialog->Advise(events.get(), &cookie))) return failure;
     const HRESULT shown = dialog->Show(parent ? reinterpret_cast<HWND>(parent->winId()) : nullptr);
-    if (events) dialog->Unadvise(cookie);
     if (shown == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
     if (FAILED(shown)) return failure;
 
-    DWORD selected = 0;
-    if (FAILED(controls->GetSelectedControlItem(formatCombo, &selected)) ||
-        selected >= static_cast<DWORD>(options.formats.size())) return failure;
+    qsizetype selected = 0;
+    if (controls) {
+        DWORD item = 0;
+        if (FAILED(controls->GetSelectedControlItem(formatCombo, &item))) return failure;
+        selected = static_cast<qsizetype>(item);
+    } else {
+        UINT fileType = 0;
+        if (FAILED(dialog->GetFileTypeIndex(&fileType)) || fileType == 0) return failure;
+        selected = static_cast<qsizetype>(fileType - 1);
+    }
+    if (selected >= options.formats.size()) return failure;
     IShellItem* rawResult = nullptr;
     if (FAILED(dialog->GetResult(&rawResult))) return failure;
     const ComPtr<IShellItem> result(rawResult);
@@ -219,7 +181,7 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
     if (FAILED(result->GetDisplayName(SIGDN_FILESYSPATH, &rawPath))) return failure;
     const QUrl path = QUrl::fromLocalFile(QString::fromWCharArray(rawPath));
     CoTaskMemFree(rawPath);
-    return {path, options.formats.at(static_cast<qsizetype>(selected))};
+    return {path, options.formats.at(selected)};
 }
 #endif
 
