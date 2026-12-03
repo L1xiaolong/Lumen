@@ -1457,7 +1457,7 @@ QString BrowseController::restoreSelected() {
 }
 
 void BrowseController::openImageExportPicker(const QStringList& sources, QWindow* parentWindow) {
-    const auto formats = writableExportFormats();
+    const auto formats = imageExportFormats(sources);
     if (sources.isEmpty() || formats.isEmpty()) {
         emit imageExportPickerFinished({}, {}, false, tr("Select an image to export."));
         return;
@@ -1465,7 +1465,7 @@ void BrowseController::openImageExportPicker(const QStringList& sources, QWindow
     const QFileInfo source(sources.first());
     ImageExportPickerOptions options;
     options.directory = QDir::toNativeSeparators(source.absolutePath());
-    options.fileName = source.completeBaseName() + QStringLiteral("-export.") + formats.first();
+    options.fileName = source.completeBaseName() + QStringLiteral("-export");
     options.batch = sources.size() > 1;
     options.title = options.batch ? tr("Export %1 images").arg(sources.size()) : tr("Save Image As");
     options.exportLabel = tr("Export");
@@ -1485,7 +1485,7 @@ QString BrowseController::startImageExport(const QStringList& paths, const QUrl&
                                             const QString& format, bool overwrite) {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
     if (paths.isEmpty()) return tr("Select an image to export.");
-    if (!writableExportFormats().contains(format)) return tr("This export format is unavailable.");
+    if (!imageExportFormats(paths).contains(format)) return tr("This export format is unavailable.");
 
     const bool batch = paths.size() > 1;
     const QString target = destination.toLocalFile();

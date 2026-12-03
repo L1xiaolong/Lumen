@@ -1493,6 +1493,22 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>FullScreenPage</name>
+    <message><source>Up</source><translation>↑</translation></message>
+    <message><source>Down</source><translation>↓</translation></message>
+    <message><source>Save frames…</source><translation>保存各帧…</translation></message>
+    <message><source>Set RAW/YUV parameters</source><translation>设置 RAW/YUV 参数</translation></message>
+    <message>
+        <source>Previous frame</source>
+        <translation>上一帧</translation>
+    </message>
+    <message>
+        <source>Next frame</source>
+        <translation>下一帧</translation>
+    </message>
+    <message>
+        <source>Frame %1 / %2</source>
+        <translation>第 %1 / %2 帧</translation>
+    </message>
     <message>
         <location filename="../FullScreenPage.qml" line="179"/>
         <location filename="../FullScreenPage.qml" line="425"/>
@@ -1666,6 +1682,7 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>ImageExportDialog</name>
+    <message><source>Save %1 frames</source><translation>保存 %1 帧</translation></message>
     <message>
         <location filename="../Mvp/ImageExportDialog.qml" line="108"/>
         <source>Save Image As</source>
@@ -4325,5 +4342,26 @@ Choose another folder or drop images here</source>
         <source>Close</source>
         <translation>关闭</translation>
     </message>
+</context>
+<context>
+    <name>mvpview::FullScreenController</name>
+    <message><source>No frame sequence is available to save.</source><translation>没有可保存的多帧图像。</translation></message>
+    <message><source>Save %1 frames</source><translation>保存 %1 帧</translation></message>
+    <message><source>Save</source><translation>保存</translation></message>
+    <message><source>Could not open the system export dialog.</source><translation>无法打开系统保存对话框。</translation></message>
+    <message><source>This export format is unavailable.</source><translation>此导出格式不可用。</translation></message>
+    <message><source>Choose a local export folder.</source><translation>请选择本地导出目录。</translation></message>
+    <message><source>%1 saved, %2 failed</source><translation>已保存 %1 帧，%2 帧失败</translation></message>
+</context>
+<context>
+    <name>ImageExport</name>
+    <message><source>Format</source><translation>格式</translation></message>
+    <message><source>Original %1 (.%2)</source><translation>原始 %1（.%2）</translation></message>
+    <message><source>Choose another name to avoid replacing the destination's RAW/YUV parameters.</source><translation>目标已有 RAW/YUV 参数文件，请选择其他文件名。</translation></message>
+    <message><source>Could not copy the complete RAW/YUV file.</source><translation>无法复制完整的 RAW/YUV 文件。</translation></message>
+    <message><source>Could not save the RAW/YUV parameters.</source><translation>无法保存 RAW/YUV 参数。</translation></message>
+    <message><source>Could not read the RAW/YUV frames.</source><translation>无法读取 RAW/YUV 帧。</translation></message>
+    <message><source>Could not copy a complete RAW/YUV frame.</source><translation>无法复制完整的 RAW/YUV 帧。</translation></message>
+    <message><source>Could not decode the requested image frame.</source><translation>无法解码指定图像帧。</translation></message>
 </context>
 </TS>

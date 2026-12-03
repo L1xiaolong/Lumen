@@ -206,10 +206,14 @@ void RawPresetStore::saveForFile(const QString& path, const RawImageParameters& 
     settings.sync();
 }
 
-bool RawPresetStore::saveSidecar(const QString& path, const RawImageParameters& parameters,
-                                 QString* error) {
+QByteArray RawPresetStore::sidecarData(const RawImageParameters& parameters) {
     QJsonObject root = QJsonObject::fromVariantMap(toMap(parameters));
     root.insert(QStringLiteral("version"), 1);
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+bool RawPresetStore::saveSidecar(const QString& path, const RawImageParameters& parameters,
+                                 QString* error) {
     QSaveFile file(sidecarPath(path));
     if (!file.open(QIODevice::WriteOnly)) {
         if (error) {
@@ -217,7 +221,8 @@ bool RawPresetStore::saveSidecar(const QString& path, const RawImageParameters& 
         }
         return false;
     }
-    if (file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+    const QByteArray data = sidecarData(parameters);
+    if (file.write(data) != data.size() || !file.commit()) {
         if (error) {
             *error = file.errorString();
         }

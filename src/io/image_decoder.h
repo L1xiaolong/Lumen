@@ -22,9 +22,10 @@ enum class DecodeExecutionMode { Parallel, Serialized };
 struct DecodeRequest {
     DecodeRequest() = default;
     DecodeRequest(QString path, DecodePurpose purpose, QSize maximumSize = {},
-                  std::optional<RawImageParameters> rawParameters = std::nullopt)
+                  std::optional<RawImageParameters> rawParameters = std::nullopt,
+                  std::optional<int> frameIndex = std::nullopt)
         : path(std::move(path)), purpose(purpose), maximumSize(maximumSize),
-          rawParameters(std::move(rawParameters)) {}
+          rawParameters(std::move(rawParameters)), frameIndex(frameIndex) {}
 
     // Shared consumer count: decoders stop only after the last consumer leaves.
     std::shared_ptr<std::atomic_int> activeConsumers;
@@ -47,6 +48,7 @@ struct DecodeRequest {
     QSize maximumSize;
     QRect sourceRegion;
     std::optional<RawImageParameters> rawParameters;
+    std::optional<int> frameIndex;
 };
 
 inline qsizetype estimatedPixelBytes(QSize size, qsizetype bytesPerPixel) {

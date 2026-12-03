@@ -109,7 +109,7 @@ jobs:
 
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf
+        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf libtiff giflib webp libheif dcmtk
 
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
@@ -132,6 +132,11 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
+            mingw-w64-ucrt-x86_64-libtiff
+            mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-libheif
+            mingw-w64-ucrt-x86_64-dcmtk
             mingw-w64-ucrt-x86_64-python
             zip
             unzip

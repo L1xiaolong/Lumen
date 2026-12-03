@@ -285,7 +285,8 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     if (!request.rawParameters) {
         return {{}, QStringLiteral("RAW/YUV parameters are required")};
     }
-    const RawImageParameters& parameters = *request.rawParameters;
+    RawImageParameters parameters = *request.rawParameters;
+    if (request.frameIndex) parameters.frameIndex = *request.frameIndex;
     if (!parameters.hasValidBitLayout()) {
         return {{},
                 QStringLiteral("Valid-bit override is supported only for RAW16 and must be "
@@ -433,6 +434,9 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     frame->metadata.decoderName = QStringLiteral("Lumen RAW/YUV");
     frame->metadata.sourceSize = logicalDisplaySize;
     frame->rawParameters = parameters;
+    frame->frameIndex = parameters.frameIndex;
+    frame->frameCount = availableFrameCount(info.size(), parameters);
+    frame->frameFileFormat = info.suffix().toLower();
     // Only a full decode keeps the source planes the exact probes read.
     frame->sourceSamplesPending = request.purpose != DecodePurpose::Full;
     if (request.purpose != DecodePurpose::Full) {

@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 
 namespace mvpview {
 
@@ -32,6 +33,10 @@ class FullScreenController final : public QObject {
     Q_PROPERTY(QString positionText READ positionText NOTIFY stateChanged)
     Q_PROPERTY(bool canGoPrevious READ canGoPrevious NOTIFY stateChanged)
     Q_PROPERTY(bool canGoNext READ canGoNext NOTIFY stateChanged)
+    Q_PROPERTY(int frameIndex READ frameIndex NOTIFY stateChanged)
+    Q_PROPERTY(int frameCount READ frameCount NOTIFY stateChanged)
+    Q_PROPERTY(bool rawParametersRequired READ rawParametersRequired NOTIFY stateChanged)
+    Q_PROPERTY(bool rawFile READ rawFile NOTIFY stateChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY stateChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY stateChanged)
     Q_PROPERTY(bool panoramaAvailable READ panoramaAvailable NOTIFY stateChanged)
@@ -53,6 +58,10 @@ class FullScreenController final : public QObject {
         return currentIndex_ >= 0 && currentIndex_ + 1 < paths_.size();
     }
     [[nodiscard]] bool loading() const { return loading_; }
+    [[nodiscard]] int frameIndex() const { return frameIndex_.value_or(0); }
+    [[nodiscard]] int frameCount() const { return frameCount_; }
+    [[nodiscard]] bool rawParametersRequired() const { return rawParametersRequired_; }
+    [[nodiscard]] bool rawFile() const;
     [[nodiscard]] QString errorText() const { return errorText_; }
     [[nodiscard]] bool panoramaAvailable() const { return panoramaInfo_.canPreview; }
     [[nodiscard]] bool panoramaEnabled() const { return panoramaEnabled_; }
@@ -64,6 +73,9 @@ class FullScreenController final : public QObject {
     Q_INVOKABLE void setPanoramaEnabled(bool enabled);
     Q_INVOKABLE void showPrevious();
     Q_INVOKABLE void showNext();
+    Q_INVOKABLE void showFrame(int index);
+    Q_INVOKABLE void openFrameExportPicker(QWindow* parentWindow);
+    Q_INVOKABLE QString startFrameExport(const QString& path, const QUrl& destination, const QString& format);
     Q_INVOKABLE void fitImage();
     Q_INVOKABLE void actualPixels();
     Q_INVOKABLE void reload();
@@ -76,9 +88,14 @@ class FullScreenController final : public QObject {
     void stateChanged();
     void filesystemChanged();
     void closeRequested();
+    void imageExportPickerFinished(const QUrl& destination, const QString& format, bool overwrite, const QString& error);
+    void imageExportProgress(int completed);
+    void imageExportFinished(const QString& summary, const QStringList& errors);
 
   private:
     void showIndex(int index);
+    void clearSequence();
+    void discoverSequence(const ImageFrame& frame);
     void applyPanoramaProbe(const QString& path, const PanoramaInfo& info);
     void startFlatPreview(const QString& path, quint64 generation);
     void cancelImageRequests();
@@ -100,6 +117,12 @@ class FullScreenController final : public QObject {
     bool panoramaEnabled_ = false;
     QStringList paths_;
     int currentIndex_ = -1;
+    std::optional<RawImageParameters> rawFrameParameters_;
+    std::optional<int> frameIndex_;
+    QString frameFileFormat_;
+    int frameCount_ = 0;
+    bool rawParametersRequired_ = false;
+    bool exportBusy_ = false;
     quint64 generation_ = 0;
     bool loading_ = false;
     bool fullRequested_ = false;

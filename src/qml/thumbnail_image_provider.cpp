@@ -17,6 +17,7 @@
 #include <QQuickTextureFactory>
 #include <QThread>
 #include <QUrl>
+#include <QUrlQuery>
 
 namespace mvpview {
 SystemFolderIconProvider::SystemFolderIconProvider()
@@ -124,6 +125,13 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
         const QPointer<ThumbnailImageResponse> self(this);
         const bool galleryFull = id_.contains(QStringLiteral("purpose=gallery-full"));
         const bool navigation = id_.contains(QStringLiteral("purpose=navigation"));
+        std::optional<int> navigationFrame;
+        if (navigation) {
+            const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
+            bool hasFrameIndex = false;
+            const int frameIndex = query.queryItemValue(QStringLiteral("frame")).toInt(&hasFrameIndex);
+            if (hasFrameIndex && frameIndex >= 0) navigationFrame = frameIndex;
+        }
         const bool galleryThumbnail = id_.contains(QStringLiteral("purpose=gallery-thumbnail"));
         const bool galleryPreview = !galleryFull && !galleryThumbnail && id_.contains(QStringLiteral("purpose=gallery"));
         const LoadCategory category = galleryFull || galleryPreview || galleryThumbnail
@@ -133,9 +141,9 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
                                                 : LoadCategory::VisibleThumbnail;
         const DecodePurpose purpose = galleryFull
                                           ? DecodePurpose::Full
-                                          : galleryPreview ? DecodePurpose::Preview
+                                          : galleryPreview || navigationFrame ? DecodePurpose::Preview
                                                            : DecodePurpose::Thumbnail;
-        DecodeRequest request{path, purpose, requestedSize_, parameters};
+        DecodeRequest request{path, purpose, requestedSize_, parameters, navigationFrame};
         request.requireDisplayImage = galleryFull || galleryPreview;
         auto handle = loader_->request(
             ++requestCounter_, std::move(request),

@@ -155,6 +155,9 @@ struct ImageFrame {
     QImage uploadImage;
     std::shared_ptr<const PlaneBufferSet> uploadPlanes;
     std::optional<RawImageParameters> rawParameters;
+    int frameIndex = 0;
+    int frameCount = 1;
+    QString frameFileFormat;
     // Set by decoders when the frame is a bounded proxy whose exact source samples (RAW/YUV
     // planes, camera RAW mosaic) only arrive with a full decode.
     bool sourceSamplesPending = false;

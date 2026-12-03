@@ -377,6 +377,7 @@ ApplicationWindow {
         sourceComponent: Component {
             FullScreenPage {
                 controller: fullScreenController
+                rawController: fullScreenRawParametersController
                 externalModalVisible: window.modalVisible
                 propertiesController: fullScreenPropertiesController
                 settingsController: appSettings

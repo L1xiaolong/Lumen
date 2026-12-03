@@ -1,6 +1,7 @@
 #include "platform/image_export_picker.h"
 
 #include <QGuiApplication>
+#include <QCoreApplication>
 #include <QWindow>
 
 #if defined(Q_OS_MACOS)
@@ -50,10 +51,17 @@ namespace mvpview {
 
 namespace {
 
-const QString formatLabel = QStringLiteral("Format");
+QString formatLabel() { return QCoreApplication::translate("ImageExport", "Format"); }
 
 QString formatName(const QString& extension) {
-    return extension == QStringLiteral("jpg") ? QStringLiteral("JPEG (.jpg)") : QStringLiteral("PNG (.png)");
+    QString name = extension.toUpper();
+    if (extension == QStringLiteral("raw") || extension == QStringLiteral("yuv"))
+        return QCoreApplication::translate("ImageExport", "Original %1 (.%2)").arg(name, extension);
+    if (extension == QStringLiteral("jpg")) name = QStringLiteral("JPEG");
+    if (extension == QStringLiteral("tif")) name = QStringLiteral("TIFF");
+    if (extension == QStringLiteral("webp")) name = QStringLiteral("WebP");
+    if (extension == QStringLiteral("dcm")) name = QStringLiteral("DICOM");
+    return QStringLiteral("%1 (.%2)").arg(name, extension);
 }
 
 #ifdef Q_OS_MACOS
@@ -131,7 +139,7 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
         IFileDialogCustomize* rawControls = nullptr;
         if (FAILED(dialog->QueryInterface(IID_PPV_ARGS(&rawControls)))) return failure;
         controls.reset(rawControls);
-        if (FAILED(controls->StartVisualGroup(formatGroup, wide(formatLabel))) ||
+        if (FAILED(controls->StartVisualGroup(formatGroup, wide(formatLabel()))) ||
             FAILED(controls->AddComboBox(formatCombo))) return failure;
         for (qsizetype index = 0; index < options.formats.size(); ++index) {
             const QString label = formatName(options.formats.at(index));
@@ -140,12 +148,17 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
         if (FAILED(controls->EndVisualGroup()) ||
             FAILED(controls->SetSelectedControlItem(formatCombo, 0))) return failure;
     } else {
+        QStringList names;
+        QStringList patterns;
+        for (const QString& extension : options.formats) {
+            names.append(formatName(extension));
+            patterns.append(extension == QStringLiteral("jpg") ? QStringLiteral("*.jpg;*.jpeg")
+                                                               : QStringLiteral("*.") + extension);
+        }
         std::vector<COMDLG_FILTERSPEC> filters;
         filters.reserve(static_cast<std::size_t>(options.formats.size()));
-        for (const QString& extension : options.formats) {
-            filters.push_back(extension == QStringLiteral("jpg")
-                ? COMDLG_FILTERSPEC{L"JPEG (*.jpg;*.jpeg)", L"*.jpg;*.jpeg"}
-                : COMDLG_FILTERSPEC{L"PNG (*.png)", L"*.png"});
+        for (qsizetype index = 0; index < options.formats.size(); ++index) {
+            filters.push_back({wide(names.at(index)), wide(patterns.at(index))});
         }
         if (FAILED(dialog->SetFileTypes(static_cast<UINT>(filters.size()), filters.data())) ||
             FAILED(dialog->SetFileTypeIndex(1)) ||
@@ -214,7 +227,7 @@ void showImageExportPicker(QWindow* parent, const ImageExportPickerOptions& opti
         panel.allowsOtherFileTypes = NO;
     }
 
-    NSTextField* label = [NSTextField labelWithString:formatLabel.toNSString()];
+    NSTextField* label = [NSTextField labelWithString:formatLabel().toNSString()];
     NSPopUpButton* format = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     auto* extensions = [NSMutableArray<NSString*> arrayWithCapacity:static_cast<NSUInteger>(options.formats.size())];
     for (const QString& extension : options.formats) {
