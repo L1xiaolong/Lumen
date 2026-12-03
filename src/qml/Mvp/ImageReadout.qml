@@ -2,11 +2,24 @@ import QtQuick
 import "."
 
 Text {
+    id: readout
     property bool monospace: false
 
+    leftPadding: 2 * Theme.unit
+    rightPadding: leftPadding
+    topPadding: Theme.unit
+    bottomPadding: topPadding
     color: Theme.inspectionText
     font.family: monospace ? Theme.monoFont : Theme.uiFont
-    font.pixelSize: 11
+    font.pixelSize: 12
     font.weight: Font.Medium
     textFormat: Text.PlainText
+
+    Rectangle {
+        anchors.fill: parent
+        z: -1
+        visible: readout.text.length > 0
+        radius: Theme.radius
+        color: Theme.inspectionOverlay
+    }
 }
