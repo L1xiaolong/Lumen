@@ -624,77 +624,56 @@ Item {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 8
-                    spacing: 2
-
-                Item {
-                    visible: root.controller.fileInformationVisible
-                    width: Math.max(0, comparisonCell.width - 16)
-                    height: fileInformation.implicitHeight
+                    spacing: Theme.unit
 
                     ImageReadout {
-                        id: fileInformation
                         objectName: "compareFileInformation_" + comparisonCell.index
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        visible: root.controller.fileInformationVisible
+                        width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 16))
                         text: root.comparisonFileText(comparisonCell.displayedSlot,
                                                       comparisonCell.navigationData)
                         elide: Text.ElideRight
                     }
-                }
-
-                Item {
-                    visible: root.controller.exifVisible
-                    width: Math.max(0, comparisonCell.width - 16)
-                    height: exifInformation.implicitHeight
 
                     ImageReadout {
-                        id: exifInformation
                         objectName: "compareExifInformation_" + comparisonCell.index
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        visible: root.controller.exifVisible
+                        width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 16))
                         text: root.comparisonExifText(comparisonCell.displayedSlot)
                         elide: Text.ElideRight
                     }
-                }
 
-                CompareLumaHistogram {
-                    objectName: "compareLumaHistogram_" + comparisonCell.index
-                    controller: root.controller
-                    visible: root.controller.histogramVisible
-                    width: Math.min(implicitWidth, comparisonCell.width - 16)
-                    height: implicitHeight
-                    slot: comparisonCell.displayedSlot
+                    CompareLumaHistogram {
+                        objectName: "compareLumaHistogram_" + comparisonCell.index
+                        controller: root.controller
+                        visible: root.controller.histogramVisible
+                        width: Math.min(implicitWidth, comparisonCell.width - 16)
+                        height: implicitHeight
+                        slot: comparisonCell.displayedSlot
 
-                    Component.onCompleted: {
-                        if (visible)
-                            request()
+                        Component.onCompleted: {
+                            if (visible)
+                                request()
+                        }
+                        onVisibleChanged: {
+                            if (visible)
+                                request()
+                        }
                     }
-                    onVisibleChanged: {
-                        if (visible)
-                            request()
-                    }
                 }
-            }
-
-            Item {
-                visible: root.controller.pixelValueVisible
-                         && root.pixelValues[comparisonCell.displayedSlot]
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 8
-                width: Math.min(parent.width - 16, pixelValue.implicitWidth)
-                height: pixelValue.implicitHeight
 
                 ImageReadout {
-                    id: pixelValue
                     objectName: "comparePixelValue_" + comparisonCell.index
-                    anchors.left: parent.left
+                    visible: root.controller.pixelValueVisible
+                             && root.pixelValues[comparisonCell.displayedSlot]
                     anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 8
+                    width: Math.min(implicitWidth, Math.max(0, parent.width - 16))
                     text: root.pixelValues[comparisonCell.displayedSlot] || ""
                     elide: Text.ElideRight
                 }
             }
-        }
         }
 
         Rectangle {

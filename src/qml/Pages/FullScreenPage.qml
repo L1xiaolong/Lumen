@@ -290,9 +290,9 @@ Item {
         objectName: "fullScreenImageInfo"
         visible: root.fileInformationVisible
         anchors.left: parent.left
-        anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: 16
+        width: Math.min(imageName.implicitWidth, Math.max(0, parent.width - 32))
         height: imageName.implicitHeight
         z: 25
 
@@ -318,18 +318,19 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 16
-        width: pixelLabel.implicitWidth
+        width: Math.min(pixelLabel.implicitWidth, Math.max(0, parent.width - 32))
         height: pixelLabel.implicitHeight
         z: 25
 
         ImageReadout {
             id: pixelLabel
             objectName: "fullScreenPixelInfoText"
-            anchors.centerIn: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
             text: root.panoramaActive
                   ? ((root.panoramaCanvas && root.panoramaCanvas.pixelReadout) || qsTr("Move over the image"))
                   : root.pixelText
-            font.pixelSize: 11
+            elide: Text.ElideRight
         }
     }
 
