@@ -3,6 +3,7 @@
 #include "io/encoded_color_management.h"
 #include "io/jpeg_stripe_cache.h"
 #include "io/metadata_reader.h"
+#include "io/sequence_image_codec.h"
 
 #include <QColorSpace>
 #include <QFileInfo>
@@ -106,6 +107,13 @@ QStringList QtImageDecoder::supportedSuffixes() {
         if (containsAny(formats, {QByteArrayLiteral("heic"), QByteArrayLiteral("heif")})) {
             result.append({QStringLiteral("heic"), QStringLiteral("heif")});
         }
+        for (const auto& format : {QByteArrayLiteral("gif"), QByteArrayLiteral("webp"),
+                                   QByteArrayLiteral("avif"), QByteArrayLiteral("tiff")}) {
+            if (formats.contains(format)) result.append(QString::fromLatin1(format));
+        }
+        if (formats.contains(QByteArrayLiteral("tiff"))) result.append(QStringLiteral("tif"));
+        result.append(sequenceImageSuffixes());
+        result.removeDuplicates();
         return result;
     }();
     return suffixes;
@@ -124,7 +132,7 @@ QString QtImageDecoder::cacheIdentity() const {
         EncodedColorManagement::isAvailable()
             ? QStringLiteral("lcms-%1").arg(EncodedColorManagement::version())
             : QStringLiteral("lcms-disabled");
-    return QStringLiteral("qt-image-v9|qt-%1|formats-%2|%3|icc-%4|orientation-%5|depth-%6|display-%7")
+    return QStringLiteral("qt-image-v10|qt-%1|formats-%2|%3|icc-%4|orientation-%5|depth-%6|display-%7")
         .arg(QString::fromLatin1(qVersion()), supportedSuffixes().join(QLatin1Char(',')),
              colorIdentity,
              EncodedColorManagement::isEnabled() ? QStringLiteral("on") : QStringLiteral("off"),
@@ -136,6 +144,16 @@ QString QtImageDecoder::cacheIdentity() const {
 bool QtImageDecoder::canDecode(const QString& path) const {
     const QString suffix = QFileInfo(path).suffix().toLower();
     return supportedSuffixes().contains(suffix);
+}
+
+bool QtImageDecoder::seekFrame(QImageReader& reader, int index, const DecodeRequest& request) {
+    if (index < 0) return false;
+    if (index == 0 || reader.jumpToImage(index)) return true;
+    // Some animated Qt handlers, including GIF, only support sequential reads.
+    for (int frame = 0; frame < index; ++frame) {
+        if (request.isCancelled() || reader.read().isNull()) return false;
+    }
+    return true;
 }
 
 DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
@@ -152,63 +170,95 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     // decoder explicitly avoids a second content probe for correctly named images.
     reader.setDecideFormatFromContent(false);
     QString fileFormat = QFileInfo(request.path).suffix().toUpper();
-    QSize sourceSize = reader.size();
-    bool swapAxes = sourceSize.isValid() && swapsImageAxes(reader);
+    QSize sourceSize;
+    bool swapAxes = false;
     const bool regional = request.purpose == DecodePurpose::Region;
-    if (regional && (!isJpeg(reader.format()) || request.sourceRegion.isEmpty() ||
-                     !QRect(QPoint{}, sourceSize).contains(request.sourceRegion) ||
-                     !reader.supportsOption(QImageIOHandler::ClipRect) ||
-                     (reader.autoTransform() && reader.transformation() != QImageIOHandler::TransformationNone))) {
-        return {{}, QStringLiteral("Regional JPEG decode unavailable")};
-    }
-
-    const auto prepareReader = [&request, regional](QImageReader& reader, QSize source) {
-        if (source.isEmpty()) return request.prepareAllocation(512LL * 1024 * 1024);
-        const QByteArray format = reader.format();
-        const bool jpeg = isJpeg(format);
-        const QSize output = regional ? request.sourceRegion.size() :
-            scaledDecodeSize(source, request.maximumSize, jpeg && request.purpose == DecodePurpose::Preview);
-        if (regional) reader.setClipRect(request.sourceRegion);
-        else if (output != source) reader.setScaledSize(output);
-        // PNG/JPEG/BMP have integer output up to RGBA64. Other plugins can expose
-        // RGBA32F. Include native pixels even if a plugin scales after decoding,
-        // and two output images for conversion/color or upload preparation.
-        const bool integerFormat = jpeg || format == "png" || format == "bmp";
-        return request.prepareAllocation(addedAllocationBytes(
-            estimatedPixelBytes(source, integerFormat ? 8 : 16),
-            estimatedPixelBytes(output, integerFormat ? 16 : 32)));
-    };
-    if (!prepareReader(reader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
     QImage image;
+    int frameCount = 1;
+    const int frameIndex = request.frameIndex.value_or(0);
+    QString frameFileFormat = suffix;
+    bool fromStripes = false;
+    const auto sequence = regional ? std::optional<SequenceImage>{} : readSequenceImage(request);
+    if (sequence) {
+        if (sequence->pixels.isNull()) return {{}, sequence->error.isEmpty()
+            ? QStringLiteral("Could not decode the requested image frame") : sequence->error};
+        image = sequence->pixels;
+        sourceSize = image.size();
+        frameCount = sequence->count;
+        frameFileFormat = sequence->format;
+        if (sequence->format == QStringLiteral("apng")) fileFormat = QStringLiteral("APNG");
+        if (!request.maximumSize.isEmpty()) {
+            const QSize target = scaledDecodeSize(image.size(), request.maximumSize, false);
+            if (target != image.size()) image = image.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+    } else {
+        sourceSize = reader.size();
+        swapAxes = sourceSize.isValid() && swapsImageAxes(reader);
+        if (regional && (!isJpeg(reader.format()) || request.sourceRegion.isEmpty() ||
+                         !QRect(QPoint{}, sourceSize).contains(request.sourceRegion) ||
+                         !reader.supportsOption(QImageIOHandler::ClipRect) ||
+                         (reader.autoTransform() && reader.transformation() != QImageIOHandler::TransformationNone))) {
+            return {{}, QStringLiteral("Regional JPEG decode unavailable")};
+        }
+
+        const auto prepareReader = [&request, regional](QImageReader& reader, QSize source) {
+            if (source.isEmpty()) return request.prepareAllocation(512LL * 1024 * 1024);
+            const QByteArray format = reader.format();
+            const bool jpeg = isJpeg(format);
+            const QSize output = regional ? request.sourceRegion.size() :
+                scaledDecodeSize(source, request.maximumSize, jpeg && request.purpose == DecodePurpose::Preview);
+            if (regional) reader.setClipRect(request.sourceRegion);
+            else if (output != source) reader.setScaledSize(output);
+            // PNG/JPEG/BMP have integer output up to RGBA64. Other plugins can expose
+            // RGBA32F. Include native pixels even if a plugin scales after decoding,
+            // and two output images for conversion/color or upload preparation.
+            const bool integerFormat = jpeg || format == "png" || format == "bmp";
+            return request.prepareAllocation(addedAllocationBytes(
+                estimatedPixelBytes(source, integerFormat ? 8 : 16),
+                estimatedPixelBytes(output, integerFormat ? 16 : 32)));
+        };
+        if (!prepareReader(reader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
+        if (!regional) {
+            frameCount = std::max(1, reader.imageCount());
+            if (frameIndex < 0 || frameIndex >= frameCount || !seekFrame(reader, frameIndex, request))
+                return {{}, QStringLiteral("Could not locate the requested image frame")};
+            if (frameIndex != 0 && reader.size().isValid()) {
+                sourceSize = reader.size();
+                swapAxes = swapsImageAxes(reader);
+                if (!prepareReader(reader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
+            }
+        }
 #ifdef MVPVIEW_JPEG_STRIPES
-    if (request.purpose != DecodePurpose::Thumbnail && isJpeg(reader.format()) &&
-        (!reader.autoTransform() || reader.transformation() == QImageIOHandler::TransformationNone)) {
-        image = JpegStripeCache::read(request, sourceSize, reader.scaledSize());
-    }
+        if (request.purpose != DecodePurpose::Thumbnail && isJpeg(reader.format()) &&
+            (!reader.autoTransform() || reader.transformation() == QImageIOHandler::TransformationNone)) {
+            image = JpegStripeCache::read(request, sourceSize, reader.scaledSize());
+        }
 #endif
-    const bool fromStripes = !image.isNull();
-    if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-    if (!fromStripes) image = reader.read();
-    if (image.isNull()) {
-        if (regional) return {{}, reader.errorString()};
-        // Some camera exports keep an old extension when replacing a damaged file. Let Qt
-        // inspect the signature if the suffix-selected decoder could not read its contents.
-        QImageReader contentReader(request.path);
-        contentReader.setAutoTransform(autoOrientationEnabled());
-        contentReader.setDecideFormatFromContent(true);
-        sourceSize = contentReader.size();
-        swapAxes = sourceSize.isValid() && swapsImageAxes(contentReader);
-        if (!prepareReader(contentReader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
-        image = contentReader.read();
-        if (image.isNull()) return {{}, contentReader.errorString()};
-        fileFormat = QString::fromLatin1(QImageReader::imageFormat(request.path)).toUpper();
+        fromStripes = !image.isNull();
+        if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
+        if (!fromStripes) image = reader.read();
+        if (image.isNull()) {
+            if (regional || frameIndex != 0) return {{}, reader.errorString()};
+            // Some camera exports keep an old extension when replacing a damaged file. Let Qt
+            // inspect the signature if the suffix-selected decoder could not read its contents.
+            QImageReader contentReader(request.path);
+            contentReader.setAutoTransform(autoOrientationEnabled());
+            contentReader.setDecideFormatFromContent(true);
+            sourceSize = contentReader.size();
+            swapAxes = sourceSize.isValid() && swapsImageAxes(contentReader);
+            if (!prepareReader(contentReader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
+            image = contentReader.read();
+            if (image.isNull()) return {{}, contentReader.errorString()};
+            fileFormat = QString::fromLatin1(QImageReader::imageFormat(request.path)).toUpper();
+            frameCount = std::max(1, contentReader.imageCount());
+        }
     }
 
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     if (regional && image.size() != request.sourceRegion.size()) {
         return {{}, QStringLiteral("JPEG decoder did not return the requested region")};
     }
-    const bool sourceHighBitDepth = image.depth() > 32;
+    const bool sourceHighBitDepth = image.depth() > 32 || image.format() == QImage::Format_Grayscale16;
     const bool highBitDepth = sourceHighBitDepth && preserveHighBitDepth();
     if (highBitDepth) {
         if (image.format() != QImage::Format_RGBA64 &&
@@ -222,6 +272,9 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
 
     const QFileInfo fileInfo(request.path);
     auto frame = std::make_shared<ImageFrame>();
+    frame->frameCount = frameCount;
+    frame->frameIndex = frameIndex;
+    frame->frameFileFormat = std::move(frameFileFormat);
     if (regional) frame->decodedRegion = request.sourceRegion;
     frame->descriptor.size = image.size();
     frame->descriptor.layout = PixelLayout::Interleaved;

@@ -10,6 +10,7 @@ Item {
 
     required property var controller
     property var propertiesController: null
+    property var rawController: null
     property var settingsController: null
     property bool externalModalVisible: false
     property bool smoothDisplay: (!settingsController ||
@@ -24,6 +25,9 @@ Item {
     readonly property var imageCanvas: canvasLoader.item
     readonly property var panoramaCanvas: panoramaLoader.item
     readonly property bool panoramaActive: root.controller.panoramaEnabled
+    readonly property int frameIndex: root.controller.frameIndex
+    readonly property int frameCount: root.controller.frameCount
+    onFrameIndexChanged: pixelText = qsTr("Move over the image")
     readonly property string imageError: panoramaActive
         ? (panoramaCanvas ? panoramaCanvas.errorText : "") : controller.errorText
     property Item messageParent: root
@@ -36,6 +40,7 @@ Item {
         // The menu lives in the window overlay, which stays visible when this page is hidden.
         fullScreenContextMenu.dismiss()
         propertiesDialog.close()
+        if (rawDialogLoader.item) rawDialogLoader.item.close()
     }
     signal imageFrameReady()
 
@@ -95,7 +100,15 @@ Item {
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
     readonly property bool imageShortcutsEnabled: root.visible && !externalModalVisible &&
         !propertiesDialog.visible && !renameDialog.visible && !trashDialog.visible &&
+        !(rawDialogLoader.item && rawDialogLoader.item.visible) && !frameExportDialog.blockingPopupVisible &&
         !fullScreenContextMenu.visible && !shortcutContext.textInputFocused
+
+    function editRawParameters() {
+        if (!rawController || !root.controller.rawFile) return
+        rawDialogLoader.active = true
+        if (rawDialogLoader.item)
+            rawDialogLoader.item.openForPath(root.controller.currentPath)
+    }
 
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Left"; onActivated: {
@@ -107,6 +120,16 @@ Item {
         else root.controller.showNext()
     } }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Space"; onActivated: root.controller.showNext() }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.frameCount > 1
+        sequences: ["Up", "["]
+        onActivated: root.controller.showFrame(root.frameIndex - 1)
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.frameCount > 1
+        sequences: ["Down", "]"]
+        onActivated: root.controller.showFrame(root.frameIndex + 1)
+    }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitImage() }
     Shortcut { enabled: root.imageShortcutsEnabled && !root.panoramaActive; sequence: "1"; onActivated: root.controller.actualPixels() }
     Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "Up"; onActivated: root.panoramaCanvas.turn(0, 1) }
@@ -177,6 +200,55 @@ Item {
             iconSource: root.iconPrefix + "panorama.svg"
             shortcutText: "V"
             onClicked: root.controller.setPanoramaEnabled(true)
+        }
+    }
+
+    Rectangle {
+        objectName: "frameNavigator"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 40
+        width: frameControls.implicitWidth + 8
+        height: frameControls.implicitHeight + 8
+        radius: 8
+        z: 26
+        visible: root.frameCount > 1
+        color: Theme.raisedSurface
+        border.color: Theme.opticalGray
+
+        Row {
+            id: frameControls
+            anchors.centerIn: parent
+            spacing: 6
+
+            AppIconButton {
+                objectName: "previousFrame"
+                toolTipText: qsTr("Previous frame")
+                shortcutText: qsTr("Up")
+                iconSource: root.iconPrefix + "up.svg"
+                enabled: root.frameIndex > 0
+                onClicked: root.controller.showFrame(root.frameIndex - 1)
+            }
+
+            Label {
+                objectName: "framePosition"
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter
+                text: (root.frameIndex + 1) + "/" + root.frameCount
+                Accessible.name: qsTr("Frame %1 / %2").arg(root.frameIndex + 1).arg(root.frameCount)
+                color: Theme.graphiteInk
+                font.family: Theme.uiFont
+                font.pixelSize: 13
+            }
+
+            AppIconButton {
+                objectName: "nextFrame"
+                toolTipText: qsTr("Next frame")
+                shortcutText: qsTr("Down")
+                iconSource: root.iconPrefix + "down.svg"
+                enabled: root.frameIndex + 1 < root.frameCount
+                onClicked: root.controller.showFrame(root.frameIndex + 1)
+            }
         }
     }
 
@@ -287,6 +359,7 @@ Item {
             anchors.fill: parent
             anchors.margins: 3
             path: root.controller.currentPath || ""
+            frameIndex: root.frameCount > 1 ? root.frameIndex : -1
             sourceSize: Qt.size(90, 65)
             fillMode: Image.Stretch
             smooth: root.smoothDisplay
@@ -336,6 +409,21 @@ Item {
         onClosed: Qt.callLater(function() { root.forceActiveFocus() })
     }
 
+    Loader {
+        id: rawDialogLoader
+        active: false
+        sourceComponent: RawParametersDialog {
+            parent: root
+            controller: root.rawController
+            onClosed: Qt.callLater(function() { root.forceActiveFocus() })
+        }
+    }
+
+    ImageExportDialog {
+        id: frameExportDialog
+        modalParent: root
+    }
+
     Rectangle {
         objectName: "fullScreenLoadingMessage"
         parent: root.messageParent
@@ -344,22 +432,33 @@ Item {
                                  || root.imageError.length > 0)
         anchors.centerIn: parent
         width: Math.min(460, parent.width - 32)
-        height: Math.max(42, messageText.contentHeight + 20)
+        height: Math.max(42, messageContent.implicitHeight + 20)
         radius: Theme.popupRadius
         color: Theme.raisedSurface
         border.width: Theme.popupBorderWidth
         border.color: root.imageError.length > 0 ? Theme.dangerBorder : Theme.borderStrong
-        Text {
-            id: messageText
+        Column {
+            id: messageContent
             anchors.centerIn: parent
             width: parent.width - 24
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.Wrap
-            text: root.imageError.length > 0
-                  ? root.imageError : qsTr("Loading %1…").arg(root.controller.fileName)
-            color: root.imageError.length > 0 ? Theme.danger : Theme.graphiteInk
-            font.family: Theme.uiFont
-            font.pixelSize: 11
+            spacing: 8
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: root.imageError.length > 0
+                      ? root.imageError : qsTr("Loading %1…").arg(root.controller.fileName)
+                color: root.imageError.length > 0 ? Theme.danger : Theme.graphiteInk
+                font.family: Theme.uiFont
+                font.pixelSize: 11
+            }
+            SettingsButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: root.controller.rawParametersRequired && !!root.rawController
+                text: qsTr("Set RAW/YUV parameters")
+                primary: true
+                onClicked: root.editRawParameters()
+            }
         }
     }
 
@@ -378,6 +477,17 @@ Item {
         })
         AppMenuItem { text: qsTr("Cut"); shortcutText: Qt.platform.os === "osx" ? "⌘X" : "Ctrl+X"; onTriggered: root.controller.copyCurrent(true) }
         AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
+        AppMenuItem {
+            objectName: "saveAllFramesAction"
+            visible: root.frameCount > 1
+            text: qsTr("Save frames…")
+            onTriggered: frameExportDialog.openForFrames(root.controller)
+        }
+        AppMenuItem {
+            visible: root.controller.rawFile && !!root.rawController
+            text: qsTr("Set RAW/YUV parameters")
+            onTriggered: root.editRawParameters()
+        }
         AppMenuItem { text: qsTr("Rename…"); onTriggered: renameDialog.openWith(root.controller.fileName) }
         AppMenuItem { text: qsTr("Move to Trash"); destructive: true; onTriggered: root.requestMoveCurrentToTrash() }
         AppMenuSeparator {}

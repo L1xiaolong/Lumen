@@ -10,7 +10,9 @@ Item {
     readonly property bool blockingPopupVisible: selecting || exportDialog.visible
     property var targetController: null
     property list<string> sourcePaths: []
-    readonly property bool batch: sourcePaths.length > 1
+    property int frameCount: 0
+    readonly property bool batch: frameCount > 1 || sourcePaths.length > 1
+    readonly property int itemCount: frameCount > 1 ? frameCount : sourcePaths.length
     property bool selecting: false
     property bool running: false
     property bool finishing: false
@@ -23,11 +25,23 @@ Item {
         const paths = controller.exportableSelection
         if (paths.length === 0) return
         targetController = controller
+        frameCount = 0
         sourcePaths = paths
         feedbackTitle = ""
         feedbackDetails = ""
         selecting = true
         controller.openImageExportPicker(sourcePaths, root.Window.window)
+    }
+
+    function openForFrames(controller) {
+        if (blockingPopupVisible || controller.frameCount < 2) return
+        targetController = controller
+        sourcePaths = [controller.currentPath]
+        frameCount = controller.frameCount
+        feedbackTitle = ""
+        feedbackDetails = ""
+        selecting = true
+        controller.openFrameExportPicker(root.Window.window)
     }
 
     function showError(error) {
@@ -48,7 +62,9 @@ Item {
             if (!format) return
             root.completed = 0
             root.running = true
-            const startError = root.targetController.startImageExport(root.sourcePaths, destination, format, overwrite)
+            const startError = root.frameCount > 1
+                ? root.targetController.startFrameExport(root.sourcePaths[0], destination, format)
+                : root.targetController.startImageExport(root.sourcePaths, destination, format, overwrite)
             if (startError) {
                 root.running = false
                 root.showError(startError)
@@ -62,7 +78,7 @@ Item {
         function onImageExportFinished(summary, errors) {
             if (!root.running || root.finishing) return
             root.finishing = true
-            root.completed = root.sourcePaths.length
+            root.completed = root.itemCount
             root.feedbackTitle = root.batch || errors.length > 0 ? summary : ""
             root.feedbackDetails = errors.join("\n")
             finishAnimation.restart()
@@ -105,7 +121,8 @@ Item {
             Text {
                 width: parent.width
                 text: !root.running && root.feedbackTitle ? root.feedbackTitle
-                    : root.batch ? qsTr("Export %1 images").arg(root.sourcePaths.length) : qsTr("Save Image As")
+                    : root.frameCount > 1 ? qsTr("Save %1 frames").arg(root.frameCount)
+                    : root.batch ? qsTr("Export %1 images").arg(root.itemCount) : qsTr("Save Image As")
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Theme.graphiteInk
@@ -118,7 +135,7 @@ Item {
                 width: parent.width
                 spacing: 8
                 Label {
-                    text: root.batch ? qsTr("%1 of %2 processed").arg(root.completed).arg(root.sourcePaths.length)
+                    text: root.batch ? qsTr("%1 of %2 processed").arg(root.completed).arg(root.itemCount)
                                      : qsTr("Saving image…")
                     color: Theme.mutedInk
                     font.family: Theme.uiFont
@@ -130,7 +147,7 @@ Item {
                     width: parent.width
                     height: 6
                     padding: 0
-                    to: Math.max(1, root.sourcePaths.length)
+                    to: Math.max(1, root.itemCount)
                     value: root.completed
                     indeterminate: !root.batch && root.completed === 0
                     Accessible.name: qsTr("Export progress")

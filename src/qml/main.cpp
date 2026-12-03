@@ -191,6 +191,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     mvpview::FullScreenController fullScreenController(browseController.loader());
     mvpview::FullScreenPresentationController fullScreenPresentation;
     mvpview::RawParametersController rawParametersController(browseController.loader());
+    mvpview::RawParametersController fullScreenRawParametersController(browseController.loader());
     QObject::connect(&appSettings, &mvpview::AppSettings::colorDisplayChanged, &app, [&] {
         mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::settings(), QStringLiteral("settings.color_display"),
             {{"colorProfiles", appSettings.applyEmbeddedColorProfiles()}, {"highBitDepth", appSettings.preserveHighBitDepth()},
@@ -230,6 +231,8 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
                                              &fullScreenPresentation);
     engine.rootContext()->setContextProperty(QStringLiteral("rawParametersController"),
                                              &rawParametersController);
+    engine.rootContext()->setContextProperty(QStringLiteral("fullScreenRawParametersController"),
+                                             &fullScreenRawParametersController);
     engine.rootContext()->setContextProperty(QStringLiteral("initialComparePaths"), initialComparePaths);
     engine.rootContext()->setContextProperty(QStringLiteral("initialFullScreenPaths"), initialFullScreenPaths);
     engine.rootContext()->setContextProperty(QStringLiteral("showSettingsOnStartup"), showSettings);

@@ -63,6 +63,8 @@ qt_add_library(mvpview_io STATIC
     raw_preset_store.cpp
     qt_image_decoder.h
     qt_image_decoder.cpp
+    sequence_image_codec.h
+    sequence_image_codec.cpp
     jxl_exr_decoder.h
     jxl_exr_decoder.cpp
     jpeg_stripe_cache.h
@@ -107,3 +109,31 @@ target_link_libraries(mvpview_io
         mvpview_io_lcms2_adapter
 )
 mvpview_enable_warnings(mvpview_io)
+
+find_package(TIFF QUIET)
+find_package(GIF QUIET)
+find_package(WebP CONFIG QUIET)
+find_package(libheif CONFIG QUIET)
+find_package(DCMTK 3.7 CONFIG QUIET)
+if(TARGET TIFF::TIFF)
+    target_link_libraries(mvpview_io PRIVATE TIFF::TIFF)
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_TIFF)
+endif()
+if(TARGET GIF::GIF)
+    target_link_libraries(mvpview_io PRIVATE GIF::GIF)
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_GIF_WRITE)
+endif()
+if(TARGET WebP::webpdemux AND TARGET WebP::webp)
+    target_link_libraries(mvpview_io PRIVATE WebP::webpdemux WebP::webp)
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_WEBP)
+endif()
+if(TARGET heif AND libheif_VERSION VERSION_GREATER_EQUAL 1.23)
+    target_sources(mvpview_io PRIVATE heif_sequence_codec.cpp)
+    target_link_libraries(mvpview_io PRIVATE heif)
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_HEIF)
+endif()
+if(TARGET DCMTK::dcmimage AND TARGET DCMTK::dcmjpeg AND TARGET DCMTK::dcmjpls)
+    target_sources(mvpview_io PRIVATE dicom_sequence_codec.cpp)
+    target_link_libraries(mvpview_io PRIVATE DCMTK::dcmimage DCMTK::dcmjpeg DCMTK::dcmjpls)
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_DICOM)
+endif()

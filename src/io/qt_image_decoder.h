@@ -4,6 +4,8 @@
 
 #include <QStringList>
 
+class QImageReader;
+
 namespace mvpview {
 
 class QtImageDecoder final : public IImageDecoder {
@@ -11,6 +13,8 @@ class QtImageDecoder final : public IImageDecoder {
     [[nodiscard]] static bool autoOrientationEnabled();
     [[nodiscard]] static bool preserveHighBitDepth();
     [[nodiscard]] static QStringList supportedSuffixes();
+    [[nodiscard]] static bool seekFrame(QImageReader& reader, int index,
+                                        const DecodeRequest& request);
     static void setAutoOrientationEnabled(bool enabled);
     static void setPreserveHighBitDepth(bool enabled);
 

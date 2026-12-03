@@ -21,6 +21,11 @@ struct ImageExportResult {
 };
 
 [[nodiscard]] QStringList writableExportFormats();
+[[nodiscard]] QStringList imageExportFormats(const QStringList& paths);
+[[nodiscard]] QStringList frameExportFormats(const QString& sourceFormat);
+[[nodiscard]] ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
+                                                const QString& destination, const QString& format,
+                                                const std::function<void(qsizetype)>& progress = {});
 [[nodiscard]] QString imageExportDestinationError(const QString& source, const QString& destination,
                                                   const QString& format);
 [[nodiscard]] ImageExportResult exportImages(const QVector<ImageExportSource>& sources,

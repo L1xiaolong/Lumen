@@ -211,7 +211,7 @@ void CompareController::requestFrame(int slot, const QString& path) {
     previewSize = previewSize.expandedTo(QSize(640, 480)).boundedTo(QSize(1920, 1600));
     const bool quick = ((rawParameters && rawParameters->isYuv()) ||
                         (!rawParameters && suffix == QStringLiteral("yuv"))) &&
-        !loader_->isCached({path, DecodePurpose::Preview, previewSize, rawParameters});
+        !loader_->isCached({path, DecodePurpose::Preview, previewSize, rawParameters, 0});
     requestPreview(slot, path, generation, previewSize, rawParameters, quick);
 }
 
@@ -219,7 +219,7 @@ void CompareController::requestPreview(int slot, const QString& path, quint64 ge
                                        std::optional<RawImageParameters> raw, bool quick) {
     const QPointer<CompareController> self(this);
     previewHandles_[slot] = loader_->request(
-        generation, {path, DecodePurpose::Preview, quick ? QSize(512, 512) : size, raw},
+        generation, {path, DecodePurpose::Preview, quick ? QSize(512, 512) : size, raw, 0},
         [self, slot, path, generation, size, raw, quick](quint64 id, const DecodeResult& result) {
             if (!self || id != generation || slot < 0 || slot >= self->generations_.size() ||
                 self->generations_.at(slot) != generation || self->paths_.value(slot) != path || self->fullRequested_.value(slot) ||
@@ -268,7 +268,7 @@ void CompareController::requestFullFrame(int slot, LoadCategory category) {
     const QString path = paths_.at(slot);
     const QPointer<CompareController> self(this);
     fullHandles_[slot] = loader_->request(
-        generation, {path, DecodePurpose::Full, {}},
+        generation, {path, DecodePurpose::Full, {}, {}, 0},
         [self, slot, generation](quint64 fullId, const DecodeResult& full) {
             if (!self || fullId != generation || slot < 0 ||
                 slot >= self->generations_.size() ||

@@ -4,6 +4,7 @@
 #include "io/image_decoder.h"
 #include "io/qt_image_decoder.h"
 #include "io/raw_preset_store.h"
+#include "io/sequence_image_codec.h"
 
 #include <QColorSpace>
 #include <QCoreApplication>
@@ -15,6 +16,7 @@
 #include <QSaveFile>
 #include <QTemporaryFile>
 
+#include <algorithm>
 #include <exception>
 #include <new>
 #include <utility>
@@ -26,16 +28,25 @@ QString message(const char* source) {
     return QCoreApplication::translate("ImageExport", source);
 }
 
-QString readPixels(const ImageExportSource& source, const IImageDecoder& decoder, QImage& image) {
+QString readPixels(const ImageExportSource& source, const IImageDecoder& decoder, QImage& image,
+                   std::optional<int> index = std::nullopt) {
+    DecodeRequest request{source.path, DecodePurpose::Full, {}, source.raw, index};
     if (QtImageDecoder::supportedSuffixes().contains(QFileInfo(source.path).suffix().toLower())) {
+        if (auto frame = readSequenceImage(request)) {
+            image = std::move(frame->pixels);
+            return image.isNull() ? (frame->error.isEmpty()
+                ? message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."))
+                : frame->error) : QString{};
+        }
         // Export encoded pixels from the file in their source color space, with orientation applied.
         QImageReader reader(source.path);
         reader.setAutoTransform(true);
+        if (index && !QtImageDecoder::seekFrame(reader, *index, request))
+            return message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."));
         image = reader.read();
         return image.isNull() ? reader.errorString() : QString{};
     }
 
-    DecodeRequest request{source.path, DecodePurpose::Full, {}, source.raw};
     if (!request.rawParameters && RawPresetStore::isHeaderlessImage(source.path))
         request.rawParameters = RawPresetStore::resolveForFile(QFileInfo(source.path));
     request.requireDisplayImage = true;
@@ -79,51 +90,109 @@ QImage preparePixels(QImage image, bool jpeg) {
 }
 
 QString writePixels(QIODevice& file, const QImage& image, const QString& format) {
+    if (canWriteSequenceImage(format)) return writeSequenceImage(file, image, format);
     QImageWriter writer(&file, format.toLatin1());
     if (format == QStringLiteral("jpg")) writer.setQuality(95);
     return writer.write(image) ? QString{} : writer.errorString();
 }
 
-QString savePixels(const QImage& image, const QString& source, const QString& destination,
-                   const QString& format, bool batch, bool overwrite, QString& savedPath) {
+QString destinationExists() {
+    return message(QT_TRANSLATE_NOOP("ImageExport", "The destination already exists. Choose another name or confirm replacement."));
+}
+
+QString publishOutput(QTemporaryFile& file, const QString& target, const QString& numberedBase,
+                      const QString& format, const QString& sidecar, QString& savedPath) {
+    const bool numbered = !numberedBase.isEmpty();
+    const QDir directory(target);
+    for (qsizetype number = 1; ; ++number) {
+        const QString serial = number == 1 ? QString{} : QStringLiteral("-%1").arg(number);
+        const auto destination = numbered
+            ? directory.filePath(numberedBase + serial + QLatin1Char('.') + format) : target;
+        const QFileInfo existing(destination);
+        if (existing.exists() || existing.isSymLink()) {
+            if (!numbered) return destinationExists();
+            continue;
+        }
+        QString sidecarDestination;
+        if (RawPresetStore::isHeaderlessImage(destination)) {
+            sidecarDestination = RawPresetStore::sidecarPath(destination);
+            const QFileInfo metadata(sidecarDestination);
+            if (metadata.exists() || metadata.isSymLink()) {
+                if (!numbered) return destinationExists();
+                continue;
+            }
+            if (!sidecar.isEmpty() && !QFile::rename(sidecar, sidecarDestination)) {
+                if (numbered && QFileInfo::exists(sidecarDestination)) continue;
+                return message(QT_TRANSLATE_NOOP("ImageExport", "Could not save the RAW/YUV parameters."));
+            }
+        }
+        if (file.rename(destination)) {
+            file.setAutoRemove(false);
+            savedPath = destination;
+            return {};
+        }
+        if (!sidecar.isEmpty() && !QFile::rename(sidecarDestination, sidecar))
+            return message(QT_TRANSLATE_NOOP("ImageExport", "Could not save the RAW/YUV parameters."));
+        const QFileInfo conflict(destination);
+        if (!conflict.exists() && !conflict.isSymLink()) return file.errorString();
+        if (!numbered) return destinationExists();
+    }
+}
+
+template<class Writer>
+QString saveOutput(const QString& source, const QString& destination, const QString& format,
+                   bool batch, bool overwrite, const std::optional<RawImageParameters>& raw,
+                   Writer write, QString& savedPath) {
     if (!batch) {
-        const QString error = imageExportDestinationError(source, destination, format);
-        if (!error.isEmpty()) return error;
+        if (const auto error = imageExportDestinationError(source, destination, format); !error.isEmpty())
+            return error;
     }
     if (overwrite && !batch) {
+        const QFileInfo metadata(RawPresetStore::sidecarPath(destination));
+        if (RawPresetStore::isHeaderlessImage(destination) &&
+            (metadata.isSymLink() || (metadata.exists() && (!metadata.isFile() || !raw)))) {
+            return message(QT_TRANSLATE_NOOP("ImageExport", "Choose another name to avoid replacing the destination's RAW/YUV parameters."));
+        }
         QSaveFile file(destination);
         if (!file.open(QIODevice::WriteOnly)) return file.errorString();
-        const QString error = writePixels(file, image, format);
-        if (!error.isEmpty()) return error;
+        if (const auto error = write(file); !error.isEmpty()) return error;
+
+        QSaveFile sidecar(metadata.filePath());
+        if (raw) {
+            const QByteArray data = RawPresetStore::sidecarData(*raw);
+            if (!sidecar.open(QIODevice::WriteOnly) || sidecar.write(data) != data.size())
+                return sidecar.errorString();
+        }
         if (!file.commit()) return file.errorString();
+        if (raw && !sidecar.commit()) return sidecar.errorString();
         savedPath = destination;
         return {};
     }
 
-    // Publish the complete encoded file without replacing any entry that appeared meanwhile.
     const QDir directory(batch ? destination : QFileInfo(destination).absolutePath());
     QTemporaryFile file(directory.filePath(QStringLiteral(".lumen-export-XXXXXX")));
     if (!file.open()) return file.errorString();
-    const QString error = writePixels(file, image, format);
-    if (!error.isEmpty()) return error;
+    if (const auto error = write(file); !error.isEmpty()) return error;
     if (!file.flush()) return file.errorString();
-
-    const QString base = QFileInfo(source).completeBaseName() + QStringLiteral("-export");
-    for (qsizetype number = 1; ; ++number) {
-        QString candidate = destination;
-        if (batch) {
-            const QString serial = number == 1 ? QString{} : QStringLiteral("-%1").arg(number);
-            candidate = directory.filePath(base + serial + QLatin1Char('.') + format);
-        }
-        if (file.rename(candidate)) {
-            file.setAutoRemove(false);
-            savedPath = candidate;
-            return {};
-        }
-        const QFileInfo info(candidate);
-        if (!info.exists() && !info.isSymLink()) return file.errorString();
-        if (!batch) return message(QT_TRANSLATE_NOOP("ImageExport", "The destination already exists. Choose another name or confirm replacement."));
+    QString sidecar;
+    if (raw) {
+        QString error;
+        if (!RawPresetStore::saveSidecar(file.fileName(), *raw, &error)) return error;
+        sidecar = RawPresetStore::sidecarPath(file.fileName());
     }
+    const QString base = batch ? QFileInfo(source).completeBaseName() + QStringLiteral("-export") : QString{};
+    const auto error = publishOutput(file, destination, base, format, sidecar, savedPath);
+    if (!sidecar.isEmpty()) QFile::remove(sidecar);
+    return error;
+}
+
+bool copyRawBytes(QFile& input, QIODevice& output, QByteArray& buffer, qint64 count) {
+    while (count > 0) {
+        const qint64 read = input.read(buffer.data(), std::min<qint64>(count, buffer.size()));
+        if (read <= 0 || output.write(buffer.constData(), read) != read) return false;
+        count -= read;
+    }
+    return true;
 }
 
 } // namespace
@@ -137,6 +206,100 @@ QStringList writableExportFormats() {
         return result;
     }();
     return formats;
+}
+
+QStringList imageExportFormats(const QStringList& paths) {
+    auto formats = writableExportFormats();
+    if (paths.isEmpty() || !RawPresetStore::isHeaderlessImage(paths.first())) return formats;
+    const auto originalFormat = QFileInfo(paths.first()).suffix().toLower();
+    if (std::all_of(paths.cbegin(), paths.cend(), [&originalFormat](const QString& path) {
+            return QFileInfo(path).suffix().compare(originalFormat, Qt::CaseInsensitive) == 0;
+        })) {
+        formats.append(originalFormat);
+    }
+    return formats;
+}
+
+QStringList frameExportFormats(const QString& sourceFormat) {
+    auto formats = writableExportFormats();
+    if (sourceFormat == QStringLiteral("raw") || sourceFormat == QStringLiteral("yuv") ||
+        canWriteSequenceImage(sourceFormat) ||
+        QImageWriter::supportedImageFormats().contains(sourceFormat.toLatin1())) {
+        formats.removeAll(sourceFormat);
+        formats.prepend(sourceFormat);
+    }
+    return formats;
+}
+
+ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
+                                  const QString& destination, const QString& format,
+                                  const std::function<void(qsizetype)>& progress) {
+    ImageExportResult result;
+    const QDir directory(destination);
+    const QFileInfo sourceInfo(source.path);
+    const auto decoder = createDefaultImageDecoder();
+    const bool preserveRaw = source.raw && format == sourceInfo.suffix().toLower() &&
+        RawPresetStore::isHeaderlessImage(source.path);
+    const qsizetype rawBytes = preserveRaw ? frameByteSize(*source.raw) : 0;
+    QFile rawFile(source.path);
+    if (preserveRaw && (count > availableFrameCount(sourceInfo.size(), *source.raw) ||
+                        !rawFile.open(QIODevice::ReadOnly))) {
+        result.errors.append(message(QT_TRANSLATE_NOOP("ImageExport", "Could not read the RAW/YUV frames.")));
+        return result;
+    }
+    QByteArray buffer(preserveRaw ? std::min<qsizetype>(rawBytes, 1024 * 1024) : 0, Qt::Uninitialized);
+    for (int index = 0; index < count; ++index) {
+        QString error;
+        QString path;
+        const auto number = QStringLiteral("%1").arg(index + 1, 4, 10, QLatin1Char('0'));
+        QTemporaryFile file(directory.filePath(QStringLiteral(".lumen-frame-XXXXXX")));
+        QString sidecar;
+        try {
+            if (!file.open()) error = file.errorString();
+            else if (preserveRaw) {
+                if (!rawFile.seek(source.raw->headerOffset + qint64(index) * rawBytes))
+                    error = rawFile.errorString();
+                if (error.isEmpty() && !copyRawBytes(rawFile, file, buffer, rawBytes))
+                    error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not copy a complete RAW/YUV frame."));
+                if (error.isEmpty()) {
+                    RawImageParameters parameters = *source.raw;
+                    parameters.frameIndex = 0;
+                    parameters.headerOffset = 0;
+                    sidecar = RawPresetStore::sidecarPath(file.fileName());
+                    if (!RawPresetStore::saveSidecar(file.fileName(), parameters, &error) && error.isEmpty())
+                        error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not save the RAW/YUV parameters."));
+                }
+            } else if (format == QStringLiteral("jpg") && sourceInfo.suffix().compare(
+                           QStringLiteral("mpo"), Qt::CaseInsensitive) == 0) {
+                error = copyMpoFrame(file, source.path, index);
+            }
+#ifdef LUMEN_MULTIFRAME_DICOM
+            else if (isDicomFrameFormat(format)) {
+                error = copyDicomFrame(file, source.path, index);
+            }
+#endif
+            else {
+                QImage pixels;
+                error = readPixels(source, *decoder, pixels, index);
+                if (error.isEmpty() && (format == QStringLiteral("jpg") || format == QStringLiteral("gif") ||
+                                        format == QStringLiteral("webp")))
+                    pixels = preparePixels(std::move(pixels), format == QStringLiteral("jpg"));
+                if (error.isEmpty()) error = writePixels(file, pixels, format);
+            }
+            if (error.isEmpty() && !file.flush()) error = file.errorString();
+            if (error.isEmpty()) {
+                error = publishOutput(file, destination, sourceInfo.completeBaseName() + QLatin1Char('-') + number,
+                                      format, sidecar, path);
+            }
+        } catch (const std::exception&) {
+            error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not export the image."));
+        }
+        if (!sidecar.isEmpty()) QFile::remove(sidecar);
+        if (error.isEmpty()) result.savedPaths.append(path);
+        else result.errors.append(QStringLiteral("%1: %2").arg(number, error));
+        if (progress) progress(index + 1);
+    }
+    return result;
 }
 
 QString imageExportDestinationError(const QString& source, const QString& destination,
@@ -163,14 +326,33 @@ ImageExportResult exportImages(const QVector<ImageExportSource>& sources, const 
         QString error;
         QString savedPath;
         try {
-            QImage image;
-            error = readPixels(source, *decoder, image);
-            if (error.isEmpty()) {
-                image = preparePixels(std::move(image), format == QStringLiteral("jpg"));
-                if (image.isNull())
-                    error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not prepare pixels for export."));
-                else
-                    error = savePixels(image, source.path, destination, format, batch, overwrite, savedPath);
+            if (format == QStringLiteral("raw") || format == QStringLiteral("yuv")) {
+                const QFileInfo inputInfo(source.path);
+                if (inputInfo.suffix().compare(format, Qt::CaseInsensitive) != 0) {
+                    error = message(QT_TRANSLATE_NOOP("ImageExport", "This export format is unavailable."));
+                } else {
+                    const auto raw = source.raw ? source.raw : RawPresetStore::resolveForFile(inputInfo);
+                    error = saveOutput(source.path, destination, format, batch, overwrite, raw,
+                        [&source](QIODevice& output) -> QString {
+                            QFile input(source.path);
+                            if (!input.open(QIODevice::ReadOnly)) return input.errorString();
+                            QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+                            if (copyRawBytes(input, output, buffer, input.size()) && input.atEnd()) return {};
+                            return message(QT_TRANSLATE_NOOP("ImageExport", "Could not copy the complete RAW/YUV file."));
+                        }, savedPath);
+                }
+            } else {
+                QImage image;
+                error = readPixels(source, *decoder, image);
+                if (error.isEmpty()) {
+                    image = preparePixels(std::move(image), format == QStringLiteral("jpg"));
+                    if (image.isNull())
+                        error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not prepare pixels for export."));
+                    else
+                        error = saveOutput(source.path, destination, format, batch, overwrite, {},
+                            [&image, &format](QIODevice& output) { return writePixels(output, image, format); },
+                            savedPath);
+                }
             }
         } catch (const std::bad_alloc&) {
             error = QCoreApplication::translate("FileOperations", "Not enough memory to process the image. Close other images and try again.");

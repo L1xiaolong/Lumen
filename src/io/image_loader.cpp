@@ -49,6 +49,10 @@ QString cacheKeyPrefix(const DecodeRequest& request, const QString& path, qint64
         key += QStringLiteral("|%1,%2,%3,%4").arg(region.x()).arg(region.y())
                    .arg(region.width()).arg(region.height());
     }
+    if (request.frameIndex && *request.frameIndex !=
+        (request.rawParameters ? request.rawParameters->frameIndex : 0)) {
+        key += QStringLiteral("|frame=%1").arg(*request.frameIndex);
+    }
     return key;
 }
 
@@ -325,7 +329,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
             const int validBits = cached->rawParameters
                                       ? cached->rawParameters->validBits()
                                       : cached->descriptor.validBits;
-            emit thumbnailMetadataReady(request.path, sourceSize, validBits);
+            if (!request.frameIndex) emit thumbnailMetadataReady(request.path, sourceSize, validBits);
         }
         callback(requestId, {std::move(cached), {}});
         return {};

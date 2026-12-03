@@ -2,9 +2,12 @@
 #include "qml/full_screen_controller.h"
 
 #include "core/comparison_pixel_probe.h"
+#include "io/image_exporter.h"
 #include "io/image_loader.h"
+#include "io/raw_preset_store.h"
 #include "io/single_file_rename.h"
 #include "platform/platform_services.h"
+#include "platform/image_export_picker.h"
 #include "qml/qml_image_canvas.h"
 #include "qml/panorama_canvas.h"
 #include "browser/file_clipboard.h"
@@ -28,6 +31,9 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
     Q_ASSERT(loader_);
     fullLoadTimer_.setSingleShot(true);
     fullLoadTimer_.setInterval(250);
+    connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
+        if (rawFile() && QFileInfo(currentPath()).absoluteFilePath() == path) reload();
+    });
     connect(&fullLoadTimer_, &QTimer::timeout, this, [this] {
         if (!frame_ || fullRequested_ || currentPath().isEmpty()) {
             return;
@@ -48,6 +54,8 @@ QString FullScreenController::currentPath() const {
 }
 
 QString FullScreenController::fileName() const { return QFileInfo(currentPath()).fileName(); }
+
+bool FullScreenController::rawFile() const { return RawPresetStore::isHeaderlessImage(currentPath()); }
 
 QString FullScreenController::fileType() const {
     const QString suffix = QFileInfo(currentPath()).suffix().toUpper();
@@ -109,6 +117,7 @@ void FullScreenController::closeSession() {
     if (panorama_) panorama_->open({}, {});
     paths_.clear();
     currentIndex_ = -1;
+    clearSequence();
     loading_ = false;
     fullRequested_ = false;
     exactResolutionRequested_ = false;
@@ -203,6 +212,85 @@ void FullScreenController::showNext() {
     if (canGoNext()) showIndex(currentIndex_ + 1);
 }
 
+void FullScreenController::clearSequence() {
+    rawFrameParameters_.reset();
+    frameIndex_.reset();
+    frameFileFormat_.clear();
+    frameCount_ = 0;
+    rawParametersRequired_ = false;
+}
+
+void FullScreenController::discoverSequence(const ImageFrame& frame) {
+    if (frameCount_ > 1 || frame.frameCount <= 1) return;
+    frameFileFormat_ = frame.frameFileFormat;
+    frameCount_ = frame.frameCount;
+    frameIndex_ = frame.frameIndex;
+    if (rawFile()) rawFrameParameters_ = frame.rawParameters;
+}
+
+void FullScreenController::showFrame(int index) {
+    if (index < 0 || index >= frameCount_ || index == frameIndex()) return;
+
+    cancelImageRequests();
+    const quint64 generation = ++generation_;
+    frameIndex_ = index;
+    frame_.reset();
+    detailFrame_.reset();
+    requestedDetailRegion_ = {};
+    fullRequested_ = false;
+    errorText_.clear();
+    loading_ = true;
+    refreshCanvas(false);
+    emit stateChanged();
+    startFlatPreview(currentPath(), generation);
+}
+
+void FullScreenController::openFrameExportPicker(QWindow* parentWindow) {
+    if (frameCount_ <= 1 || exportBusy_) {
+        emit imageExportPickerFinished({}, {}, false, tr("No frame sequence is available to save."));
+        return;
+    }
+    const auto formats = frameExportFormats(frameFileFormat_);
+    const QPointer<FullScreenController> self(this);
+    showImageExportPicker(parentWindow, {
+        QFileInfo(currentPath()).absolutePath(), {}, tr("Save %1 frames").arg(frameCount_),
+        tr("Save"), formats, true
+    }, [self](const ImageExportPickerResult& result) {
+        if (!self) return;
+        emit self->imageExportPickerFinished(result.destination, result.format, false,
+            result.failed ? tr("Could not open the system export dialog.") : QString{});
+    });
+}
+
+QString FullScreenController::startFrameExport(const QString& path, const QUrl& destination,
+                                               const QString& format) {
+    if (exportBusy_ || path != currentPath() || frameCount_ <= 1)
+        return tr("No frame sequence is available to save.");
+    if (!frameExportFormats(frameFileFormat_).contains(format)) return tr("This export format is unavailable.");
+    if (!destination.isLocalFile() || !QFileInfo(destination.toLocalFile()).isDir())
+        return tr("Choose a local export folder.");
+
+    exportBusy_ = true;
+    const QPointer<FullScreenController> self(this);
+    auto* app = QCoreApplication::instance();
+    QThreadPool::globalInstance()->start([self, app, source = ImageExportSource{path, rawFrameParameters_},
+                                         count = frameCount_, folder = destination.toLocalFile(), format] {
+        auto result = splitImageFrames(source, count, folder, format, [self, app](qsizetype completed) {
+            QMetaObject::invokeMethod(app, [self, completed] {
+                if (self) emit self->imageExportProgress(int(completed));
+            }, Qt::QueuedConnection);
+        });
+        QMetaObject::invokeMethod(app, [self, result = std::move(result)] {
+            if (!self) return;
+            self->exportBusy_ = false;
+            if (!result.savedPaths.isEmpty()) emit self->filesystemChanged();
+            emit self->imageExportFinished(tr("%1 saved, %2 failed")
+                .arg(result.savedPaths.size()).arg(result.errors.size()), result.errors);
+        }, Qt::QueuedConnection);
+    });
+    return {};
+}
+
 void FullScreenController::fitImage() {
     if (panoramaEnabled_) {
         if (panorama_) panorama_->resetView();
@@ -280,6 +368,7 @@ void FullScreenController::showIndex(int index) {
     panoramaInfo_ = {};
     panoramaKey_.clear();
     currentIndex_ = index;
+    clearSequence();
     frame_.reset();
     detailFrame_.reset();
     requestedDetailRegion_ = {};
@@ -319,7 +408,7 @@ void FullScreenController::showIndex(int index) {
 }
 
 void FullScreenController::startFlatPreview(const QString& path, quint64 generation) {
-    const auto rawParameters = loader_->rawParameters(path);
+    const auto rawParameters = rawFrameParameters_ ? rawFrameParameters_ : loader_->rawParameters(path);
     const qreal dpr = canvas_ && canvas_->window() ? canvas_->window()->devicePixelRatio() : 1.0;
     QSize previewSize = canvas_ ? QSize(qRound(canvas_->width() * dpr),
                                        qRound(canvas_->height() * dpr))
@@ -329,26 +418,29 @@ void FullScreenController::startFlatPreview(const QString& path, quint64 generat
         previewSize = previewSize.boundedTo(QSize(1280, 800));
     }
     const bool quick = QFileInfo(path).suffix().compare(QStringLiteral("yuv"), Qt::CaseInsensitive) == 0 &&
-        !loader_->isCached({path, DecodePurpose::Preview, previewSize});
+        !loader_->isCached({path, DecodePurpose::Preview, previewSize, rawFrameParameters_, frameIndex_});
     requestPreview(path, generation, previewSize, quick);
 }
 
 void FullScreenController::requestPreview(const QString& path, quint64 generation, QSize size, bool quick) {
     const QPointer<FullScreenController> self(this);
-    previewHandle_ = loader_->request(generation, {path, DecodePurpose::Preview, quick ? QSize(512, 512) : size},
+    previewHandle_ = loader_->request(generation,
+                     {path, DecodePurpose::Preview, quick ? QSize(512, 512) : size, rawFrameParameters_, frameIndex_},
                      [self, generation, path, size, quick](quint64 id, const DecodeResult& result) {
         if (!self || id != generation || self->generation_ != generation ||
             self->currentPath() != path || self->fullRequested_) return;
         if (!result.frame) {
             self->loading_ = false;
+            self->rawParametersRequired_ = result.rawParametersRequired;
             self->errorText_ = result.error;
             emit self->stateChanged();
             return;
         }
-        const bool firstFrame = !self->frame_;
+        const bool resetView = !self->frame_ && self->frameCount_ <= 1;
         self->frame_ = result.frame;
+        self->discoverSequence(*result.frame);
         self->loading_ = false;
-        self->refreshCanvas(firstFrame);
+        self->refreshCanvas(resetView);
         emit self->stateChanged();
         if (self->exactResolutionRequested_) {
             self->actualPixels();
@@ -448,7 +540,7 @@ void FullScreenController::requestFullFrame(const QString& path, quint64 generat
     detailHandle_.cancel();
     requestedDetailRegion_ = {};
     const QPointer<FullScreenController> self(this);
-    fullHandle_ = loader_->request(generation, {path, DecodePurpose::Full, {}},
+    fullHandle_ = loader_->request(generation, {path, DecodePurpose::Full, {}, rawFrameParameters_, frameIndex_},
                      [self, generation, path](quint64 id, const DecodeResult& result) {
         if (!self || id != generation || self->generation_ != generation ||
             self->currentPath() != path) return;
@@ -460,6 +552,7 @@ void FullScreenController::requestFullFrame(const QString& path, quint64 generat
         }
         self->detailFrame_.reset();
         self->frame_ = result.frame;
+        self->discoverSequence(*result.frame);
         self->refreshCanvas(false);
         emit self->stateChanged();
     }, RequestOptions{LoadCategory::Interactive, 0, QStringLiteral("fullscreen-full")});
