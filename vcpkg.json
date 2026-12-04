@@ -9,11 +9,8 @@
     { "name": "libjxl", "default-features": false },
     { "name": "openexr", "default-features": false },
     { "name": "exiv2", "default-features": false, "features": ["png", "xmp"] },
-    "tiff",
     "giflib",
-    "libwebp",
-    { "name": "libheif", "features": ["aom"] },
-    { "name": "dcmtk", "features": ["openjpeg", "zlib"] }
+    { "name": "libheif", "default-features": false, "features": ["dav1d", "libde265"] }
   ],
   "features": {
     "color-management": {

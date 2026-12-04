@@ -43,6 +43,9 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          # Deliberately absent: libtiff, libwebp, dcmtk and aom. Their
+          # multi-frame codecs and the AVIF encoder compile out (the build
+          # probes these libraries quietly), keeping the installer small.
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
@@ -58,11 +61,9 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
-            mingw-w64-ucrt-x86_64-libtiff
             mingw-w64-ucrt-x86_64-giflib
-            mingw-w64-ucrt-x86_64-libwebp
-            mingw-w64-ucrt-x86_64-libheif
-            mingw-w64-ucrt-x86_64-dcmtk
+            mingw-w64-ucrt-x86_64-libde265
+            mingw-w64-ucrt-x86_64-dav1d
             mingw-w64-ucrt-x86_64-lcms2
       - name: Configure (macOS)
         if: runner.os == 'macOS'
@@ -99,6 +100,13 @@ jobs:
           env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH
           "$QT_LINT_ROOT/bin/qmllint"
           "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/LumenQml.rsp"
+      - name: Build size-optimized libheif (Windows)
+        # Keep the CI gate and the release packages on the same libheif:
+        # decoders (libde265, dav1d) only, without the AVIF encoder.
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: ./scripts/build_libheif_msys2.sh
+
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
