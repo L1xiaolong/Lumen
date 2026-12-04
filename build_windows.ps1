@@ -124,6 +124,40 @@ function Find-MakeNsis {
     throw "NSIS was not found. For MSYS2/UCRT64, run 'pacman -S mingw-w64-ucrt-x86_64-nsis'; otherwise install NSIS 3.x and add makensis.exe to PATH."
 }
 
+function Ensure-SlimLibheif {
+    param([Parameter(Mandatory = $true)][string]$Msys2Ucrt64)
+
+    # Packages use a size-optimized libheif (libde265 and dav1d decoders
+    # only) instead of the full-codec MSYS2 distribution package, which
+    # drags x265/AOM/SVT-AV1/rav1e/x264/cryptopp into the installer.
+    $libheifDll = Join-Path $Msys2Ucrt64 "bin\libheif.dll"
+    $licenseMarker = Join-Path $Msys2Ucrt64 "share\licenses\libheif-lumen\COPYING"
+    $objdump = Join-Path $Msys2Ucrt64 "bin\objdump.exe"
+    if ((Test-Path -LiteralPath $libheifDll) -and
+        (Test-Path -LiteralPath $licenseMarker) -and (Test-Path -LiteralPath $objdump)) {
+        $imports = @(& $objdump -p $libheifDll 2>$null | Select-String "DLL Name:")
+        # Rebuild when objdump produced no imports, when the DLL is the
+        # full-codec distribution package (imports libx265), or when it is
+        # an older slim build that still bundles the AOM codec.
+        if ($imports.Count -gt 0 -and -not ($imports -match "x265|libaom")) { return }
+        Write-Host "Replacing the MSYS2 libheif with the size-optimized build."
+    }
+
+    $msysRoot = Split-Path -Parent (Split-Path -Parent $Msys2Ucrt64)
+    $bash = Join-Path $msysRoot "usr\bin\bash.exe"
+    if (-not (Test-Path -LiteralPath $bash)) { throw "MSYS2 bash was not found at $bash" }
+    $buildScript = Join-Path $ScriptDir "scripts\build_libheif_msys2.sh"
+    if (-not (Test-Path -LiteralPath $buildScript)) { throw "Missing script: $buildScript" }
+
+    Write-Host "Building size-optimized libheif into $Msys2Ucrt64"
+    $env:MSYSTEM = "UCRT64"
+    $env:LIBHEIF_MSYS2_PREFIX = $Msys2Ucrt64
+    $posixScript = (& $bash -lc ("cygpath -u '{0}'" -f ($buildScript -replace '\\', '/'))).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "cygpath failed with exit code $LASTEXITCODE" }
+    & $bash -lc "exec '$posixScript'"
+    if ($LASTEXITCODE -ne 0) { throw "libheif build failed with exit code $LASTEXITCODE" }
+}
+
 function New-WindowsInstaller {
     param(
         [Parameter(Mandatory = $true)][string]$StageDir,
@@ -173,6 +207,15 @@ function Publish-WindowsPackage {
     $crashHelper = Join-Path (Split-Path -Parent $Executable) "mvpview_crash_handler.exe"
     if (-not (Test-Path -LiteralPath $crashHelper)) { throw "Crash helper is missing: $crashHelper" }
     Copy-Item -LiteralPath $crashHelper -Destination (Split-Path -Parent $targetExe)
+    # The MinGW linker appends COFF symbol data to release executables; strip
+    # the staged copies only, leaving the build directory artifacts debuggable.
+    if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
+        $strip = Join-Path $MsysPrefix "bin\strip.exe"
+        if (-not (Test-Path -LiteralPath $strip)) { throw "strip was not found at $strip" }
+        Write-Host "Stripping release symbols from the staged executables"
+        & $strip -s $targetExe (Join-Path $stageDir "mvpview_crash_handler.exe")
+        if ($LASTEXITCODE -ne 0) { throw "strip failed with exit code $LASTEXITCODE" }
+    }
     $deployQt = Find-WinDeployQt -QtBin $QtBin
     Write-Host "Deploying Qt and QML dependencies with $deployQt"
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
@@ -214,6 +257,14 @@ Translations=translations
         python "$ScriptDir/scripts/prune_windows_qt_dlls.py" $stageDir `
             --objdump (Join-Path $MsysPrefix "bin\objdump.exe") --apply
         if ($LASTEXITCODE -ne 0) { throw "Windows Qt dependency pruning failed" }
+        # Ship the LGPL notice of the size-optimized libheif build.
+        $libheifLicense = Join-Path $MsysPrefix "share\licenses\libheif-lumen\COPYING"
+        $libheifDestination = Join-Path $stageDir "licenses\runtime\libheif-lumen\COPYING"
+        if ((Test-Path -LiteralPath (Join-Path $stageDir "libheif.dll")) -and
+            (Test-Path -LiteralPath $libheifLicense)) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $libheifDestination) | Out-Null
+            Copy-Item -LiteralPath $libheifLicense -Destination $libheifDestination
+        }
     }
 
     foreach ($dependency in @(
@@ -235,6 +286,10 @@ Translations=translations
     $licenseArgs = @((Join-Path $ScriptDir "scripts\collect_runtime_licenses.py"), $stageDir)
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
         $licenseArgs += @("--msys-root", (Split-Path -Parent $MsysPrefix))
+        $libheifCatalog = Join-Path $MsysPrefix "share\libheif-lumen-runtime-catalog.json"
+        if (Test-Path -LiteralPath $libheifCatalog) {
+            $licenseArgs += @("--catalog", $libheifCatalog)
+        }
     }
     & python @licenseArgs
     if ($LASTEXITCODE -ne 0) {
@@ -309,6 +364,7 @@ if ($Toolchain -eq "msys2") {
     $qtBin = Join-Path $Msys2Ucrt64 "bin"
     $qtLibExecs = Join-Path $Msys2Ucrt64 "share\qt6\bin"
     $env:Path = "$qtLibExecs;$qtBin;$env:Path"
+    Ensure-SlimLibheif -Msys2Ucrt64 $Msys2Ucrt64
     $BuildDir = Join-Path $ScriptDir "build\windows-msys2-$BuildMode"
     if ($Clean -and (Test-Path -LiteralPath $BuildDir)) {
         Write-Host "Removing build directory: $BuildDir"
@@ -318,6 +374,15 @@ if ($Toolchain -eq "msys2") {
     $configureArgs = @(
         "-S", $ScriptDir, "-B", $BuildDir, "-G", "Ninja",
         "-DCMAKE_PREFIX_PATH=$Msys2Ucrt64", "-DCMAKE_BUILD_TYPE=$BuildMode"
+    )
+    # Mirror the CI dependency set (see .github/workflows): even when
+    # libtiff/libwebp/dcmtk happen to be installed in this shared MSYS2
+    # prefix, their multi-frame codecs and the AVIF encoder compile out so
+    # local packages match official releases.
+    $configureArgs += @(
+        "-DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON",
+        "-DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON",
+        "-DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON"
     )
     Write-Host "Configuring MSYS2/UCRT64 build: $BuildDir"
     cmake @configureArgs

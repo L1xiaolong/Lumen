@@ -117,6 +117,9 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          # Deliberately absent: libtiff, libwebp, dcmtk and aom. Their
+          # multi-frame codecs and the AVIF encoder compile out (the build
+          # probes these libraries quietly), keeping the installer small.
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
@@ -132,11 +135,9 @@ jobs:
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
-            mingw-w64-ucrt-x86_64-libtiff
             mingw-w64-ucrt-x86_64-giflib
-            mingw-w64-ucrt-x86_64-libwebp
-            mingw-w64-ucrt-x86_64-libheif
-            mingw-w64-ucrt-x86_64-dcmtk
+            mingw-w64-ucrt-x86_64-libde265
+            mingw-w64-ucrt-x86_64-dav1d
             mingw-w64-ucrt-x86_64-python
             zip
             unzip
@@ -198,6 +199,15 @@ jobs:
             "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$version" \
             "dist/Lumen-$RELEASE_TAG-macos-arm64.dmg" dist/lumen-appcast.xml
 
+      - name: Build size-optimized libheif (Windows)
+        # Replace the full-codec MSYS2 libheif package with a build that
+        # keeps only the decoders Lumen calls (libde265, dav1d). AVIF
+        # re-encoding is dropped so the libaom runtime stays out of the
+        # deployed closure.
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: ./scripts/build_libheif_msys2.sh
+
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -236,6 +246,12 @@ jobs:
           mkdir -p "$package_directory"
           cp "$executable" "$package_directory/Lumen.exe"
           cp "$(dirname "$executable")/mvpview_crash_handler.exe" "$package_directory/"
+          # The MinGW linker appends COFF symbol data to release executables;
+          # strip the staged copies only, leaving build\ artifacts debuggable.
+          strip -s "$package_directory/Lumen.exe" "$package_directory/mvpview_crash_handler.exe"
+          mkdir -p "$package_directory/licenses/runtime/libheif-lumen"
+          cp /ucrt64/share/licenses/libheif-lumen/COPYING \
+             "$package_directory/licenses/runtime/libheif-lumen/COPYING"
           # MSYS2's windeployqt cannot launch its QML import scanner reliably.
           # Our QML module is compiled into the executable; deploy the required
           # Qt runtime and Qt-provided QML import trees explicitly.
@@ -280,7 +296,8 @@ jobs:
           test -n "$(find "$package_directory" -maxdepth 1 -iname '*OpenEXR-*.dll' -print -quit)"
           cmake "-DNOTICE_DESTINATION=$package_directory" -P scripts/package_licenses.cmake
           if ! python scripts/collect_runtime_licenses.py "$package_directory" \
-            --msys-root "$(cygpath -m /)"; then
+            --msys-root "$(cygpath -m /)" \
+            --catalog /ucrt64/share/libheif-lumen-runtime-catalog.json; then
             echo "::warning::Runtime license audit is incomplete; packaging will continue."
           fi
 
