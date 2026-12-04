@@ -296,10 +296,17 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     if (proxy->queriedOnGuiThread)
         return failure("the update check queried the proxy on the UI thread");
 
-    for (int index = 0; index < 3; ++index) {
+    constexpr int expectedRows = 3;
+    const int itemCount = menu->property("count").toInt();
+    int hoveredRows = 0;
+    for (int index = 0; index < itemCount && hoveredRows < expectedRows; ++index) {
         QQuickItem* row = nullptr;
         if (!QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem*, row), Q_ARG(int, index)) ||
-            !row || !row->isVisible() || row->window() != &viewer)
+            !row)
+            return failure("could not find a full-screen menu item");
+        // Menu indexes include conditional actions and separators.
+        if (!row->isVisible() || !row->isEnabled() || !row->property("highlighted").isValid()) continue;
+        if (row->window() != &viewer)
             return failure("menu row was not displayed in the viewer window");
         const QPoint rowCenter = center(*row);
         if (nativeMouse) {
@@ -315,7 +322,9 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                         << "hovered" << row->property("hovered") << "active" << viewer.isActive();
             return failure("menu row did not highlight on hover");
         }
+        ++hoveredRows;
     }
+    if (hoveredRows != expectedRows) return failure("the menu did not display enough interactive items");
     if (settings.updateState() != QStringLiteral("checking"))
         return failure("the update request finished before the hover test");
     releaseProxy.dismiss();
