@@ -167,14 +167,14 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-nsis
 ```
 
-随后在 PowerShell 中执行：
+随后在 PowerShell 中使用 `build_windows.cmd`。它只为本次构建启动的 PowerShell 进程设置执行策略。
 
 ```powershell
 $env:MSYS2_UCRT64 = "C:/msys64/ucrt64"
-.\build_windows.ps1 -Toolchain msys2 -Mode release
+.\build_windows.cmd -Toolchain msys2 -Mode release
 
 # 生成安装器与 ZIP，输出到 dist/
-.\build_windows.ps1 -Toolchain msys2 -Mode package
+.\build_windows.cmd -Toolchain msys2 -Mode package
 ```
 
 直接使用 CMake / MSVC 构建
@@ -187,7 +187,7 @@ cmake --preset windows-msys2-release
 cmake --build --preset windows-msys2-release --parallel
 ```
 
-脚本也支持 `-Toolchain msvc`（Visual Studio 2022 x64）。需准备匹配编译器的 Qt SDK，并配置 vcpkg 工具链；图像库依赖见 [vcpkg.json](vcpkg.json)，ICC 支持对应 `color-management` feature。更多参数见 `.\build_windows.ps1 -Help`。
+脚本也支持 `-Toolchain msvc`（Visual Studio 2022 x64）。需准备匹配编译器的 Qt SDK，并配置 vcpkg 工具链；图像库依赖见 [vcpkg.json](vcpkg.json)，ICC 支持对应 `color-management` feature。更多参数见 `.\build_windows.cmd -Help`。
 
 
 
