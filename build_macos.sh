@@ -177,6 +177,17 @@ if [[ "$clean" -eq 1 ]]; then
     rm -rf "$build_dir"
 fi
 
+libheif_build_dir="$build_dir/libheif"
+libheif_prefix="$libheif_build_dir/install"
+bash "$script_dir/scripts/build_libheif_macos.sh" "$libheif_build_dir" "$jobs"
+
+image_format_args=(
+    "-Dlibheif_DIR=$libheif_prefix/lib/cmake/libheif"
+    -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON
+    -DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON
+    -DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON
+)
+
 if [[ -n "$qt_prefix" ]]; then
     build_type="Debug"
     if [[ "$mode" == "release" ]]; then
@@ -190,7 +201,8 @@ if [[ -n "$qt_prefix" ]]; then
         -DMVPVIEW_SPARKLE_FRAMEWORK="$sparkle_framework" \
         -DMVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY:-}" \
         -DCMAKE_PREFIX_PATH="$qt_prefix;$brew_prefix" \
-        -DQt6_DIR="$qt_prefix/lib/cmake/Qt6"
+        -DQt6_DIR="$qt_prefix/lib/cmake/Qt6" \
+        "${image_format_args[@]}"
     echo "Building custom Qt configuration (-j $jobs)"
     cmake --build "$build_dir" -j "$jobs"
 else
@@ -199,7 +211,8 @@ else
         -DCMAKE_PREFIX_PATH="$default_prefix_path" \
         -DMVPVIEW_ENABLE_CRASHPAD="$enable_crashpad" \
         -DMVPVIEW_SPARKLE_FRAMEWORK="$sparkle_framework" \
-        -DMVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY:-}"
+        -DMVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY:-}" \
+        "${image_format_args[@]}"
     echo "Building preset: $preset (-j $jobs)"
     cmake --build --preset "$preset" -j "$jobs"
 fi
@@ -260,6 +273,8 @@ cmake "-DNOTICE_DESTINATION=$staged_app/Contents/Resources" \
     "-DMVPVIEW_CRASHPAD_ROOT=$crashpad_root" \
     "-DMVPVIEW_INCLUDE_CRASHPAD_LICENSES=$crashpad_enabled" \
     -P "$script_dir/scripts/package_licenses.cmake"
+cp "$libheif_prefix/share/licenses/libheif-lumen/COPYING" \
+    "$staged_app/Contents/Resources/licenses/libheif-LICENSE"
 
 echo "Deploying Qt and QML dependencies"
 deploy_log="$stage_dir/macdeployqt.log"
@@ -271,6 +286,28 @@ if ! "$macdeployqt_tool" "$staged_app" \
     tail -n 80 "$deploy_log" >&2
     exit 1
 fi
+
+# Stage the exact libheif and decoders selected at build time. A private prefix
+# can be outside Homebrew's directories and macdeployqt may miss its dylibs.
+frameworks_dir="$staged_app/Contents/Frameworks"
+mkdir -p "$frameworks_dir"
+libheif_source="$libheif_prefix/lib/libheif.dylib"
+libheif_id="$(otool -arch arm64 -D "$libheif_source" | sed -n '2p')"
+libheif_target="$frameworks_dir/${libheif_id##*/}"
+cp -Lf "$libheif_source" "$libheif_target"
+chmod u+w "$libheif_target"
+for decoder in LIBDE265 DAV1D; do
+    decoder_source="$(sed -n "s/^${decoder}_LIBRARY:FILEPATH=//p" "$libheif_build_dir/build/CMakeCache.txt")"
+    decoder_id="$(otool -arch arm64 -D "$decoder_source" | sed -n '2p')"
+    decoder_name="${decoder_id##*/}"
+    cp -Lf "$decoder_source" "$frameworks_dir/$decoder_name"
+    chmod u+w "$frameworks_dir/$decoder_name"
+    install_name_tool -change "$decoder_id" "@executable_path/../Frameworks/$decoder_name" "$libheif_target"
+done
+while IFS= read -r build_rpath; do
+    install_name_tool -delete_rpath "$build_rpath" "$libheif_target"
+done < <(otool -l "$libheif_target" | awk '/LC_RPATH/ { getline; getline; print $2 }')
+strip -x "$libheif_target"
 
 # Homebrew Qt 6.9's macdeployqt can omit frameworks referenced only by QML
 # plug-ins. Copy the small, actually used Controls/Dialogs dependency closure.
@@ -333,7 +370,7 @@ while :; do
         while IFS= read -r local_dependency; do
             dependency_source=
             case "$local_dependency" in
-                /opt/homebrew/*|/usr/local/*)
+                /opt/homebrew/*|/usr/local/*|"$libheif_prefix"/*)
                     dependency_source="$local_dependency"
                     ;;
                 @rpath/*.dylib)
@@ -404,7 +441,7 @@ for macho_binary in "${macho_candidates[@]}"; do
     while IFS= read -r local_dependency; do
         [[ -n "$local_dependency" ]] || continue
         case "$local_dependency" in
-            /opt/homebrew/*|/usr/local/*|@rpath/*.dylib)
+                /opt/homebrew/*|/usr/local/*|"$libheif_prefix"/*|@rpath/*.dylib)
                 ;;
             *)
                 continue
@@ -456,7 +493,7 @@ if ! lipo -archs "$app_binary" | tr ' ' '\n' | grep -Fxq arm64; then
 fi
 while IFS= read -r existing_rpath; do
     case "$existing_rpath" in
-        /opt/homebrew/*|/usr/local/*)
+        /opt/homebrew/*|/usr/local/*|"$libheif_prefix"/*)
             install_name_tool -delete_rpath "$existing_rpath" "$app_binary"
             ;;
     esac

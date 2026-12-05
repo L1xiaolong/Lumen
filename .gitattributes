@@ -1,2 +1,3 @@
 scripts/deploy_msys2_runtime.sh text eol=lf
 scripts/build_libheif_msys2.sh text eol=lf
+scripts/libheif_decoder_only.sh text eol=lf

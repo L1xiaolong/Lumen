@@ -109,7 +109,7 @@ jobs:
 
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf libtiff giflib webp libheif dcmtk
+        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf giflib libde265 dav1d
 
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
@@ -206,7 +206,7 @@ jobs:
         # deployed closure.
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: ./scripts/build_libheif_msys2.sh
+        run: bash scripts/build_libheif_msys2.sh
 
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
