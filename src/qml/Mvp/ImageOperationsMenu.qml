@@ -5,9 +5,10 @@ AppMenu {
     id: root
     objectName: "imageOperationsMenu"
     required property var controller
+    readonly property bool multipleSelected: controller.selectionCount > 1
     signal resizeRequested()
 
-    title: qsTr("Image operations")
+    title: multipleSelected ? qsTr("Batch image operations") : qsTr("Image operations")
     enabled: controller.canTransform
 
     AppMenuItem {
@@ -19,7 +20,7 @@ AppMenu {
         onTriggered: root.controller.rotateSelectedClockwise()
     }
     AppMenuItem {
-        text: qsTr("Resize image…")
+        text: root.multipleSelected ? qsTr("Resize images…") : qsTr("Resize image…")
         onTriggered: root.resizeRequested()
     }
 }

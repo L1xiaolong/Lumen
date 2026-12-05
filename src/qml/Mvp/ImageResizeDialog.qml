@@ -8,6 +8,9 @@ Dialog {
     objectName: "imageResizeDialog"
 
     property var controller: null
+    property list<string> sourcePaths: []
+    readonly property bool batch: sourcePaths.length > 1
+    readonly property bool dimensionsAvailable: batch || (sourceWidth > 0 && sourceHeight > 0)
     property bool percentageMode: false
     property bool keepAspectRatio: true
     property int sourceWidth: 0
@@ -15,15 +18,24 @@ Dialog {
     property bool updatingFields: false
     property string errorText: ""
     property bool awaitingResize: false
+    property string resultSummary: ""
+    property string resultDetails: ""
 
     Connections {
         target: root.controller
         ignoreUnknownSignals: true
-        function onTransformFinished(path, error) {
+        function onTransformFinished(summary, errors) {
             if (!root.awaitingResize) return
             root.awaitingResize = false
-            if (error.length > 0) root.errorText = error
-            else root.close()
+            if (errors.length === 0) {
+                root.close()
+            } else if (root.batch) {
+                root.resultSummary = summary
+                root.resultDetails = errors.join("\n")
+                cancelButton.forceActiveFocus()
+            } else {
+                root.errorText = errors[0]
+            }
         }
     }
 
@@ -39,16 +51,20 @@ Dialog {
     closePolicy: awaitingResize ? Popup.NoAutoClose : Popup.CloseOnEscape
 
     function openForSelection(sourceController) {
+        if (!sourceController || !sourceController.canTransform || visible) return
         controller = sourceController
-        const size = controller ? controller.selectedImageSize : Qt.size(0, 0)
+        sourcePaths = controller.selectedImagePaths()
+        const size = batch ? Qt.size(0, 0) : controller.selectedImageSize
         sourceWidth = Number(size.width || 0)
         sourceHeight = Number(size.height || 0)
-        percentageMode = false
+        percentageMode = batch
         keepAspectRatio = true
         errorText = ""
+        resultSummary = ""
+        resultDetails = ""
         updatingFields = true
-        widthField.text = sourceWidth > 0 ? String(sourceWidth) : ""
-        heightField.text = sourceHeight > 0 ? String(sourceHeight) : ""
+        widthField.text = percentageMode ? "100" : (sourceWidth > 0 ? String(sourceWidth) : "")
+        heightField.text = percentageMode ? "100" : (sourceHeight > 0 ? String(sourceHeight) : "")
         updatingFields = false
         open()
         widthField.forceActiveFocus()
@@ -64,14 +80,14 @@ Dialog {
             widthField.text = "100"
             heightField.text = "100"
         } else {
-            widthField.text = String(sourceWidth)
-            heightField.text = String(sourceHeight)
+            widthField.text = batch ? "" : String(sourceWidth)
+            heightField.text = batch ? "" : String(sourceHeight)
         }
         updatingFields = false
     }
 
     function updateLinkedField(changedWidth) {
-        if (updatingFields || !keepAspectRatio || sourceWidth <= 0 || sourceHeight <= 0)
+        if (updatingFields || !keepAspectRatio || !dimensionsAvailable || (batch && !percentageMode))
             return
         updatingFields = true
         if (percentageMode) {
@@ -92,7 +108,7 @@ Dialog {
     }
 
     function applyResize() {
-        if (awaitingResize || !controller || sourceWidth <= 0 || sourceHeight <= 0)
+        if (awaitingResize || resultSummary || !controller || !dimensionsAvailable)
             return
         let targetWidth = Number(widthField.text)
         let targetHeight = Number(heightField.text)
@@ -102,7 +118,7 @@ Dialog {
             errorText = qsTr("Enter positive numeric values.")
             return
         }
-        if (percentageMode) {
+        if (!batch && percentageMode) {
             targetWidth = Math.max(1, Math.round(sourceWidth * targetWidth / 100))
             targetHeight = Math.max(1, Math.round(sourceHeight * targetHeight / 100))
         }
@@ -111,11 +127,14 @@ Dialog {
             errorText = qsTranslate("FileOperations", "Enter dimensions between 1 and 100,000 pixels.")
             return
         }
-        const error = controller.resizeSelected(Math.round(targetWidth), Math.round(targetHeight))
+        const error = batch ? controller.resizeImages(sourcePaths, targetWidth, targetHeight,
+                                                      percentageMode, keepAspectRatio)
+                            : controller.resizeSelected(Math.round(targetWidth), Math.round(targetHeight))
         if (error.length > 0) {
             errorText = error
             return
         }
+        errorText = ""
         if (controller.transformBusy === true) awaitingResize = true
         else close()
     }
@@ -134,7 +153,8 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: qsTr("Resize image")
+            text: root.resultSummary || (root.batch ? qsTr("Resize %1 images").arg(root.sourcePaths.length)
+                                                     : qsTr("Resize image"))
             color: Theme.graphiteInk
             font.family: Theme.uiFont
             font.pixelSize: Theme.titleFontSize
@@ -142,6 +162,7 @@ Dialog {
         }
         Text {
             Layout.fillWidth: true
+            visible: !root.batch
             text: root.sourceWidth > 0
                   ? qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight)
                   : qsTr("Image dimensions unavailable")
@@ -156,6 +177,7 @@ Dialog {
             objectName: "unitSwitch"
             implicitWidth: 196
             implicitHeight: 34
+            visible: !root.resultSummary
             enabled: !root.awaitingResize
 
             ButtonGroup { id: units }
@@ -230,6 +252,7 @@ Dialog {
 
         GridLayout {
             Layout.fillWidth: true
+            visible: !root.resultSummary
             enabled: !root.awaitingResize
             columns: 2
             columnSpacing: 14
@@ -274,18 +297,45 @@ Dialog {
         AppCheckBox {
             objectName: "keepAspectCheckBox"
             text: qsTr("Keep aspect ratio")
+            visible: !root.resultSummary
             enabled: !root.awaitingResize
             checked: root.keepAspectRatio
-            onToggled: root.keepAspectRatio = checked
+            onToggled: {
+                root.keepAspectRatio = checked
+                if (root.batch && checked) root.updateLinkedField(true)
+            }
         }
 
         Text {
             Layout.fillWidth: true
-            text: root.awaitingResize ? qsTr("Processing…") : root.errorText.length > 0 ? root.errorText : qsTr("Interpolation: bicubic")
+            visible: !root.resultSummary
+            text: root.awaitingResize ? qsTr("Processing…") : root.errorText.length > 0 ? root.errorText
+                : root.batch && !root.percentageMode && root.keepAspectRatio ? qsTr("Fit each image within these dimensions.")
+                : qsTr("Interpolation: bicubic")
             color: root.errorText.length > 0 ? Theme.danger : Theme.mutedInk
+            textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.family: Theme.uiFont
             font.pixelSize: Theme.metadataFontSize
+        }
+
+        ScrollView {
+            visible: !!root.resultSummary
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(details.contentHeight + details.topPadding + details.bottomPadding, 192)
+            contentWidth: availableWidth
+
+            TextArea {
+                id: details
+                readOnly: true
+                selectByMouse: true
+                text: root.resultDetails
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+                color: Theme.graphiteInk
+                font.family: Theme.uiFont
+                background: null
+            }
         }
 
         RowLayout {
@@ -293,7 +343,8 @@ Dialog {
             Layout.topMargin: 2
             spacing: 8
             SettingsButton {
-                text: qsTr("Cancel")
+                id: cancelButton
+                text: root.resultSummary ? qsTr("Close") : qsTr("Cancel")
                 enabled: !root.awaitingResize
                 onClicked: root.close()
             }
@@ -301,7 +352,8 @@ Dialog {
                 objectName: "resizeAcceptButton"
                 text: qsTr("Resize")
                 primary: true
-                enabled: !root.awaitingResize && root.sourceWidth > 0 && root.sourceHeight > 0
+                visible: !root.resultSummary
+                enabled: !root.awaitingResize && root.dimensionsAvailable
                 onClicked: root.applyResize()
             }
         }

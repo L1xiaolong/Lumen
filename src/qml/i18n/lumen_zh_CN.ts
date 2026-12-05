@@ -196,6 +196,18 @@
         <translation>已完成处理 %1</translation>
     </message>
     <message>
+        <source>Processing %1 images…</source>
+        <translation>正在处理 %1 张图片…</translation>
+    </message>
+    <message>
+        <source>%1 processed, %2 failed</source>
+        <translation>已处理 %1 张，失败 %2 张</translation>
+    </message>
+    <message>
+        <source>Select an image to edit.</source>
+        <translation>请选择要编辑的图片。</translation>
+    </message>
+    <message>
         <location filename="../browse_controller.cpp" line="1462"/>
         <location filename="../browse_controller.cpp" line="1487"/>
         <source>Select an image to export.</source>
@@ -1343,6 +1355,10 @@ Choose another folder or drop images here</source>
         <translation>请先设置 RAW/YUV 的宽高和像素格式。</translation>
     </message>
     <message>
+        <source>This image format is read-only.</source>
+        <translation>此图片格式为只读。</translation>
+    </message>
+    <message>
         <location filename="../Mvp/ImageResizeDialog.qml" line="111"/>
         <location filename="../browse_controller.cpp" line="1432"/>
         <source>Enter dimensions between 1 and 100,000 pixels.</source>
@@ -1726,6 +1742,14 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>ImageOperationsMenu</name>
+    <message>
+        <source>Batch image operations</source>
+        <translation>批量图像操作</translation>
+    </message>
+    <message>
+        <source>Resize images…</source>
+        <translation>批量调整图片大小…</translation>
+    </message>
     <message>
         <location filename="../Mvp/ImageOperationsMenu.qml" line="10"/>
         <source>Image operations</source>
@@ -2489,6 +2513,18 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>ImageResizeDialog</name>
+    <message>
+        <source>Resize %1 images</source>
+        <translation>调整 %1 张图片的大小</translation>
+    </message>
+    <message>
+        <source>Fit each image within these dimensions.</source>
+        <translation>每张图片等比缩放至指定宽高范围内。</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
     <message>
         <location filename="../Mvp/ImageResizeDialog.qml" line="137"/>
         <source>Resize image</source>
