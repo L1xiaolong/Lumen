@@ -21,7 +21,8 @@ struct RawFilenameRule {
 class RawPresetStore final {
   public:
     [[nodiscard]] static std::optional<RawImageParameters> loadForFile(const QString& path);
-    static void saveForFile(const QString& path, const RawImageParameters& parameters);
+    [[nodiscard]] static std::optional<RawImageParameters> storedForFile(const QString& path);
+    static void saveForFile(const QString& path, const std::optional<RawImageParameters>& parameters);
     [[nodiscard]] static QByteArray sidecarData(const RawImageParameters& parameters);
     [[nodiscard]] static bool saveSidecar(const QString& path, const RawImageParameters& parameters,
                                           QString* error = nullptr);

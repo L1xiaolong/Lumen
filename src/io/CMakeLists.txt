@@ -80,12 +80,16 @@ qt_add_library(mvpview_io STATIC
     image_loader.cpp
     image_transformer.h
     image_transformer.cpp
+    image_edit_snapshot.h
+    image_edit_snapshot.cpp
     image_exporter.h
     image_exporter.cpp
     single_file_rename.h
     single_file_rename.cpp
     drop_copy_operation.h
     drop_copy_operation.cpp
+    file_undo_operations.h
+    file_undo_operations.cpp
     thumbnail_disk_cache.h
     thumbnail_disk_cache.cpp
 )

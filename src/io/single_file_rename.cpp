@@ -1,6 +1,5 @@
 #include "io/single_file_rename.h"
 
-#include "io/raw_preset_store.h"
 #include "io/image_transformer.h"
 
 #include <QCoreApplication>
@@ -83,24 +82,21 @@ bool SingleFileRename::execute(const QString& sourcePath, const QString& destina
         setError(error, nameError);
         return false;
     }
-    if (QFileInfo::exists(destinationPath)) {
+    if (destination.exists() || destination.isSymLink()) {
         setError(error, QCoreApplication::translate("FileOperations", "An item with that name already exists. Use another name."));
         return false;
     }
 
     QVector<QPair<QString, QString>> auxiliaryFiles;
     if (source.isFile()) {
-        auxiliaryFiles = {
-            {RawPresetStore::sidecarPath(sourcePath), RawPresetStore::sidecarPath(destinationPath)},
-            {ImageTransformer::backupPath(sourcePath),
-             ImageTransformer::backupPath(destinationPath)},
-            {ImageTransformer::backupManifestPath(sourcePath),
-             ImageTransformer::backupManifestPath(destinationPath)},
-            {RawPresetStore::sidecarPath(ImageTransformer::backupPath(sourcePath)),
-             RawPresetStore::sidecarPath(ImageTransformer::backupPath(destinationPath))}};
+        const auto sourceCompanions = ImageTransformer::companionPaths(sourcePath);
+        const auto destinationCompanions = ImageTransformer::companionPaths(destinationPath);
+        for (qsizetype i = 0; i < sourceCompanions.size(); ++i)
+            auxiliaryFiles.append({sourceCompanions.at(i), destinationCompanions.at(i)});
     }
     for (const auto& [sourceAuxiliary, destinationAuxiliary] : auxiliaryFiles) {
-        if (QFileInfo::exists(sourceAuxiliary) && QFileInfo::exists(destinationAuxiliary)) {
+        const QFileInfo destinationInfo(destinationAuxiliary);
+        if (QFileInfo::exists(sourceAuxiliary) && (destinationInfo.exists() || destinationInfo.isSymLink())) {
             setError(error, QCoreApplication::translate("FileOperations", "A parameter file or restore backup with that name already exists. Use another name."));
             return false;
         }

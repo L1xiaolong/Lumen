@@ -1,4 +1,5 @@
 #include "diagnostics/diagnostics.h"
+#include "qml/browse_controller.h"
 #include "qml/compare_controller.h"
 #include "qml/qml_image_canvas.h"
 
@@ -198,6 +199,25 @@ void CompareController::reload() {
     setPaths(currentPaths);
 }
 
+void CompareController::reloadImage(const QString& path) {
+    const auto slot = paths_.indexOf(path);
+    if (slot < 0) return;
+    previewHandles_[slot].cancel();
+    fullHandles_[slot].cancel();
+    fullRequested_[slot] = false;
+    fullResolution_[slot] = false;
+    requestFrame(static_cast<int>(slot), path);
+}
+
+void CompareController::applyFileUndo(const QString& previousPath, const QString& restoredPath) {
+    const qsizetype slot = paths_.indexOf(previousPath);
+    if (slot < 0) return;
+    QStringList paths = paths_;
+    if (restoredPath.isEmpty()) paths.removeAt(slot);
+    else paths[slot] = restoredPath;
+    setPaths(paths);
+}
+
 void CompareController::requestFrame(int slot, const QString& path) {
     if (!loader_) return;
     std::optional<RawImageParameters> rawParameters = loader_->rawParameters(path);
@@ -310,18 +330,20 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
     if (!loader_ || slot < 0 || slot >= paths_.size())
         return QCoreApplication::translate("FileOperations", "Select an image to rotate.");
     const QString path = paths_.at(slot);
-    std::optional<RawImageParameters> raw = loader_->rawParameters(path);
+    const auto loadedRaw = loader_->rawParameters(path);
+    auto raw = loadedRaw;
     const bool headerless = RawPresetStore::isHeaderlessImage(path);
     if (!raw && headerless) raw = RawPresetStore::resolveForFile(QFileInfo(path));
     if (!raw && headerless)
         return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
-    const QString error = ImageTransformer::rotate(
-        path, clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise, raw);
+    const QString error = BrowseController::applyImageEdit(path, loadedRaw, [&] {
+        return ImageTransformer::rotate(path, clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise, raw);
+    });
     if (!error.isEmpty()) return error;
     loader_->clearCache();
     if (const auto updatedRaw = RawPresetStore::loadForFile(path))
         loader_->setRawParameters(path, *updatedRaw);
-    requestFrame(slot, path);
+    reloadImage(path);
     emit imageTransformed(path);
     return {};
 }

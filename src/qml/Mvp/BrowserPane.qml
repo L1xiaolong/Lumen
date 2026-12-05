@@ -459,7 +459,8 @@ Rectangle {
                 keyboardNavigating = true
                 root.activate()
                 event.accepted = false
-            } else if ((event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && currentItem) {
+            } else if ((event.key === Qt.Key_Space || (Qt.platform.os !== "osx" &&
+                        (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
                 keyboardNavigating = true
                 root.activate()
                 const tile = currentItem.fileTile

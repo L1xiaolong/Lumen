@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as PlatformDialogs
+import MvpViewQml
 import "../Mvp"
 
 Rectangle {
@@ -1932,7 +1933,8 @@ Rectangle {
         onActivated: root.workspaceController.compareSelected()
     }
     Shortcut {
-        sequence: "Delete"
+        sequences: FileShortcuts.bindings.trash
+        autoRepeat: false
         enabled: root.fileShortcutsEnabled && root.controller.selectionCount > 0
         onActivated: root.controller.moveSelectedToTrash()
     }
@@ -1976,11 +1978,5 @@ Rectangle {
         enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
                  && !(galleryStrip.visible && galleryStrip.activeFocus)
         onActivated: root.controller.activatePath(root.controller.selectedPaths[0])
-    }
-    Shortcut {
-        sequence: "Backspace"
-        enabled: Qt.platform.os === "osx" && root.fileShortcutsEnabled &&
-                 root.controller.selectionCount > 0
-        onActivated: root.controller.moveSelectedToTrash()
     }
 }

@@ -119,6 +119,46 @@
 <context>
     <name>BrowseController</name>
     <message>
+        <source>Undoing %1…</source>
+        <translation>正在撤销「%1」…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Undid %1 for %n item(s)</source>
+        <translation><numerusform>已撤销「%1」，共 %n 项</numerusform></translation>
+    </message>
+    <message>
+        <source>%1 · %2 could not be undone · %3</source>
+        <translation>%1 · %2 项无法撤销 · %3</translation>
+    </message>
+    <message>
+        <source>Could not undo %1</source>
+        <translation>无法撤销「%1」</translation>
+    </message>
+    <message>
+        <source>The operation could not be undone.</source>
+        <translation>无法撤销此操作。</translation>
+    </message>
+    <message>
+        <source>Image edit</source>
+        <translation>图像编辑</translation>
+    </message>
+    <message>
+        <source>Rename</source>
+        <translation>重命名</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>移动</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>新建文件夹</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>移到废纸篓</translation>
+    </message>
+    <message>
         <location filename="../browse_controller.cpp" line="1719"/>
         <source>macOS denied access to %1.</source>
         <translation>macOS 拒绝访问 %1。</translation>
@@ -1299,6 +1339,86 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>FileOperations</name>
+    <message>
+        <source>The new folder has changed, is not empty, or is unavailable.</source>
+        <translation>新建的文件夹已发生变化、包含内容或无法访问。</translation>
+    </message>
+    <message>
+        <source>Symbolic links are not transferred: %1</source>
+        <translation>无法传输符号链接：%1</translation>
+    </message>
+    <message>
+        <source>Could not prepare the destination: %1</source>
+        <translation>无法准备目标位置：%1</translation>
+    </message>
+    <message>
+        <source>Could not move the source: %1</source>
+        <translation>无法移动源项目：%1</translation>
+    </message>
+    <message>
+        <source>The original item is still at %1.</source>
+        <translation>原项目仍保存在 %1。</translation>
+    </message>
+    <message>
+        <source>Could not place the item at %1.</source>
+        <translation>无法将项目放到 %1。</translation>
+    </message>
+    <message>
+        <source>Source no longer exists or has changed: %1</source>
+        <translation>源项目已不存在或发生变化：%1</translation>
+    </message>
+    <message>
+        <source>The destination folder is unavailable.</source>
+        <translation>目标文件夹无法访问。</translation>
+    </message>
+    <message>
+        <source>An item already exists at %1.</source>
+        <translation>%1 已存在同名项目。</translation>
+    </message>
+    <message>
+        <source>Could not move %1 to Trash.</source>
+        <translation>无法将 %1 移到废纸篓。</translation>
+    </message>
+    <message>
+        <source>The item is no longer available in the system Trash.</source>
+        <translation>该项目已无法从系统废纸篓恢复。</translation>
+    </message>
+    <message>
+        <source>The item in the system Trash has changed.</source>
+        <translation>系统废纸篓中的项目已发生变化。</translation>
+    </message>
+    <message>
+        <source>A file operation is in progress. Please wait.</source>
+        <translation>正在执行文件操作，请稍候。</translation>
+    </message>
+    <message>
+        <source>Could not restore the item from the system Trash.</source>
+        <translation>无法从系统废纸篓恢复该项目。</translation>
+    </message>
+    <message>
+        <source>Some companion files were restored to %1.</source>
+        <translation>部分关联文件已恢复到 %1。</translation>
+    </message>
+    <message>
+        <source>The copy has changed or is no longer available.</source>
+        <translation>副本已发生变化或无法访问。</translation>
+    </message>
+    <message>
+        <source>Could not save the image state for undo.</source>
+        <translation>无法保存用于撤销的图片状态。</translation>
+    </message>
+    <message>
+        <source>Could not restore the previous image state.</source>
+        <translation>无法恢复图片之前的状态。</translation>
+    </message>
+    <message>
+        <source>The image or its companion files changed after the edit.</source>
+        <translation>编辑后，图片或其关联文件已发生变化。</translation>
+    </message>
+    <message>
+        <source>The selected image no longer exists.</source>
+        <translation>选中的图片已不存在。</translation>
+    </message>
     <message>
         <location filename="../browse_controller.cpp" line="62"/>
         <source>An image operation is in progress. Please wait.</source>
@@ -3218,6 +3338,30 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>SettingsCard</name>
+    <message>
+        <source>Browse; no selection</source>
+        <translation>浏览，未选中项目时</translation>
+    </message>
+    <message>
+        <source>Move copied items here</source>
+        <translation>将已复制的项目移到此处</translation>
+    </message>
+    <message>
+        <source>Focus folder location</source>
+        <translation>聚焦文件夹路径</translation>
+    </message>
+    <message>
+        <source>Browse and full screen; select one item</source>
+        <translation>浏览和全屏，需选中一项</translation>
+    </message>
+    <message>
+        <source>Undo last operation</source>
+        <translation>撤销上一步操作</translation>
+    </message>
+    <message>
+        <source>Browse, comparison, and full screen</source>
+        <translation>浏览、对比和全屏</translation>
+    </message>
     <message>
         <location filename="../Mvp/SettingsCard.qml" line="167"/>
         <source>Waiting for file operations to finish…</source>

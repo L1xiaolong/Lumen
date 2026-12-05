@@ -5,6 +5,7 @@
 #include "io/panorama_source.h"
 
 #include <QCache>
+#include <QHash>
 
 #include <QObject>
 #include <QPointer>
@@ -83,6 +84,7 @@ class FullScreenController final : public QObject {
     Q_INVOKABLE QString renameCurrentTo(const QString& requestedName);
     Q_INVOKABLE QString moveCurrentToTrash();
     Q_INVOKABLE QString revealCurrent();
+    void applyFileUndo(const QString& previousPath, const QString& restoredPath);
 
   signals:
     void stateChanged();
@@ -94,6 +96,7 @@ class FullScreenController final : public QObject {
 
   private:
     void showIndex(int index);
+    void removeIndex(int index);
     void clearSequence();
     void discoverSequence(const ImageFrame& frame);
     void applyPanoramaProbe(const QString& path, const PanoramaInfo& info);
@@ -116,6 +119,7 @@ class FullScreenController final : public QObject {
     QString panoramaKey_;
     bool panoramaEnabled_ = false;
     QStringList paths_;
+    QHash<QString, int> trashedIndices_;
     int currentIndex_ = -1;
     std::optional<RawImageParameters> rawFrameParameters_;
     std::optional<int> frameIndex_;

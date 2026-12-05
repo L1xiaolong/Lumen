@@ -4,6 +4,7 @@
 
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
@@ -24,6 +25,7 @@ class ImageTransformer final {
     [[nodiscard]] static bool canRestore(const QString& path);
     [[nodiscard]] static QString backupPath(const QString& path);
     [[nodiscard]] static QString backupManifestPath(const QString& path);
+    [[nodiscard]] static QStringList companionPaths(const QString& path);
 
   private:
     static QString ensureBackup(const QString& path);

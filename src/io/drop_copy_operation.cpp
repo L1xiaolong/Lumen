@@ -1,9 +1,11 @@
 #include "io/drop_copy_operation.h"
+#include "io/image_transformer.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
 
 namespace mvpview {
 namespace {
@@ -25,7 +27,8 @@ QString copyName(const QFileInfo& source, int copyNumber) {
 QString uniqueDestination(const QFileInfo& source, const QDir& target) {
     for (int copyNumber = 0;; ++copyNumber) {
         const QString candidate = target.filePath(copyName(source, copyNumber));
-        if (!QFileInfo::exists(candidate)) {
+        const QFileInfo info(candidate);
+        if (!info.exists() && !info.isSymLink()) {
             return candidate;
         }
     }
@@ -45,7 +48,7 @@ bool isInside(const QString& candidate, const QString& directory) {
 }
 
 bool copyEntry(const QFileInfo& source, const QString& destination, QStringList* errors) {
-    if (source.isSymLink()) {
+    if (source.isSymLink() || source.isJunction()) {
         errors->append(QCoreApplication::translate("FileOperations", "Symbolic links are not copied: %1").arg(source.fileName()));
         return false;
     }
@@ -88,47 +91,88 @@ bool copyEntry(const QFileInfo& source, const QString& destination, QStringList*
     return complete;
 }
 
-bool removeEntry(const QFileInfo& entry) {
-    if (entry.isDir() && !entry.isSymLink()) {
-        return QDir(entry.absoluteFilePath()).removeRecursively();
-    }
-    return QFile::remove(entry.absoluteFilePath());
+bool renameEntry(const QFileInfo& source, const QString& destination) {
+    const QFileInfo target(destination);
+    if (target.exists() || target.isSymLink()) return false;
+    return source.isDir() ? QDir().rename(source.absoluteFilePath(), destination)
+                          : QFile::rename(source.absoluteFilePath(), destination);
 }
 
-bool moveEntry(const QFileInfo& source, const QString& destination, QStringList* errors) {
-    if (source.isSymLink()) {
-        errors->append(QCoreApplication::translate("FileOperations", "Symbolic links are not moved: %1").arg(source.fileName()));
+bool transferEntry(const QFileInfo& source, const QString& destination, bool move, QStringList* errors) {
+    if (source.isSymLink() || source.isJunction()) {
+        errors->append(QCoreApplication::translate("FileOperations", "Symbolic links are not transferred: %1").arg(source.fileName()));
         return false;
     }
+    const QFileInfo target(destination);
+    if (move && renameEntry(source, destination)) return true;
 
-    // QFile::rename/QDir::rename is atomic on the same volume. Fall back to copy+remove for
-    // cross-volume paste while deleting the source only after a complete copy.
-    const bool renamed = source.isDir()
-                             ? QDir().rename(source.absoluteFilePath(), destination)
-                             : QFile::rename(source.absoluteFilePath(), destination);
-    if (renamed) {
+    // Publish only complete copies. On a cross-volume move, keep the original intact
+    // until the destination has been fully staged and can be published as one item.
+    QTemporaryDir stagedCopy(QDir(target.absolutePath()).filePath(QStringLiteral(".lumen-transfer-XXXXXX")));
+    if (!stagedCopy.isValid()) {
+        errors->append(QCoreApplication::translate("FileOperations", "Could not prepare the destination: %1").arg(destination));
+        return false;
+    }
+    const QString copy = stagedCopy.filePath(source.fileName());
+    if (!copyEntry(source, copy, errors)) return false;
+
+    if (move) {
+        QTemporaryDir stagedSource(source.dir().filePath(QStringLiteral(".lumen-transfer-XXXXXX")));
+        if (!stagedSource.isValid() || !renameEntry(source, stagedSource.filePath(source.fileName()))) {
+            errors->append(QCoreApplication::translate("FileOperations", "Could not move the source: %1").arg(source.fileName()));
+            return false;
+        }
+        const QString saved = stagedSource.filePath(source.fileName());
+        if (renameEntry(QFileInfo(copy), destination)) return true;
+        if (!renameEntry(QFileInfo(saved), source.absoluteFilePath())) {
+            stagedSource.setAutoRemove(false);
+            errors->append(QCoreApplication::translate("FileOperations", "The original item is still at %1.").arg(saved));
+            return false;
+        }
+    } else if (renameEntry(QFileInfo(copy), destination)) {
         return true;
     }
-    const qsizetype errorCountBeforeCopy = errors->size();
-    if (!copyEntry(source, destination, errors)) {
-        if (QFileInfo::exists(destination)) {
-            (void)removeEntry(QFileInfo(destination));
-        }
-        return false;
-    }
-    if (!removeEntry(source)) {
-        (void)removeEntry(QFileInfo(destination));
-        while (errors->size() > errorCountBeforeCopy) {
-            errors->removeLast();
-        }
-        errors->append(QCoreApplication::translate("FileOperations", "Could not remove the source after copying: %1")
-                           .arg(source.fileName()));
-        return false;
-    }
-    return true;
+    errors->append(QCoreApplication::translate("FileOperations", "Could not place the item at %1.").arg(destination));
+    return false;
 }
 
 } // namespace
+
+QString FileTransferOperation::moveExact(const QString& sourcePath, const QString& destination) {
+    const QFileInfo source(sourcePath);
+    if (!source.exists() || source.isSymLink() || source.isJunction())
+        return QCoreApplication::translate("FileOperations", "Source no longer exists or has changed: %1").arg(source.fileName());
+    if (!QFileInfo(QFileInfo(destination).absolutePath()).isDir())
+        return QCoreApplication::translate("FileOperations", "The destination folder is unavailable.");
+
+    QVector<FileTransferPaths> paths;
+    if (source.isFile()) {
+        const auto companions = ImageTransformer::companionPaths(sourcePath);
+        const auto targets = ImageTransformer::companionPaths(destination);
+        for (qsizetype i = 0; i < companions.size(); ++i) {
+            if (QFileInfo::exists(companions.at(i))) paths.append({companions.at(i), targets.at(i)});
+        }
+    }
+    paths.append({sourcePath, destination});
+    for (const auto& path : paths) {
+        const QFileInfo target(path.destination);
+        if (target.exists() || target.isSymLink())
+            return QCoreApplication::translate("FileOperations", "An item already exists at %1.").arg(path.destination);
+    }
+    if (source.isDir() && isInside(destination, sourcePath))
+        return QCoreApplication::translate("FileOperations", "Cannot copy or move a folder inside itself: %1").arg(source.fileName());
+
+    QStringList errors;
+    qsizetype moved = 0;
+    while (moved < paths.size() && transferEntry(QFileInfo(paths.at(moved).source), paths.at(moved).destination, true, &errors))
+        ++moved;
+    if (moved == paths.size()) return {};
+    while (moved > 0) {
+        const auto& path = paths.at(--moved);
+        (void)transferEntry(QFileInfo(path.destination), path.source, true, &errors);
+    }
+    return errors.join(QLatin1Char('\n'));
+}
 
 FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths,
                                                   const QString& targetDirectory,
@@ -162,12 +206,14 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
         }
 
         const QString destination = uniqueDestination(source, target);
-        const bool succeeded = mode == FileTransferMode::Copy
-                                   ? copyEntry(source, destination, &result.errors)
-                                   : moveEntry(source, destination, &result.errors);
-        if (succeeded) {
-            result.destinationPaths.append(destination);
+        if (mode == FileTransferMode::Copy) {
+            if (!transferEntry(source, destination, false, &result.errors)) continue;
+        } else if (const QString error = moveExact(source.absoluteFilePath(), destination); !error.isEmpty()) {
+            result.errors.append(error);
+            continue;
         }
+        result.destinationPaths.append(destination);
+        result.completed.append({source.absoluteFilePath(), destination});
     }
     return result;
 }

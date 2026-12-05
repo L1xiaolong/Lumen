@@ -2,12 +2,19 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 namespace mvpview {
+
+struct FileTransferPaths {
+    QString source;
+    QString destination;
+};
 
 struct FileTransferResult {
     QStringList destinationPaths;
     QStringList errors;
+    QVector<FileTransferPaths> completed;
 };
 
 using DropCopyResult = FileTransferResult;
@@ -22,6 +29,7 @@ class FileTransferOperation final {
     [[nodiscard]] static FileTransferResult execute(const QStringList& sourcePaths,
                                                     const QString& targetDirectory,
                                                     FileTransferMode mode);
+    [[nodiscard]] static QString moveExact(const QString& source, const QString& destination);
 };
 
 // Implements the filesystem meaning of dropping Finder/Explorer items onto the browser. It is a
