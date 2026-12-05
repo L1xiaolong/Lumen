@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <new>
 #include <thread>
@@ -60,6 +61,50 @@ QStringList imageOperationPaths;
 std::atomic<int> pendingTransfers{0};
 QString transformInProgress() {
     return QCoreApplication::translate("FileOperations", "An image operation is in progress. Please wait.");
+}
+
+constexpr int maximumResizeDimension = 100'000;
+
+QString resizeDimensionsError() {
+    return QCoreApplication::translate("FileOperations", "Enter dimensions between 1 and 100,000 pixels.");
+}
+
+QString rawParametersRequired() {
+    return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
+}
+
+std::optional<RawImageParameters> transformRawParameters(
+    const QString& path, const std::optional<RawImageParameters>& loaded) {
+    if (loaded || !RawPresetStore::isHeaderlessImage(path)) return loaded;
+    return RawPresetStore::resolveForFile(QFileInfo(path));
+}
+
+QHash<QString, std::optional<RawImageParameters>> loadedRawParameters(ImageLoader* loader,
+                                                                      const QStringList& paths) {
+    QHash<QString, std::optional<RawImageParameters>> parameters;
+    for (const QString& path : paths) {
+        if (const auto raw = loader->rawParameters(path)) parameters.insert(path, raw);
+    }
+    return parameters;
+}
+
+QString resizeTargetError(const QSize& size, const std::optional<RawImageParameters>& raw) {
+    if (size.isEmpty() || size.width() > maximumResizeDimension || size.height() > maximumResizeDimension)
+        return resizeDimensionsError();
+    if (raw && raw->isYuv() && (size.width() % 2 != 0 || size.height() % 2 != 0))
+        return QCoreApplication::translate("FileOperations", "YUV 4:2:0 output dimensions must be even.");
+    return {};
+}
+
+QString resizeImage(const QString& path, const QSize& size, const std::optional<RawImageParameters>& raw) {
+    QJsonObject context{{"operation", diagnostics::operationId()}, {"file", diagnostics::fileId(path)},
+                        {"width", size.width()}, {"height", size.height()}};
+    diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("resize.begin"), context, true);
+    const QString error = ImageTransformer::resize(path, size, raw);
+    if (!error.isEmpty()) context.insert(QStringLiteral("reason"), error);
+    diagnostics::event(error.isEmpty() ? diagnostics::Level::Info : diagnostics::Level::Error, diagnostics::files(),
+        error.isEmpty() ? QStringLiteral("resize.complete") : QStringLiteral("resize.failed"), context, true);
+    return error;
 }
 
 void notifyTransformAvailability() {
@@ -621,7 +666,7 @@ bool BrowseController::canEditRaw() const {
 bool BrowseController::canTransform() const {
     if (!imageOperationPaths.isEmpty()) return false;
     const auto paths = selectedImagePaths();
-    return paths.size() == 1 && ImageTransformer::supportsEditing(paths.first());
+    return std::any_of(paths.cbegin(), paths.cend(), ImageTransformer::supportsEditing);
 }
 
 QStringList BrowseController::exportableSelection() const {
@@ -630,12 +675,17 @@ QStringList BrowseController::exportableSelection() const {
 }
 
 bool BrowseController::canRestoreSelected() const {
-    return canTransform() && ImageTransformer::canRestore(selectedImagePaths().first());
+    if (!imageOperationPaths.isEmpty()) return false;
+    const auto paths = selectedImagePaths();
+    return paths.size() == 1 && ImageTransformer::supportsEditing(paths.first()) &&
+           ImageTransformer::canRestore(paths.first());
 }
 
 QSize BrowseController::selectedImageSize() const {
-    if (!canTransform()) return {};
-    const QString path = selectedImagePaths().first();
+    if (!imageOperationPaths.isEmpty()) return {};
+    const auto paths = selectedImagePaths();
+    if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first())) return {};
+    const QString& path = paths.first();
     if (galleryPath_ == path && galleryImageSize_.isValid()) return galleryImageSize_;
     if (RawPresetStore::isHeaderlessImage(path)) {
         auto raw = loader_->rawParameters(path);
@@ -1378,26 +1428,39 @@ void BrowseController::finishImageOperation() {
     emit transformBusyChanged();
 }
 
-QString BrowseController::startTransform(const QString& path, std::function<QString()> work) {
+QString BrowseController::startTransform(const QStringList& paths,
+                                         std::function<QString(const QString&)> work) {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
-    beginImageOperation({path}, QCoreApplication::translate("BrowseController", "Processing %1…")
-                                    .arg(QFileInfo(path).fileName()));
+    if (paths.isEmpty()) return tr("Select an image to edit.");
+    const bool batch = paths.size() > 1;
+    const QString name = QFileInfo(paths.first()).fileName();
+    beginImageOperation(paths, batch ? tr("Processing %1 images…").arg(paths.size())
+                                     : tr("Processing %1…").arg(name));
     const QPointer<BrowseController> self(this);
-    transformPool_.start([self, path, work = std::move(work)] {
-        QString error;
-        try { error = work(); }
-        catch (const std::bad_alloc&) { error = QCoreApplication::translate("FileOperations", "Not enough memory to process the image. Close other images and try again."); }
-        catch (const std::exception&) { error = QCoreApplication::translate("FileOperations", "Image processing failed. Reopen the image and try again."); }
+    transformPool_.start([self, paths, batch, name, work = std::move(work)] {
+        QStringList processedPaths;
+        QStringList errors;
+        for (const QString& path : paths) {
+            QString error;
+            try { error = work(path); }
+            catch (const std::bad_alloc&) { error = QCoreApplication::translate("FileOperations", "Not enough memory to process the image. Close other images and try again."); }
+            catch (const std::exception&) { error = QCoreApplication::translate("FileOperations", "Image processing failed. Reopen the image and try again."); }
+            if (error.isEmpty()) processedPaths.append(path);
+            else errors.append(batch ? QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error) : error);
+        }
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, path, error] {
+        QMetaObject::invokeMethod(self, [self, batch, name, processedPaths = std::move(processedPaths),
+                                         errors = std::move(errors)] {
             if (!self) return;
             self->finishImageOperation();
-            if (error.isEmpty()) {
-                self->refreshTransformedPath(path);
-                self->setStatusText(QCoreApplication::translate("BrowseController", "Finished processing %1").arg(QFileInfo(path).fileName()));
-            } else self->setStatusText(error);
+            if (!processedPaths.isEmpty()) self->refreshTransformedPaths(processedPaths);
+            const QString summary = batch ? tr("%1 processed, %2 failed").arg(processedPaths.size()).arg(errors.size())
+                                          : tr("Finished processing %1").arg(name);
+            const QString status = errors.isEmpty() ? summary
+                : batch ? QStringLiteral("%1 · %2").arg(summary, errors.first()) : errors.first();
+            self->setStatusText(status);
             notifyTransformAvailability();
-            emit self->transformFinished(path, error);
+            emit self->transformFinished(summary, errors);
         }, Qt::QueuedConnection);
     });
     return {}; // Accepted; asynchronous errors are delivered by transformFinished.
@@ -1405,19 +1468,26 @@ QString BrowseController::startTransform(const QString& path, std::function<QStr
 
 QString BrowseController::transformSelected(bool clockwise) {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
-    if (!canTransform()) return QCoreApplication::translate("FileOperations", "Select one image first.");
-    const QString path = selectedImagePaths().first();
-    std::optional<RawImageParameters> raw = loader_->rawParameters(path);
-    const bool headerless = RawPresetStore::isHeaderlessImage(path);
-    if (!raw && headerless) raw = RawPresetStore::resolveForFile(QFileInfo(path));
-    if (!raw && headerless) {
-        const QString error =
-            QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
-        setStatusText(error);
-        return error;
+    const auto paths = selectedImagePaths();
+    if (paths.isEmpty()) return tr("Select an image to edit.");
+    const auto direction = clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise;
+    if (paths.size() == 1) {
+        const QString& path = paths.first();
+        if (!ImageTransformer::supportsEditing(path)) return tr("Select an image to edit.");
+        const auto raw = transformRawParameters(path, loader_->rawParameters(path));
+        if (!raw && RawPresetStore::isHeaderlessImage(path)) {
+            const QString error = rawParametersRequired();
+            setStatusText(error);
+            return error;
+        }
+        return startTransform(paths, [direction, raw](const QString& path) {
+            return ImageTransformer::rotate(path, direction, raw);
+        });
     }
-    return startTransform(path, [path, clockwise, raw] {
-        return ImageTransformer::rotate(path, clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise, raw);
+    return startTransform(paths, [direction, parameters = loadedRawParameters(loader_, paths)](const QString& path) {
+        const auto raw = transformRawParameters(path, parameters.value(path));
+        if (!raw && RawPresetStore::isHeaderlessImage(path)) return rawParametersRequired();
+        return ImageTransformer::rotate(path, direction, raw);
     });
 }
 
@@ -1427,33 +1497,71 @@ QString BrowseController::rotateSelectedCounterClockwise() { return transformSel
 
 QString BrowseController::resizeSelected(int width, int height) {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
-    if (!canTransform()) return QCoreApplication::translate("FileOperations", "Select one image first.");
-    if (width <= 0 || height <= 0 || width > 100000 || height > 100000)
-        return QCoreApplication::translate("FileOperations", "Enter dimensions between 1 and 100,000 pixels.");
-    const QString path = selectedImagePaths().first();
-    std::optional<RawImageParameters> raw = loader_->rawParameters(path);
-    const bool headerless = RawPresetStore::isHeaderlessImage(path);
-    if (!raw && headerless) raw = RawPresetStore::resolveForFile(QFileInfo(path));
-    if (!raw && headerless)
-        return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
-    if (raw && raw->isYuv() && ((width & 1) != 0 || (height & 1) != 0))
-        return QCoreApplication::translate("FileOperations", "YUV 4:2:0 output dimensions must be even.");
-    QJsonObject context{{"operation", diagnostics::operationId()}, {"file", diagnostics::fileId(path)}, {"width", width}, {"height", height}};
-    diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("resize.begin"), context, true);
-    return startTransform(path, [path, width, height, raw, context]() mutable {
-        const QString error = ImageTransformer::resize(path, {width, height}, raw);
-        if (!error.isEmpty()) context.insert(QStringLiteral("reason"), error);
-        diagnostics::event(error.isEmpty() ? diagnostics::Level::Info : diagnostics::Level::Error, diagnostics::files(),
-            error.isEmpty() ? QStringLiteral("resize.complete") : QStringLiteral("resize.failed"), context, true);
-        return error;
+    const auto paths = selectedImagePaths();
+    if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first()))
+        return QCoreApplication::translate("FileOperations", "Select one image first.");
+    const QSize size(width, height);
+    if (const QString error = resizeTargetError(size, {}); !error.isEmpty()) return error;
+    const QString& path = paths.first();
+    const auto raw = transformRawParameters(path, loader_->rawParameters(path));
+    if (!raw && RawPresetStore::isHeaderlessImage(path)) return rawParametersRequired();
+    if (const QString error = resizeTargetError(size, raw); !error.isEmpty()) return error;
+    return startTransform(paths, [size, raw](const QString& path) { return resizeImage(path, size, raw); });
+}
+
+QString BrowseController::resizeImages(const QStringList& paths, double width, double height,
+                                      bool percentage, bool keepAspectRatio) {
+    if (!imageOperationPaths.isEmpty()) return transformInProgress();
+    QStringList uniquePaths = paths;
+    uniquePaths.removeDuplicates();
+    if (uniquePaths.isEmpty()) return tr("Select an image to edit.");
+    const double minimum = percentage ? 0.01 : 1.0;
+    if (!std::isfinite(width) || !std::isfinite(height) || width < minimum || height < minimum ||
+        width > maximumResizeDimension || height > maximumResizeDimension) return resizeDimensionsError();
+
+    return startTransform(uniquePaths, [width, height, percentage, keepAspectRatio,
+                                       parameters = loadedRawParameters(loader_, uniquePaths)](const QString& path) {
+        if (!ImageTransformer::supportsEditing(path))
+            return QCoreApplication::translate("FileOperations", "This image format is read-only.");
+        const auto raw = transformRawParameters(path, parameters.value(path));
+        if (!raw && RawPresetStore::isHeaderlessImage(path)) return rawParametersRequired();
+        double targetWidth = width;
+        double targetHeight = height;
+        if (percentage || keepAspectRatio) {
+            QSize source;
+            if (raw) {
+                source = raw->size;
+            } else {
+                QImageReader reader(path);
+                reader.setAutoTransform(true);
+                source = reader.size();
+                if (source.isEmpty()) source = reader.read().size();
+                else if (reader.transformation().testFlag(QImageIOHandler::TransformationRotate90)) source.transpose();
+                if (source.isEmpty()) return reader.errorString();
+            }
+            if (percentage) {
+                targetWidth = source.width() * width / 100.0;
+                targetHeight = source.height() * (keepAspectRatio ? width : height) / 100.0;
+            } else {
+                const double scale = std::min(width / source.width(), height / source.height());
+                targetWidth = source.width() * scale;
+                targetHeight = source.height() * scale;
+            }
+        }
+        targetWidth = std::max(1.0, std::round(targetWidth));
+        targetHeight = std::max(1.0, std::round(targetHeight));
+        if (targetWidth > maximumResizeDimension || targetHeight > maximumResizeDimension)
+            return resizeDimensionsError();
+        const QSize size(static_cast<int>(targetWidth), static_cast<int>(targetHeight));
+        if (const QString error = resizeTargetError(size, raw); !error.isEmpty()) return error;
+        return resizeImage(path, size, raw);
     });
 }
 
 QString BrowseController::restoreSelected() {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
     if (!canRestoreSelected()) return QCoreApplication::translate("FileOperations", "No original image backup is available.");
-    const QString path = selectedImagePaths().first();
-    return startTransform(path, [path] { return ImageTransformer::restore(path); });
+    return startTransform(selectedImagePaths(), ImageTransformer::restore);
 }
 
 void BrowseController::openImageExportPicker(const QStringList& sources, QWindow* parentWindow) {
@@ -1542,19 +1650,18 @@ QString BrowseController::startImageExport(const QStringList& paths, const QUrl&
     return {};
 }
 
-void BrowseController::refreshTransformedPath(const QString& path) {
+void BrowseController::refreshTransformedPaths(const QStringList& paths) {
     loader_->clearCache();
-    if (const auto raw = RawPresetStore::loadForFile(path)) loader_->setRawParameters(path, *raw);
-    thumbnailModel_->invalidateThumbnail(path);
-    if (galleryPath_ == path) {
-        galleryPath_.clear();
-        galleryFrame_.reset();
-        setGalleryPath(path);
+    for (const QString& path : paths) {
+        if (const auto raw = RawPresetStore::loadForFile(path)) loader_->setRawParameters(path, *raw);
+        thumbnailModel_->invalidateThumbnail(path);
+        if (galleryPath_ == path) {
+            setGalleryPath({});
+            setGalleryPath(path);
+        }
+        emit imageTransformed(path);
     }
-    emit selectionChanged();
-    emit imageTransformed(path);
     rescanCurrentDirectory();
-    setStatusText(QCoreApplication::translate("BrowseController", "Saved changes to %1").arg(QFileInfo(path).fileName()));
 }
 
 void BrowseController::setGalleryPath(const QString& path) {

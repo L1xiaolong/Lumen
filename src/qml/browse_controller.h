@@ -136,7 +136,7 @@ class BrowseController final : public QObject {
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
     [[nodiscard]] static bool hasPendingFileOperations();
-    [[nodiscard]] QStringList selectedImagePaths() const;
+    Q_INVOKABLE [[nodiscard]] QStringList selectedImagePaths() const;
     void setWorkspaceSelectionOrder(const QStringList& paths);
     void setSharedRecentFolders(const QStringList& paths);
     void setSharedRecentLocations(const QStringList& paths);
@@ -200,6 +200,8 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString rotateSelectedClockwise();
     Q_INVOKABLE QString rotateSelectedCounterClockwise();
     Q_INVOKABLE QString resizeSelected(int width, int height);
+    Q_INVOKABLE QString resizeImages(const QStringList& paths, double width, double height,
+                                    bool percentage, bool keepAspectRatio);
     Q_INVOKABLE void openImageExportPicker(const QStringList& sources, QWindow* parentWindow);
     Q_INVOKABLE QString startImageExport(const QStringList& sources, const QUrl& destination,
                                           const QString& format, bool overwrite);
@@ -236,7 +238,7 @@ class BrowseController final : public QObject {
                                        const QString& targetDirectory);
     void imageTransformed(const QString& path);
     void transformBusyChanged();
-    void transformFinished(const QString& path, const QString& error);
+    void transformFinished(const QString& summary, const QStringList& errors);
     void imageExportPickerFinished(const QUrl& destination, const QString& format, bool overwrite,
                                    const QString& error);
     void imageExportFinished(const QString& summary, const QStringList& errors);
@@ -277,8 +279,8 @@ class BrowseController final : public QObject {
     [[nodiscard]] QStringList allImagePaths() const;
     void initialize(const QString& initialDirectory, bool startEmpty);
     [[nodiscard]] QString transformSelected(bool clockwise);
-    QString startTransform(const QString& path, std::function<QString()> work);
-    void refreshTransformedPath(const QString& path);
+    QString startTransform(const QStringList& paths, std::function<QString(const QString&)> work);
+    void refreshTransformedPaths(const QStringList& paths);
     void refreshNativeDrivePlaces();
 
     ImageLoader* loader_ = nullptr;
