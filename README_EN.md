@@ -161,14 +161,14 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-nsis
 ```
 
-Then run in PowerShell:
+Run `build_windows.cmd` from PowerShell. It sets the execution policy for the build process only.
 
 ```powershell
 $env:MSYS2_UCRT64 = "C:/msys64/ucrt64"
-.\build_windows.ps1 -Toolchain msys2 -Mode release
+.\build_windows.cmd -Toolchain msys2 -Mode release
 
 # Create an installer and ZIP in dist/
-.\build_windows.ps1 -Toolchain msys2 -Mode package
+.\build_windows.cmd -Toolchain msys2 -Mode package
 ```
 
 Using CMake directly / building with MSVC
@@ -181,7 +181,7 @@ cmake --preset windows-msys2-release
 cmake --build --preset windows-msys2-release --parallel
 ```
 
-The script also supports `-Toolchain msvc` (Visual Studio 2022 x64). Prepare a Qt SDK matching your compiler and configure the vcpkg toolchain. See [vcpkg.json](vcpkg.json) for image library dependencies; ICC support uses the `color-management` feature. For more options, run `.\build_windows.ps1 -Help`.
+The script also supports `-Toolchain msvc` (Visual Studio 2022 x64). Prepare a Qt SDK matching your compiler and configure the vcpkg toolchain. See [vcpkg.json](vcpkg.json) for image library dependencies; ICC support uses the `color-management` feature. For more options, run `.\build_windows.cmd -Help`.
 
 ## Distribution and licensing
 

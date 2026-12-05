@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 function Show-Usage {
     Write-Host @"
 Usage:
-  .\build_windows.ps1 [-Mode dev|debug|release|package] [options]
+  .\build_windows.cmd [-Mode dev|debug|release|package] [options]
 
 Commands:
   dev, debug  Build Debug under build\ (default; never writes dist\).
@@ -26,9 +26,9 @@ Commands:
   package     Build Release, deploy DLL/QML dependencies, and write dist\.
 
 Examples:
-  .\build_windows.ps1 -Mode dev
-  .\build_windows.ps1 -Mode release -Jobs 8
-  .\build_windows.ps1 -Mode package -Toolchain msys2
+  .\build_windows.cmd -Mode dev
+  .\build_windows.cmd -Mode release -Jobs 8
+  .\build_windows.cmd -Mode package -Toolchain msys2
 
 Options:
   -Toolchain msys2|msvc  Use MSYS2/UCRT64 Ninja (default) or Visual Studio.
@@ -143,7 +143,7 @@ function Ensure-SlimLibheif {
         Write-Host "Replacing the MSYS2 libheif with the size-optimized build."
     }
 
-    $msysRoot = Split-Path -Parent (Split-Path -Parent $Msys2Ucrt64)
+    $msysRoot = Split-Path -Parent $Msys2Ucrt64
     $bash = Join-Path $msysRoot "usr\bin\bash.exe"
     if (-not (Test-Path -LiteralPath $bash)) { throw "MSYS2 bash was not found at $bash" }
     $buildScript = Join-Path $ScriptDir "scripts\build_libheif_msys2.sh"
@@ -152,9 +152,9 @@ function Ensure-SlimLibheif {
     Write-Host "Building size-optimized libheif into $Msys2Ucrt64"
     $env:MSYSTEM = "UCRT64"
     $env:LIBHEIF_MSYS2_PREFIX = $Msys2Ucrt64
-    $posixScript = (& $bash -lc ("cygpath -u '{0}'" -f ($buildScript -replace '\\', '/'))).Trim()
+    $posixScript = & $bash -lc ("cygpath -u '{0}'" -f ($buildScript -replace '\\', '/'))
     if ($LASTEXITCODE -ne 0) { throw "cygpath failed with exit code $LASTEXITCODE" }
-    & $bash -lc "exec '$posixScript'"
+    & $bash -lc "exec '$($posixScript.Trim())'"
     if ($LASTEXITCODE -ne 0) { throw "libheif build failed with exit code $LASTEXITCODE" }
 }
 
