@@ -119,7 +119,7 @@ cd Lumen
 安装 Homebrew 与 Xcode Command Line Tools 后：
 
 ```sh
-brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf
+brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf giflib libde265 dav1d
 ./build_macos.sh release
 
 # 生成包含运行依赖的 DMG 与 ZIP，输出到 dist/
@@ -127,6 +127,7 @@ brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgcon
 ```
 
 应用生成于 `build/macos-preset-release/src/qml/Lumen.app`。自定义 Qt 路径、签名与打包选项见 `./build_macos.sh --help`。
+脚本首次构建时会下载并校验 libheif 源码。macOS 和 Windows 安装包均保留 HEIF / AVIF 解码，关闭这两种格式的原格式导出，以及 TIFF、WebP 和 DICOM 解码器。
 
 为 GitHub Release 启用 macOS 应用内更新时，使用 Sparkle 的 `generate_keys` 生成专用密钥。
 在仓库 Actions 中将公钥设为变量 `MVPVIEW_SPARKLE_PUBLIC_KEY`，将 `generate_keys -x` 导出的私钥设为密钥 `MVPVIEW_SPARKLE_PRIVATE_KEY`。

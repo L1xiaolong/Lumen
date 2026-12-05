@@ -36,7 +36,10 @@ jobs:
           cache: true
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf libtiff giflib webp libheif dcmtk
+        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf giflib libde265 dav1d
+      - name: Build size-optimized libheif (macOS)
+        if: runner.os == 'macOS'
+        run: bash scripts/build_libheif_macos.sh "$PWD/build/macos-preset-debug/libheif"
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
@@ -70,6 +73,10 @@ jobs:
         run: >-
           cmake --preset macos-debug
           -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          -Dlibheif_DIR="$PWD/build/macos-preset-debug/libheif/install/lib/cmake/libheif"
+          -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON
+          -DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON
+          -DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON
           -DMVPVIEW_ENABLE_UI_TESTS=ON
           -DMVPVIEW_GITHUB_REPOSITORY="${GITHUB_REPOSITORY}"
       - name: Build (macOS)
@@ -105,7 +112,7 @@ jobs:
         # decoders (libde265, dav1d) only, without the AVIF encoder.
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: ./scripts/build_libheif_msys2.sh
+        run: bash scripts/build_libheif_msys2.sh
 
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'

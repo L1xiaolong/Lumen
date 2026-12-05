@@ -121,7 +121,7 @@ cd Lumen
 After installing Homebrew and Xcode Command Line Tools:
 
 ```sh
-brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf
+brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf giflib libde265 dav1d
 ./build_macos.sh release
 
 # Create a DMG and ZIP with runtime dependencies in dist/
@@ -129,6 +129,7 @@ brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgcon
 ```
 
 The app is generated at `build/macos-preset-release/src/qml/Lumen.app`. See `./build_macos.sh --help` for custom Qt paths, signing, and packaging options.
+The script downloads and verifies the libheif source on the first build. The macOS and Windows installers support HEIF and AVIF decoding and disable HEIF and AVIF export and the TIFF, WebP, and DICOM decoders.
 
 Using CMake directly / configuring Crashpad
 
