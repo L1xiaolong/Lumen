@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 Popup {
@@ -163,7 +164,7 @@ Popup {
                     title: qsTr("Inspect EXIF & properties"),
                     subtitle: "",
                     icon: "exif.svg",
-                    shortcut: Qt.platform.os === "osx" ? "⌥Return" : "Alt+Enter",
+                    shortcut: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1)),
                     keywords: "exif properties info shuxing sx 属性 信息 参数",
                     action: function() { controller.showSelectedProperties() }
                 })
@@ -286,7 +287,7 @@ Popup {
             title: root.navigatorVisible ? qsTr("Hide sidebar") : qsTr("Show sidebar"),
             subtitle: "",
             icon: "sidebar.svg",
-            shortcut: shortcutLabel("toggleNavigator", Qt.platform.os === "osx" ? "⌃B" : "Ctrl+B"),
+            shortcut: shortcutLabel("toggleNavigator", Qt.platform.os === "osx" ? "⌥⌘S" : "Ctrl+B"),
             keywords: "sidebar navigator cebianlan cbl 侧边栏 导航",
             action: function() { root.toggleNavigatorRequested() }
         })
@@ -318,7 +319,9 @@ Popup {
             title: qsTr("Open folder…"),
             subtitle: "",
             icon: "folder-open.svg",
-            shortcut: shortcutLabel("openFolder", Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"),
+            shortcut: Qt.platform.os === "osx" && hasSelection &&
+                      (!settingsController || settingsController.shortcutFor("openFolder") === "Ctrl+O") ? ""
+                      : shortcutLabel("openFolder", Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"),
             keywords: "open folder dakai dk 打开 文件夹",
             action: function() { if (controller) controller.chooseDirectory() }
         })

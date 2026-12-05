@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 Popup {
@@ -74,25 +75,29 @@ Popup {
     readonly property var fixedShortcutGroups: [
         { title: qsTr("File operations"), entries: [
             { id: "copy", label: qsTr("Copy"), keys: standardShortcut(StandardKey.Copy), scope: qsTr("Browse and full screen") },
-            { id: "cut", label: qsTr("Cut"), keys: standardShortcut(StandardKey.Cut), scope: qsTr("Browse and full screen") },
+            { id: "cut", label: qsTr("Cut"), keys: Qt.platform.os === "osx" ? "" : standardShortcut(StandardKey.Cut), scope: qsTr("Browse and full screen") },
             { id: "paste", label: qsTr("Paste"), keys: standardShortcut(StandardKey.Paste), scope: qsTr("Browse") },
+            { id: "moveHere", label: qsTr("Move copied items here"), keys: FileShortcuts.label(FileShortcuts.bindings.moveHere), scope: qsTr("Browse") },
+            { id: "undoOperation", label: qsTr("Undo last operation"), keys: standardShortcut(StandardKey.Undo), scope: qsTr("Browse, comparison, and full screen") },
             { id: "selectAll", label: qsTr("Select all"), keys: standardShortcut(StandardKey.SelectAll), scope: qsTr("Browse") },
-            { id: "trash", label: qsTr("Move to Trash"), keys: nativeShortcut("Delete") + (Qt.platform.os === "osx" ? " / " + nativeShortcut("Backspace") : ""), scope: qsTr("Browse") },
-            { id: "properties", label: qsTr("Properties"), keys: nativeShortcut("Alt+Return"), scope: qsTr("Browse; select one item") },
-            { id: "refresh", label: qsTr("Refresh"), keys: standardShortcut(StandardKey.Refresh), scope: qsTr("Browse") }
-        ] },
+            { id: "trash", label: qsTr("Move to Trash"), keys: FileShortcuts.label(FileShortcuts.bindings.trash), scope: qsTr("Browse and full screen") },
+            { id: "properties", label: qsTr("Properties"), keys: FileShortcuts.label(FileShortcuts.bindings.properties), scope: qsTr("Browse and full screen; select one item") },
+            { id: "refresh", label: qsTr("Refresh"), keys: FileShortcuts.label(FileShortcuts.bindings.refresh), scope: qsTr("Browse") }
+        ].filter(entry => entry.keys.length > 0) },
         { title: qsTr("Folder navigation and selection"), entries: [
-            { id: "back", label: qsTr("Back"), keys: standardShortcut(StandardKey.Back), scope: qsTr("Browse") },
-            { id: "forward", label: qsTr("Forward"), keys: standardShortcut(StandardKey.Forward), scope: qsTr("Browse") },
-            { id: "parent", label: qsTr("Parent folder"), keys: nativeShortcut("Alt+Up"), scope: qsTr("Browse") },
-            { id: "open", label: qsTr("Open selected item"), keys: nativeShortcut("Return") + " / " + nativeShortcut("Enter"), scope: qsTr("Browser panes; Return also works in Gallery view") },
+            { id: "back", label: qsTr("Back"), keys: FileShortcuts.label(FileShortcuts.bindings.back.filter(key => key !== "Back")), scope: qsTr("Browse") },
+            { id: "forward", label: qsTr("Forward"), keys: FileShortcuts.label(FileShortcuts.bindings.forward.filter(key => key !== "Forward")), scope: qsTr("Browse") },
+            { id: "parent", label: qsTr("Parent folder"), keys: FileShortcuts.label(FileShortcuts.bindings.parentFolder), scope: qsTr("Browse") },
+            { id: "open", label: qsTr("Open selected item"), keys: FileShortcuts.label(FileShortcuts.bindings.open), scope: qsTr("Browse") },
+            { id: "location", label: qsTr("Focus folder location"), keys: FileShortcuts.label(FileShortcuts.bindings.location), scope: qsTr("Browse") },
+            { id: "findAlternatives", label: qsTr("Find files"), keys: FileShortcuts.label(FileShortcuts.bindings.findAlternatives), scope: qsTr("Browse") },
             { id: "moveSelection", label: qsTr("Move between items"), keys: "← / → / ↑ / ↓", scope: qsTr("Browser panes") },
             { id: "firstLast", label: qsTr("First / last item"), keys: nativeShortcut("Home") + " / " + nativeShortcut("End"), scope: qsTr("Browser panes") },
             { id: "toggleSelection", label: qsTr("Toggle item selection"), keys: nativeShortcut("Space"), scope: qsTr("Browser panes") },
             { id: "clickSelection", label: qsTr("Toggle selection with a click"), keys: Qt.platform.os === "osx" ? qsTr("Cmd / Ctrl + click") : qsTr("Ctrl + click"), scope: qsTr("Browse") },
             { id: "rangeSelection", label: qsTr("Select a range"), keys: qsTr("Shift + click"), scope: qsTr("Browse") },
             { id: "thumbnailSize", label: qsTr("Adjust thumbnail size"), keys: qsTr("Ctrl + wheel / pinch"), scope: qsTr("Grid view; hold Ctrl while scrolling or pinching") }
-        ] },
+        ].filter(entry => entry.keys.length > 0) },
         { title: qsTr("Image viewing"), entries: [
             { id: "fit", label: qsTr("Fit to window"), keys: "F", scope: qsTr("Gallery view, full screen and comparison") },
             { id: "actualPixels", label: qsTr("100% (1:1)"), keys: "1", scope: qsTr("Gallery view, full screen and comparison") },
@@ -535,7 +540,10 @@ Popup {
                     id: shortcutRow
                     required property var modelData
                     title: root.shortcutLabel(modelData.id)
-                    description: modelData.id === "settings" ? qsTr("All views") : qsTr("Browse")
+                    description: modelData.id === "settings" ? qsTr("All views")
+                        : modelData.id === "rename" ? qsTr("Browse and full screen")
+                        : modelData.id === "openFolder" && Qt.platform.os === "osx" && modelData.sequence === "Ctrl+O"
+                          ? qsTr("Browse; no selection") : qsTr("Browse")
                     controlWidth: 270
                     Row {
                         width: parent.width

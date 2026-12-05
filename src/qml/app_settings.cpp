@@ -1,5 +1,6 @@
 #include "diagnostics/diagnostics.h"
 #include "qml/app_settings.h"
+#include "platform/platform_shortcuts.h"
 #include "core/display_color_space.h"
 #include "io/encoded_color_management.h"
 #include "io/qt_image_decoder.h"
@@ -151,7 +152,11 @@ struct ShortcutDefinition {
 
 constexpr ShortcutDefinition kShortcutDefinitions[] = {
     {"openFolder", "Ctrl+O"},      {"find", "Ctrl+F"}, {"settings", "Ctrl+,"},
+#ifdef Q_OS_MACOS
+    {"toggleNavigator", "Ctrl+Alt+S"}, {"compare", "C"}, {"rename", "Return"},
+#else
     {"toggleNavigator", "Ctrl+B"}, {"compare", "C"},   {"rename", "F2"},
+#endif
     {"newFolder", "Ctrl+Shift+N"},
 };
 
@@ -163,27 +168,30 @@ bool shortcutsOverlap(const QString& first, const QString& second) {
     return a.matches(b) != QKeySequence::NoMatch || b.matches(a) != QKeySequence::NoMatch;
 }
 
-bool isReservedShortcut(const QString& sequence) {
-    for (const auto key : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste,
-                           QKeySequence::SelectAll, QKeySequence::Back,
-                           QKeySequence::Forward, QKeySequence::Refresh}) {
+bool isReservedShortcut(const QString& sequence, const QString& action) {
+    for (const auto key : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo,
+                           QKeySequence::SelectAll}) {
         for (const auto& binding : QKeySequence::keyBindings(key)) {
             if (shortcutsOverlap(sequence, binding.toString(QKeySequence::PortableText)))
                 return true;
         }
     }
-    for (const auto* binding : {"F", "1", "B", "Esc", "Tab", "Backtab", "Return", "Enter",
+    for (const auto* binding : {"F", "1", "B", "Esc", "Tab", "Backtab",
                                 "Space", "Left", "Right", "Up", "Down", "Home", "End",
-                                "PgUp", "PgDown", "Delete", "Alt+Up", "Alt+Return"}) {
+                                "PgUp", "PgDown"}) {
         if (shortcutsOverlap(sequence, QLatin1String(binding)))
             return true;
     }
-#ifdef Q_OS_MACOS
-    for (const auto* binding : {"Backspace", "Ctrl+Backspace", "Ctrl+Delete"}) {
-        if (shortcutsOverlap(sequence, QLatin1String(binding)))
-            return true;
+    static const auto fileBindings = fileShortcutBindings();
+    for (auto it = fileBindings.cbegin(); it != fileBindings.cend(); ++it) {
+        if (it.key() == QStringLiteral("rename")) continue; // Checked as a configurable binding.
+        for (const QString& binding : it.value().toStringList()) {
+            // On macOS the default Open chord opens a selection, or the picker when there is none.
+            if (action == QStringLiteral("openFolder") && sequence == QStringLiteral("Ctrl+O") && binding == sequence)
+                continue;
+            if (shortcutsOverlap(sequence, binding)) return true;
+        }
     }
-#endif
     return false;
 }
 
@@ -254,7 +262,7 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
                                           QLatin1String(definition.defaultSequence))
                                    .toString();
         const QString normalized = normalizedShortcut(stored);
-        shortcuts_.insert(action, (normalized.isEmpty() || isReservedShortcut(normalized))
+        shortcuts_.insert(action, (normalized.isEmpty() || isReservedShortcut(normalized, action))
                                       ? QLatin1String(definition.defaultSequence) : normalized);
     }
 
@@ -576,7 +584,7 @@ QString AppSettings::setShortcut(const QString& action, const QString& sequence)
     const QString normalized = normalizedShortcut(sequence);
     if (normalized.isEmpty())
         return QStringLiteral("invalid");
-    if (isReservedShortcut(normalized))
+    if (isReservedShortcut(normalized, action))
         return QStringLiteral("reserved");
     for (auto it = shortcuts_.cbegin(); it != shortcuts_.cend(); ++it) {
         if (it.key() != action && shortcutsOverlap(it.value(), normalized))

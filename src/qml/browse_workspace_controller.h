@@ -79,6 +79,9 @@ class BrowseWorkspaceController final : public QObject {
     void activePaneChanged();
     void workspaceSelectionChanged();
     void statusTextChanged();
+    void imageTransformed(const QString& path);
+    void filePathUndone(const QString& previousPath, const QString& restoredPath);
+    void undoOperationFinished(const QString& message, bool failed);
     void favoriteFoldersChanged();
     void favoriteChildrenLoaded(const QString& path, const QStringList& children, bool available);
     void compareRequested(const QStringList& paths);

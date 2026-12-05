@@ -197,12 +197,17 @@ std::optional<RawImageParameters> RawPresetStore::loadForFile(const QString& pat
             }
         }
     }
+    return storedForFile(path);
+}
+
+std::optional<RawImageParameters> RawPresetStore::storedForFile(const QString& path) {
     return fromMap(QSettings().value(keyForFile(path)).toMap());
 }
 
-void RawPresetStore::saveForFile(const QString& path, const RawImageParameters& parameters) {
+void RawPresetStore::saveForFile(const QString& path, const std::optional<RawImageParameters>& parameters) {
     QSettings settings;
-    settings.setValue(keyForFile(path), toMap(parameters));
+    if (parameters) settings.setValue(keyForFile(path), toMap(*parameters));
+    else settings.remove(keyForFile(path));
     settings.sync();
 }
 

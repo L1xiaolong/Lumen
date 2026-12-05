@@ -970,17 +970,19 @@ void ImageLoader::clearTransientCaches() {
     fullCache_.clear();
 }
 
-void ImageLoader::setRawParameters(const QString& path, const RawImageParameters& parameters) {
+void ImageLoader::setRawParameters(const QString& path, const std::optional<RawImageParameters>& parameters) {
     const QString normalized = QFileInfo(path).absoluteFilePath();
     {
         QWriteLocker lock(&rawParametersLock_);
-        const auto existing = rawParameters_.constFind(normalized);
-        if (existing != rawParameters_.cend() &&
-            existing->cacheKey() == parameters.cacheKey()) {
-            return;
+        if (!parameters) {
+            if (rawParameters_.remove(normalized) == 0) return;
+            rawParameterRevisions_.remove(normalized);
+        } else {
+            const auto existing = rawParameters_.constFind(normalized);
+            if (existing != rawParameters_.cend() && existing->cacheKey() == parameters->cacheKey()) return;
+            rawParameters_.insert(normalized, *parameters);
+            rawParameterRevisions_.insert(normalized, parameters->cacheKey());
         }
-        rawParameters_.insert(normalized, parameters);
-        rawParameterRevisions_.insert(normalized, parameters.cacheKey());
     }
     emit rawParametersChanged(normalized);
 }

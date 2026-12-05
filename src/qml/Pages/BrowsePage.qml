@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs as PlatformDialogs
+import MvpViewQml
 import "../Mvp"
 
 Rectangle {
@@ -14,6 +15,10 @@ Rectangle {
     property var propertiesController: null
     property var rawController: null
     property var settingsController: null
+    readonly property bool macOS: Qt.platform.os === "osx"
+    readonly property string openFolderShortcut: configuredShortcut("openFolder", "Ctrl+O")
+    readonly property bool openShortcutUsesSelection: macOS && openFolderShortcut === "Ctrl+O" &&
+                                                       !!controller && controller.selectionCount > 0
     property bool smoothDisplay: (!settingsController ||
                                   settingsController.smoothDisplay === undefined)
                                  ? true : settingsController.smoothDisplay
@@ -157,10 +162,11 @@ Rectangle {
         currentFolderName: root.controller ? root.controller.currentFolderName : ""
         compareSelectionCount: root.workspaceController.workspaceSelectionCount !== undefined
                                ? root.workspaceController.workspaceSelectionCount : 0
-        openFolderShortcutText: root.configuredShortcutLabel("openFolder", Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O")
+        openFolderShortcutText: root.openShortcutUsesSelection ? ""
+            : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
         compareShortcutText: root.configuredShortcutLabel("compare", "C")
         navigatorVisible: root.navigatorVisible
-        navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", Qt.platform.os === "osx" ? "⌃B" : "Ctrl+B")
+        navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
         searchShortcutText: root.configuredShortcutLabel("find", Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F")
         compareEnabled: root.workspaceController.canCompare
         activePaneAvailable: root.workspaceController.hasActivePane === undefined
@@ -1248,7 +1254,8 @@ Rectangle {
                                                         || (event.modifiers & Qt.MetaModifier)
                                                         || (event.modifiers & Qt.ShiftModifier));
                         event.accepted = false;
-                    } else if ((event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && currentItem) {
+                    } else if ((event.key === Qt.Key_Space || (!root.macOS &&
+                                (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
                         keyboardNavigating = true;
                         galleryWorkspace.showPreview(currentItem.path,
                                                      currentItem.thumbnailUrl,
@@ -1534,6 +1541,9 @@ Rectangle {
         anchors.bottom: parent.bottom
         height: 32
         color: Theme.paperWhite
+        property string undoMessage: ""
+        property bool undoFailed: false
+        Timer { id: undoStatusTimer; interval: 5000 }
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
@@ -1549,8 +1559,9 @@ Rectangle {
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            text: root.workspaceController.statusText
-            color: Theme.mutedInk
+            text: undoStatusTimer.running ? statusRail.undoMessage : root.workspaceController.statusText
+            color: undoStatusTimer.running && statusRail.undoFailed ? Theme.danger : Theme.mutedInk
+            textFormat: Text.PlainText
             font.family: Theme.uiFont
             font.pixelSize: 12
         }
@@ -1846,6 +1857,12 @@ Rectangle {
         target: root.workspaceController
         ignoreUnknownSignals: true
 
+        function onUndoOperationFinished(message, failed) {
+            statusRail.undoMessage = message
+            statusRail.undoFailed = failed
+            undoStatusTimer.restart()
+        }
+
         function onDirectoryOpenFailed(path, message) {
             directoryErrorDialog.showConfirmation()
             directoryErrorDialog.complete(message)
@@ -1897,12 +1914,13 @@ Rectangle {
         onActivated: commandPalette.open()
     }
     Shortcut {
-        sequence: root.configuredShortcut("openFolder", "Ctrl+O")
-        enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused
+        sequence: root.openFolderShortcut
+        enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused &&
+                 !(root.openShortcutUsesSelection && root.fileShortcutsEnabled)
         onActivated: root.controller.chooseDirectory()
     }
     Shortcut {
-        sequence: root.configuredShortcut("find", "Ctrl+F")
+        sequences: [root.configuredShortcut("find", "Ctrl+F")].concat(FileShortcuts.bindings.findAlternatives)
         enabled: root.contentInteractionEnabled
         onActivated: {
             const header = root.activePaneHeader()
@@ -1916,7 +1934,7 @@ Rectangle {
     }
     Shortcut {
         sequences: [StandardKey.Cut]
-        enabled: root.fileShortcutsEnabled
+        enabled: root.fileShortcutsEnabled && !root.macOS
         onActivated: root.controller.copySelected(true)
     }
     Shortcut {
@@ -1925,13 +1943,23 @@ Rectangle {
         onActivated: root.controller.pasteItems()
     }
     Shortcut {
-        sequence: root.configuredShortcut("toggleNavigator", "Ctrl+B")
+        sequences: FileShortcuts.bindings.moveHere
+        enabled: root.fileShortcutsEnabled && root.macOS
+        onActivated: root.controller.pasteItems(true)
+    }
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: root.fileShortcutsEnabled && !!root.controller && !!root.controller.canUndoOperation
+        onActivated: root.controller.undoOperation()
+    }
+    Shortcut {
+        sequence: root.configuredShortcut("toggleNavigator", root.macOS ? "Ctrl+Alt+S" : "Ctrl+B")
         enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused
         onActivated: root.navigatorVisible = !root.navigatorVisible
     }
     Shortcut {
-        sequence: root.configuredShortcut("rename", "F2")
-        enabled: root.fileShortcutsEnabled
+        sequence: root.configuredShortcut("rename", FileShortcuts.bindings.rename[0])
+        enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
         onActivated: root.controller.renameSelected()
     }
     Shortcut {
@@ -1940,7 +1968,8 @@ Rectangle {
         onActivated: root.workspaceController.compareSelected()
     }
     Shortcut {
-        sequence: "Delete"
+        sequences: FileShortcuts.bindings.trash
+        autoRepeat: false
         enabled: root.fileShortcutsEnabled && root.controller.selectionCount > 0
         onActivated: root.controller.moveSelectedToTrash()
     }
@@ -1955,40 +1984,42 @@ Rectangle {
         onActivated: newFolderDialog.open()
     }
     Shortcut {
-        sequences: [StandardKey.Back]
+        sequences: FileShortcuts.bindings.back
         enabled: root.fileShortcutsEnabled && root.controller.canGoBack
         onActivated: root.controller.navigateBack()
     }
     Shortcut {
-        sequences: [StandardKey.Forward]
+        sequences: FileShortcuts.bindings.forward
         enabled: root.fileShortcutsEnabled && root.controller.canGoForward
         onActivated: root.controller.navigateForward()
     }
     Shortcut {
-        sequence: "Alt+Up"
+        sequences: FileShortcuts.bindings.parentFolder
         enabled: root.fileShortcutsEnabled && root.controller.canGoUp
         onActivated: root.controller.navigateUp()
     }
     Shortcut {
-        sequence: "Alt+Return"
+        sequences: FileShortcuts.bindings.properties
         enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
         onActivated: root.controller.showSelectedProperties()
     }
     Shortcut {
-        sequences: [StandardKey.Refresh]
+        sequences: FileShortcuts.bindings.refresh
         enabled: root.fileShortcutsEnabled
         onActivated: root.controller.refresh()
     }
     Shortcut {
-        sequence: "Return"
-        enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
-                 && !(galleryStrip.visible && galleryStrip.activeFocus)
+        sequences: FileShortcuts.bindings.open
+        enabled: root.fileShortcutsEnabled && (root.macOS ? root.controller.selectionCount > 0
+                 : root.controller.selectionCount === 1 && !(galleryStrip.visible && galleryStrip.activeFocus))
         onActivated: root.controller.activatePath(root.controller.selectedPaths[0])
     }
     Shortcut {
-        sequence: "Backspace"
-        enabled: Qt.platform.os === "osx" && root.fileShortcutsEnabled &&
-                 root.controller.selectionCount > 0
-        onActivated: root.controller.moveSelectedToTrash()
+        sequences: FileShortcuts.bindings.location
+        enabled: root.contentInteractionEnabled
+        onActivated: {
+            const header = root.activePaneHeader()
+            if (header) header.beginLocationEdit()
+        }
     }
 }

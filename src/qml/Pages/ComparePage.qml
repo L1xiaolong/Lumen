@@ -12,6 +12,7 @@ Item {
     objectName: "comparePage"
 
     required property var controller
+    property var undoController: null
     property var settingsController: null
     property bool smoothDisplay: (!settingsController ||
                                   settingsController.smoothDisplay === undefined)
@@ -163,6 +164,17 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitAll() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "1"; onActivated: root.controller.actualPixelsAll() }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canUndoOperation
+        sequences: [StandardKey.Undo]
+        onActivated: root.undoController.undoOperation()
+    }
+    Connections {
+        target: root.undoController
+        function onUndoOperationFinished(message, failed) {
+            if (root.visible) root.showTransientMessage(message, failed)
+        }
+    }
     Keys.onPressed: function(event) {
         if (root.imageShortcutsEnabled && event.key === Qt.Key_B && event.modifiers === Qt.NoModifier && !event.isAutoRepeat) {
             root.controller.setHoldCandidate(true)
@@ -178,6 +190,12 @@ Item {
 
     Connections {
         target: root.controller
+
+        function onPathsChanged() {
+            root.paths = root.controller.paths
+            root.selectedSlot = Math.min(root.selectedSlot, Math.max(0, root.paths.length - 1))
+            if (root.controller.pixelValueVisible) root.initializePixelPlaceholders()
+        }
 
         function onFrameChanged(slot, fullResolution) {
             if (root.controller.histogramVisible)

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import "../Mvp"
+import MvpViewQml
 
 Item {
     id: root
@@ -12,6 +13,10 @@ Item {
     property var propertiesController: null
     property var rawController: null
     property var settingsController: null
+    readonly property string renameShortcut: {
+        const revision = settingsController ? settingsController.shortcutsRevision : 0
+        return settingsController ? settingsController.shortcutFor("rename") : FileShortcuts.bindings.rename[0]
+    }
     property bool externalModalVisible: false
     property bool smoothDisplay: (!settingsController ||
                                   settingsController.smoothDisplay === undefined)
@@ -31,6 +36,7 @@ Item {
     readonly property string imageError: panoramaActive
         ? (panoramaCanvas ? panoramaCanvas.errorText : "") : controller.errorText
     property Item messageParent: root
+    property var undoController: null
     property bool loadingMessageVisible: false
     readonly property bool imageLoading: root.visible && root.controller.loading
     onImageLoadingChanged: loadingMessageVisible = false
@@ -111,6 +117,40 @@ Item {
     }
 
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canUndoOperation
+        sequences: [StandardKey.Undo]
+        onActivated: root.undoController.undoOperation()
+    }
+
+    Connections {
+        target: root.undoController
+        function onUndoOperationFinished(message, failed) {
+            if (!root.visible) return
+            undoNotice.text = message
+            undoNotice.color = failed ? Theme.danger : Theme.graphiteInk
+            undoNoticeTimer.restart()
+        }
+    }
+    Label {
+        id: undoNotice
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 24
+        visible: undoNoticeTimer.running
+        z: 10002
+        width: Math.min(520, parent.width - 32)
+        padding: 10
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        textFormat: Text.PlainText
+        background: Rectangle {
+            color: Theme.raisedSurface
+            radius: Theme.popupRadius
+            border.color: Theme.borderStrong
+        }
+        Timer { id: undoNoticeTimer; interval: 5000 }
+    }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Left"; onActivated: {
         if (root.panoramaActive && root.panoramaCanvas) root.panoramaCanvas.turn(-1, 0)
         else root.controller.showPrevious()
@@ -476,7 +516,7 @@ Item {
             if (root.imageShortcutsEnabled)
                 root.forceActiveFocus()
         })
-        AppMenuItem { text: qsTr("Cut"); shortcutText: Qt.platform.os === "osx" ? "⌘X" : "Ctrl+X"; onTriggered: root.controller.copyCurrent(true) }
+        AppMenuItem { text: qsTr("Cut"); shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"; onTriggered: root.controller.copyCurrent(true) }
         AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
         AppMenuItem {
             objectName: "saveAllFramesAction"
@@ -489,8 +529,17 @@ Item {
             text: qsTr("Set RAW/YUV parameters")
             onTriggered: root.editRawParameters()
         }
-        AppMenuItem { text: qsTr("Rename…"); onTriggered: renameDialog.openWith(root.controller.fileName) }
-        AppMenuItem { text: qsTr("Move to Trash"); destructive: true; onTriggered: root.requestMoveCurrentToTrash() }
+        AppMenuItem {
+            text: qsTr("Rename…")
+            shortcutText: FileShortcuts.label([root.renameShortcut])
+            onTriggered: renameDialog.openWith(root.controller.fileName)
+        }
+        AppMenuItem {
+            text: qsTr("Move to Trash")
+            shortcutText: FileShortcuts.label(FileShortcuts.bindings.trash.slice(0, 1))
+            destructive: true
+            onTriggered: root.requestMoveCurrentToTrash()
+        }
         AppMenuSeparator {}
         AppMenuItem { text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : qsTr("Show in File Explorer"); onTriggered: root.controller.revealCurrent() }
         AppMenuSeparator {}
@@ -544,6 +593,7 @@ Item {
         AppMenuItem {
             objectName: "fullScreenPropertiesAction"
             text: qsTr("Properties")
+            shortcutText: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1))
             onTriggered: root.showPropertiesDialog()
         }
     }
@@ -561,6 +611,7 @@ Item {
 
     AppConfirmDialog {
         id: trashDialog
+        objectName: "fullScreenTrashConfirmationDialog"
         parent: root
         dialogTitle: qsTr("Move to Trash?")
         message: qsTr("The current image will be moved to the system Trash.")
@@ -572,5 +623,21 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgUp"; onActivated: root.controller.showPrevious() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgDown"; onActivated: root.controller.showNext() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequences: [StandardKey.Copy]; onActivated: root.controller.copyCurrent(false) }
-    Shortcut { enabled: root.imageShortcutsEnabled; sequences: [StandardKey.Cut]; onActivated: root.controller.copyCurrent(true) }
+    Shortcut { enabled: root.imageShortcutsEnabled && Qt.platform.os !== "osx"; sequences: [StandardKey.Cut]; onActivated: root.controller.copyCurrent(true) }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.controller.currentPath.length > 0
+        sequences: FileShortcuts.bindings.trash
+        autoRepeat: false
+        onActivated: root.requestMoveCurrentToTrash()
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.controller.currentPath.length > 0
+        sequence: root.renameShortcut
+        onActivated: renameDialog.openWith(root.controller.fileName)
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && !!root.propertiesController && root.controller.currentPath.length > 0
+        sequences: FileShortcuts.bindings.properties
+        onActivated: root.showPropertiesDialog()
+    }
 }

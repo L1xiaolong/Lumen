@@ -186,9 +186,19 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     while (browseController.paneCount() < initialFileManagerCount)
         browseController.addFileManagerPane();
     mvpview::CompareController compareController(browseController.loader());
+    QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::imageTransformed,
+                     &compareController, &mvpview::CompareController::reloadImage);
     mvpview::ImagePropertiesController imagePropertiesController(browseController.loader());
     mvpview::ImagePropertiesController fullScreenPropertiesController(browseController.loader());
     mvpview::FullScreenController fullScreenController(browseController.loader());
+    QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
+                     &fullScreenController, &mvpview::FullScreenController::applyFileUndo);
+    QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
+                     &compareController, &mvpview::CompareController::applyFileUndo);
+    QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::imageTransformed,
+                     &fullScreenController, [&fullScreenController](const QString& path) {
+        if (fullScreenController.currentPath() == path) fullScreenController.reload();
+    });
     mvpview::FullScreenPresentationController fullScreenPresentation;
     mvpview::RawParametersController rawParametersController(browseController.loader());
     mvpview::RawParametersController fullScreenRawParametersController(browseController.loader());

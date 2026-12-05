@@ -80,6 +80,7 @@ class BrowseController final : public QObject {
     Q_PROPERTY(bool canTransform READ canTransform NOTIFY selectionChanged)
     Q_PROPERTY(QStringList exportableSelection READ exportableSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool transformBusy READ transformBusy NOTIFY transformBusyChanged)
+    Q_PROPERTY(bool canUndoOperation READ canUndoOperation NOTIFY selectionChanged)
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY transformBusyChanged)
     Q_PROPERTY(bool canRestoreSelected READ canRestoreSelected NOTIFY selectionChanged)
     Q_PROPERTY(QSize selectedImageSize READ selectedImageSize NOTIFY selectionChanged)
@@ -133,9 +134,14 @@ class BrowseController final : public QObject {
     [[nodiscard]] bool transformBusy() const { return transformBusy_; }
     [[nodiscard]] bool exportBusy() const { return exportBusy_; }
     [[nodiscard]] bool canRestoreSelected() const;
+    [[nodiscard]] bool canUndoOperation() const;
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
     [[nodiscard]] static bool hasPendingFileOperations();
+    static QString applyImageEdit(const QString& path, const std::optional<RawImageParameters>& loadedRaw,
+                                  const std::function<QString()>& work);
+    static bool renameFileWithUndo(const QString& source, const QString& destination, QString& error);
+    static int trashFilesWithUndo(const QStringList& paths, QStringList& errors);
     Q_INVOKABLE [[nodiscard]] QStringList selectedImagePaths() const;
     void setWorkspaceSelectionOrder(const QStringList& paths);
     void setSharedRecentFolders(const QStringList& paths);
@@ -181,7 +187,7 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void openCurrentDirectoryInFileManager();
     Q_INVOKABLE void copySelected(bool cut = false);
-    Q_INVOKABLE void pasteItems();
+    Q_INVOKABLE void pasteItems(bool move = false);
     Q_INVOKABLE void pasteItemsInto(const QString& directory);
     Q_INVOKABLE void copyDroppedUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void copyDroppedUrlsInto(const QList<QUrl>& urls, const QString& directory);
@@ -206,6 +212,7 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString startImageExport(const QStringList& sources, const QUrl& destination,
                                           const QString& format, bool overwrite);
     Q_INVOKABLE QString restoreSelected();
+    Q_INVOKABLE void undoOperation();
     Q_INVOKABLE void setGalleryPath(const QString& path);
     Q_INVOKABLE QString probeGalleryPixel(int x, int y);
 
@@ -239,6 +246,8 @@ class BrowseController final : public QObject {
     void imageTransformed(const QString& path);
     void transformBusyChanged();
     void transformFinished(const QString& summary, const QStringList& errors);
+    void undoOperationFinished(const QString& message, bool failed);
+    void filePathUndone(const QString& previousPath, const QString& restoredPath);
     void imageExportPickerFinished(const QUrl& destination, const QString& format, bool overwrite,
                                    const QString& error);
     void imageExportFinished(const QString& summary, const QStringList& errors);
@@ -279,7 +288,8 @@ class BrowseController final : public QObject {
     [[nodiscard]] QStringList allImagePaths() const;
     void initialize(const QString& initialDirectory, bool startEmpty);
     [[nodiscard]] QString transformSelected(bool clockwise);
-    QString startTransform(const QStringList& paths, std::function<QString(const QString&)> work);
+    QString startTransform(const QStringList& paths, std::function<QString(const QString&)> work,
+                           bool restoringOriginal = false);
     void refreshTransformedPaths(const QStringList& paths);
     void refreshNativeDrivePlaces();
 

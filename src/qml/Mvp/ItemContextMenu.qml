@@ -1,4 +1,5 @@
 import QtQuick
+import MvpViewQml
 import "."
 
 AppMenu {
@@ -81,7 +82,7 @@ AppMenu {
     AppMenuSeparator {}
     AppMenuItem {
         text: qsTr("Cut")
-        shortcutText: Qt.platform.os === "osx" ? "⌘X" : "Ctrl+X"
+        shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"
         onTriggered: root.controller.copySelected(true)
     }
     AppMenuItem {
@@ -96,6 +97,7 @@ AppMenu {
     }
     AppMenuItem {
         text: qsTr("Move to Trash")
+        shortcutText: FileShortcuts.label(FileShortcuts.bindings.trash.slice(0, 1))
         destructive: true
         onTriggered: root.controller.moveSelectedToTrash()
     }
@@ -107,6 +109,7 @@ AppMenu {
     }
     AppMenuItem {
         text: qsTr("Properties")
+        shortcutText: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1))
         enabled: root.controller.selectionCount === 1
         onTriggered: root.controller.showSelectedProperties()
     }

@@ -499,6 +499,11 @@ QString ImageTransformer::backupManifestPath(const QString& path) {
     return path + QStringLiteral(".mvpview-original.json");
 }
 
+QStringList ImageTransformer::companionPaths(const QString& path) {
+    return {RawPresetStore::sidecarPath(path), backupPath(path), backupManifestPath(path),
+            RawPresetStore::sidecarPath(backupPath(path))};
+}
+
 QString ImageTransformer::ensureBackup(const QString& path) {
     if (canRestore(path)) return {};
     if (!QFileInfo::exists(path)) return QCoreApplication::translate("FileOperations", "The selected image no longer exists.");

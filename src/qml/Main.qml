@@ -359,6 +359,7 @@ ApplicationWindow {
         titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
         captionButtonsWidth: windowChrome.captionButtonsWidth
         controller: compareController
+        undoController: browseController.activePane
         externalModalVisible: window.modalVisible
         settingsController: appSettings
         onCloseRequested: window.closeCompare()
@@ -377,6 +378,7 @@ ApplicationWindow {
         sourceComponent: Component {
             FullScreenPage {
                 controller: fullScreenController
+                undoController: browseController.activePane
                 rawController: fullScreenRawParametersController
                 externalModalVisible: window.modalVisible
                 propertiesController: fullScreenPropertiesController

@@ -1,4 +1,5 @@
 #include "diagnostics/diagnostics.h"
+#include "qml/browse_controller.h"
 #include "qml/full_screen_controller.h"
 
 #include "core/comparison_pixel_probe.h"
@@ -88,6 +89,7 @@ QString FullScreenController::positionText() const {
 }
 
 void FullScreenController::open(const QStringList& requestedPaths, int initialIndex) {
+    trashedIndices_.clear();
     paths_ = requestedPaths;
     if (!paths_.isEmpty()) {
         diagnostics::event(diagnostics::Level::Info, diagnostics::browse(),
@@ -116,6 +118,7 @@ void FullScreenController::closeSession() {
     panoramaKey_.clear();
     if (panorama_) panorama_->open({}, {});
     paths_.clear();
+    trashedIndices_.clear();
     currentIndex_ = -1;
     clearSequence();
     loading_ = false;
@@ -329,7 +332,7 @@ QString FullScreenController::renameCurrentTo(const QString& requestedName) {
     if (newName.isEmpty()) return error;
     if (newName == source.fileName()) return {};
     const QString destination = source.dir().filePath(newName);
-    if (!SingleFileRename::execute(source.absoluteFilePath(), destination, &error)) return error;
+    if (!BrowseController::renameFileWithUndo(source.absoluteFilePath(), destination, error)) return error;
     paths_[currentIndex_] = destination;
     emit filesystemChanged();
     showIndex(currentIndex_);
@@ -339,17 +342,46 @@ QString FullScreenController::renameCurrentTo(const QString& requestedName) {
 QString FullScreenController::moveCurrentToTrash() {
     const QString path = currentPath();
     if (path.isEmpty()) return QCoreApplication::translate("FileOperations", "No image is open.");
-    if (!QFile::moveToTrash(path))
-        return QCoreApplication::translate("FileOperations", "Could not move the file to the Trash. Try again or use the system file manager.");
-    paths_.removeAt(currentIndex_);
+    QStringList errors;
+    if (BrowseController::trashFilesWithUndo({path}, errors) == 0) return errors.join(QLatin1Char('\n'));
+    trashedIndices_.insert(path, currentIndex_);
+    removeIndex(currentIndex_);
     emit filesystemChanged();
+    return errors.join(QLatin1Char('\n'));
+}
+
+void FullScreenController::removeIndex(int index) {
+    paths_.removeAt(index);
     if (paths_.isEmpty()) {
         closeSession();
         emit closeRequested();
-        return {};
+    } else if (index == currentIndex_) {
+        showIndex(std::min(currentIndex_, static_cast<int>(paths_.size()) - 1));
+    } else {
+        if (index < currentIndex_) --currentIndex_;
+        emit stateChanged();
     }
-    showIndex(std::min(currentIndex_, static_cast<int>(paths_.size()) - 1));
-    return {};
+}
+
+void FullScreenController::applyFileUndo(const QString& previousPath, const QString& restoredPath) {
+    if (previousPath.isEmpty()) {
+        const auto trashed = trashedIndices_.find(restoredPath);
+        if (trashed == trashedIndices_.end() || paths_.isEmpty()) return;
+        const int index = std::min(trashed.value(), static_cast<int>(paths_.size()));
+        trashedIndices_.erase(trashed);
+        paths_.insert(index, restoredPath);
+        showIndex(index);
+        return;
+    }
+    const qsizetype index = paths_.indexOf(previousPath);
+    if (index < 0) return;
+    if (restoredPath.isEmpty()) {
+        removeIndex(static_cast<int>(index));
+    } else {
+        paths_[index] = restoredPath;
+        if (index == currentIndex_) showIndex(currentIndex_);
+        else emit stateChanged();
+    }
 }
 
 QString FullScreenController::revealCurrent() {

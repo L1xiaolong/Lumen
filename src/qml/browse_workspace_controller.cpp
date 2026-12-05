@@ -166,6 +166,9 @@ BrowseController* BrowseWorkspaceController::createPane(const QString& initialDi
 }
 
 void BrowseWorkspaceController::connectPane(BrowseController* pane) {
+    connect(pane, &BrowseController::imageTransformed, this, &BrowseWorkspaceController::imageTransformed);
+    connect(pane, &BrowseController::filePathUndone, this, &BrowseWorkspaceController::filePathUndone);
+    connect(pane, &BrowseController::undoOperationFinished, this, &BrowseWorkspaceController::undoOperationFinished);
     connect(pane, &BrowseController::directoryOpenFailed, this,
             &BrowseWorkspaceController::directoryOpenFailed);
     connect(pane, &BrowseController::directoryAccessDenied, this, [this, pane](const QString& path) {
@@ -247,7 +250,7 @@ void BrowseWorkspaceController::activatePane(int index) {
 
 void BrowseWorkspaceController::closePane(int index) {
     if (index < 0 || index >= panes_.size()) return;
-    if (panes_.at(index)->exportBusy()) return;
+    if (panes_.at(index)->transformBusy()) return;
     if (panes_.size() == 1) {
         BrowseController* removed = panes_.takeFirst();
         if (pendingTransferPane_ == removed) pendingTransferPane_ = nullptr;
