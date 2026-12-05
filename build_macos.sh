@@ -486,7 +486,8 @@ for dylib_path in "$staged_app"/Contents/Frameworks/*.dylib; do
 done
 
 app_binary="$staged_app/Contents/MacOS/Lumen"
-if ! lipo -archs "$app_binary" | tr ' ' '\n' | grep -Fxq arm64; then
+app_architectures="$(lipo -archs "$app_binary" | tr ' ' '\n')"
+if ! grep -Fxq arm64 <<<"$app_architectures"; then
     echo "Packaged application does not contain the required arm64 architecture." >&2
     lipo -info "$app_binary" >&2
     exit 1
@@ -499,9 +500,13 @@ while IFS= read -r existing_rpath; do
     esac
 done < <(otool -l "$app_binary" | awk '/LC_RPATH/ { getline; getline; print $2 }')
 
-if ! otool -l "$app_binary" | awk '/LC_RPATH/ { getline; getline; print $2 }' \
-    | grep -Fxq '@executable_path/../Frameworks'; then
-    install_name_tool -add_rpath '@executable_path/../Frameworks' "$app_binary"
+# Read the rpaths once: piping into `grep -q` would close the pipe early and
+# trip pipefail, which previously made this check look negative and then
+# failed the packaging step with a duplicate -add_rpath error.
+frameworks_rpath='@executable_path/../Frameworks'
+existing_rpaths="$(otool -l "$app_binary" | awk '/LC_RPATH/ { getline; getline; print $2 }')"
+if ! grep -Fxq "$frameworks_rpath" <<<"$existing_rpaths"; then
+    install_name_tool -add_rpath "$frameworks_rpath" "$app_binary"
 fi
 
 # Generate the runtime inventory after relocation and before signing. Missing
