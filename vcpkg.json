@@ -1,6 +1,6 @@
 {
   "name": "lumen",
-  "version-string": "1.1.4",
+  "version-string": "1.1.5",
   "description": "Lightweight cross-platform image browser and comparison tool",
   "license": "MIT",
   "dependencies": [
