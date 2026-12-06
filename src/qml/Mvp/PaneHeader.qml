@@ -117,6 +117,16 @@ Rectangle {
 
         height: root.multiplePanes ? 38 : 34
         color: root.multiplePanes && root.active ? Theme.activePaneHeader : Theme.sensorWhite
+        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+
+        Rectangle {
+            visible: root.multiplePanes && root.active
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 2
+            color: Theme.activePaneAccent
+        }
 
         MouseArea {
             anchors.fill: parent
@@ -188,14 +198,15 @@ Rectangle {
             height: root.multiplePanes ? 28 : 26
             radius: 6
             color: showTextInput ? Theme.searchFieldSurface
-                 : (!root.multiplePanes && !locationHover.hovered && !locationPopup.opened) ? "transparent"
+                 : (!root.multiplePanes && !locationHover.hovered && !locationPopup.opened)
+                   ? Qt.rgba(Theme.paperWhite.r, Theme.paperWhite.g, Theme.paperWhite.b, 0)
                  : Theme.paperWhite
             border.width: 1
             border.color: locationField.locationError.length > 0 ? Theme.danger
                         : locationField.activeFocus ? Theme.searchFieldFocusBorder
                         : locationHover.hovered || locationPopup.opened ? Theme.searchFieldHoverBorder
                         : root.multiplePanes || showTextInput ? Theme.borderSubtle
-                        : "transparent"
+                        : Qt.rgba(Theme.searchFieldHoverBorder.r, Theme.searchFieldHoverBorder.g, Theme.searchFieldHoverBorder.b, 0)
             Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
             Behavior on color { ColorAnimation { duration: Theme.motionFast } }
 

@@ -184,8 +184,11 @@ Item {
             readonly property bool textTruncated: gridName.truncated || gridMetaStrip.truncated
             Rectangle {
                 anchors.fill: parent
-                color: tileMouse.containsMouse && !root.selected ? Theme.paperWhite : "transparent"
+                color: root.selected ? Theme.accentSurface : Theme.paperWhite
+                opacity: root.selected ? (Theme.darkMode ? 0.42 : 0.65)
+                         : tileMouse.containsMouse ? 1.0 : 0.0
                 radius: 6
+                Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
             }
             Rectangle {
                 id: imageWell
@@ -198,9 +201,20 @@ Item {
                 height: Math.round(width * 0.75)
                 radius: 5
                 color: Theme.thumbnailWell
-                border.color: root.selected ? Theme.accent : Theme.borderSubtle
-                border.width: root.selected ? 1.5 : 0
+                border.color: root.selected ? Theme.accent
+                            : tileMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+                border.width: root.selected ? 1.5 : 1
                 clip: true
+                Rectangle {
+                    visible: tileMouse.containsMouse || root.selected
+                    anchors.fill: parent
+                    anchors.margins: -2
+                    z: -1
+                    radius: 7
+                    color: "transparent"
+                    border.width: 2
+                    border.color: Theme.elevationHalo
+                }
                 Image {
                     id: gridPreview
                     objectName: "gridImagePreview"
@@ -213,7 +227,9 @@ Item {
                               + (root.thumbnailFillMode === Image.PreserveAspectCrop ? "-fill" : "") : ""
                     visible: !root.directory
                     opacity: status === Image.Ready ? 1 : 0
+                    scale: tileMouse.containsMouse && status === Image.Ready ? 1.02 : 1.0
                     Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+                    Behavior on scale { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
                     asynchronous: true
                     cache: true
                     sourceSize: Qt.size(384, 384)
@@ -396,6 +412,8 @@ Item {
         height: 18
         radius: 9
         color: Theme.fileSelectionBadge
+        scale: root.selected ? 1.0 : 0.75
+        Behavior on scale { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutBack } }
         Text {
             anchors.centerIn: parent
             text: root.selectionOrdinal > 0 ? root.selectionOrdinal : "✓"

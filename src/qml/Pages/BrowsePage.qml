@@ -980,6 +980,21 @@ Rectangle {
                 color: Theme.canvasBackground
                 clip: true
 
+                Image {
+                    anchors.fill: parent
+                    visible: Theme.canvasBackgroundMode === "dark"
+                             && galleryWorkspace.visible
+                             && galleryWorkspace.currentPreviewUrl.toString().length > 0
+                    source: visible ? galleryWorkspace.currentPreviewUrl.toString() + "&purpose=gallery-thumbnail" : ""
+                    sourceSize: Qt.size(24, 24)
+                    asynchronous: true
+                    cache: true
+                    fillMode: Image.PreserveAspectCrop
+                    smooth: true
+                    opacity: status === Image.Ready ? (Theme.darkMode ? 0.14 : 0.09) : 0.0
+                    Behavior on opacity { NumberAnimation { duration: Theme.motionSlow; easing.type: Easing.OutCubic } }
+                }
+
                 Flickable {
                     id: galleryFlick
                     anchors.fill: parent
@@ -1553,7 +1568,7 @@ Rectangle {
         }
         Text {
             objectName: "browserStatusLabel"
-            anchors.right: parent.right
+            anchors.right: statusColorBadge.visible ? statusColorBadge.left : parent.right
             anchors.rightMargin: 12
             elide: Text.ElideRight
             anchors.left: parent.left
@@ -1564,6 +1579,35 @@ Rectangle {
             textFormat: Text.PlainText
             font.family: Theme.uiFont
             font.pixelSize: 12
+        }
+        Rectangle {
+            id: statusColorBadge
+            objectName: "statusColorBadge"
+            visible: !!root.settingsController
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: statusColorLabel.implicitWidth + 14
+            height: 20
+            radius: 5
+            color: statusColorMouse.containsMouse ? Theme.softHover : Theme.raisedSurface
+            border.width: 1
+            border.color: Theme.borderSubtle
+            Text {
+                id: statusColorLabel
+                anchors.centerIn: parent
+                text: root.settingsController ? root.settingsController.resolvedDisplayColorSpace : ""
+                color: Theme.mutedInk
+                font.family: Theme.monoFont
+                font.pixelSize: 10
+            }
+            MouseArea {
+                id: statusColorMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.settingsRequested()
+            }
         }
     }
 
