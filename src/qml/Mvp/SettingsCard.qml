@@ -40,7 +40,7 @@ Popup {
     property var settingsController: null
     signal updateDetailsRequested()
     property var diagnostics: null
-    property var scrollPositions: [0, 0, 0, 0, 0]
+    property var scrollPositions: [0, 0, 0, 0]
     property int loadedSection: -1
     readonly property bool recordingShortcut: shortcutRecorder.visible
     property var shortcutReturnFocus: null
@@ -50,10 +50,9 @@ Popup {
     property string shortcutError: ""
     property string shortcutMessage: ""
     readonly property var sections: [
-        { label: qsTr("General"), description: qsTr("Language, startup, and file operations.") },
-        { label: qsTr("Display"), description: qsTr("Theme, canvas background, and image presentation.") },
+        { label: qsTr("General"), description: qsTr("Language, startup, file operations, and updates.") },
+        { label: qsTr("Display"), description: qsTr("Theme, canvas background, color management, and image presentation.") },
         { label: qsTr("Shortcuts"), description: qsTr("View all shortcuts and change customizable bindings.") },
-        { label: qsTr("Updates"), description: qsTr("Check, download, and install updates when you choose.") },
         { label: qsTr("Logs & diagnostics"), description: qsTr("Diagnostics stay on this device. Nothing is uploaded automatically.") }
     ]
 
@@ -180,7 +179,7 @@ Popup {
         }
     }
     onAboutToShow: {
-        scrollPositions = [0, 0, 0, 0, 0]
+        scrollPositions = [0, 0, 0, 0]
         loadedSection = -1
         shortcutMessage = ""
         pageFlickable.contentY = 0
@@ -237,7 +236,9 @@ Popup {
                     onClicked: root.selectSection(index)
                     contentItem: Text {
                         leftPadding: 10
+                        rightPadding: 8
                         text: nav.text
+                        elide: Text.ElideRight
                         color: root.currentSection === nav.index ? Theme.accent : Theme.graphiteInk
                         font.family: Theme.uiFont
                         font.pixelSize: 13
@@ -338,7 +339,7 @@ Popup {
             active: root.visible
             x: 24; y: 0
             width: parent.width - 48
-            sourceComponent: [generalPage, displayPage, shortcutsPage, updatesPage, diagnosticsPage][root.currentSection]
+            sourceComponent: [generalPage, displayPage, shortcutsPage, diagnosticsPage][root.currentSection]
             onLoaded: {
                 root.loadedSection = root.currentSection
                 pageFlickable.contentY = Math.min(root.scrollPositions[root.currentSection], Math.max(0, pageItem.implicitHeight + 24 - pageFlickable.height))
@@ -355,13 +356,6 @@ Popup {
         height: 56
         color: "transparent"
         Rectangle { width: parent.width; height: 1; color: Theme.borderSubtle }
-        SettingsButton {
-            objectName: "settingsRestoreButton"
-            x: 24
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Restore default settings…")
-            onClicked: restoreDialog.showConfirmation()
-        }
         SettingsButton {
             objectName: "settingsCloseButton"
             anchors.right: parent.right
@@ -380,7 +374,6 @@ Popup {
             SettingsHeading { text: qsTr("Language") }
             SettingsRow {
                 title: qsTr("Interface language")
-                description: qsTr("Applies immediately to the interface.")
                 SettingsComboBox {
                     objectName: "settingsLanguage"
                     width: parent.width
@@ -392,7 +385,6 @@ Popup {
             SettingsHeading { text: qsTr("Startup") }
             SettingsRow {
                 title: qsTr("Restore the last opened folder")
-                description: qsTr("Continue browsing where you left off.")
                 controlWidth: 40
                 SettingsToggle {
                     objectName: "settingsRestoreDirectory"
@@ -404,13 +396,65 @@ Popup {
             SettingsHeading { text: qsTr("File operations") }
             SettingsRow {
                 title: qsTr("Ask before moving files to the Trash")
-                description: qsTr("Show a confirmation before moving selected files.")
                 controlWidth: 40
                 SettingsToggle {
+                    objectName: "settingsConfirmTrash"
                     text: qsTr("Ask before moving files to the Trash")
                     checked: root.settingsController ? root.settingsController.confirmTrash : true
                     onToggled: if (root.settingsController) root.settingsController.confirmTrash = checked
                 }
+            }
+            SettingsHeading { text: qsTr("Updates") }
+            SettingsRow {
+                title: qsTr("Automatically check for updates")
+                description: qsTr("Updating requires your confirmation.")
+                controlWidth: 40
+                SettingsToggle {
+                    objectName: "settingsAutoUpdates"
+                    text: qsTr("Automatically check for updates")
+                    checked: root.settingsController ? root.settingsController.automaticUpdateChecks : true
+                    onToggled: if (root.settingsController) root.settingsController.automaticUpdateChecks = checked
+                }
+            }
+            BodyText { text: qsTr("Installed version %1").arg(root.settingsController ? root.settingsController.applicationVersion : ""); color: Theme.graphiteInk }
+            Item { width: 1; height: 10 }
+            SettingsNotice {
+                objectName: "settingsUpdateStatus"
+                text: root.updateStatusText()
+                severity: root.settingsController && root.settingsController.updateState === "error" ? "error" : root.settingsController && ["latest", "ready", "downloaded"].indexOf(root.settingsController.updateState) >= 0 ? "success" : "info"
+            }
+            Item { width: 1; height: 10 }
+            ProgressBar {
+                objectName: "settingsUpdateProgress"
+                width: parent.width
+                visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0
+                indeterminate: root.settingsController && (root.settingsController.updateState !== "downloading" || root.settingsController.updateDownloadProgress < 0)
+                from: 0; to: 100
+                value: root.settingsController ? Math.max(0, root.settingsController.updateDownloadProgress) : 0
+            }
+            Item { width: 1; height: 10; visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0 }
+            Flow {
+                width: parent.width
+                spacing: 8
+                SettingsButton {
+                    objectName: "checkUpdateButton"
+                    text: root.settingsController && root.settingsController.updateState === "error" ? qsTr("Try again") : qsTr("Check now")
+                    enabled: root.settingsController && ["checking", "downloading", "verifying", "ready", "installing"].indexOf(root.settingsController.updateState) < 0
+                    onClicked: root.settingsController.checkForUpdates(true)
+                }
+                SettingsButton {
+                    objectName: "viewUpdateButton"
+                    visible: root.settingsController && ["available", "downloaded"].includes(root.settingsController.updateState)
+                    primary: true
+                    text: qsTr("View update")
+                    onClicked: root.updateDetailsRequested()
+                }
+            }
+            SettingsHeading { text: qsTr("Reset") }
+            SettingsButton {
+                objectName: "settingsRestoreButton"
+                text: qsTr("Restore default settings…")
+                onClicked: restoreDialog.showConfirmation()
             }
         }
     }
@@ -439,23 +483,24 @@ Popup {
                     onActivated: if (root.settingsController) root.settingsController.canvasBackground = ["neutral", "dark", "black", "white"][currentIndex]
                 }
             }
-            SettingsHeading { text: qsTr("Display color space") }
+            SettingsHeading { text: qsTr("Color management") }
             SettingsRow {
                 title: qsTr("Display color space")
                 description: qsTr("Currently active: %1").arg(root.settingsController ? root.settingsController.resolvedDisplayColorSpace : "sRGB")
                 SettingsComboBox {
+                    objectName: "settingsDisplayColorSpace"
                     width: parent.width
                     model: [qsTr("Auto (follow display)"), "sRGB", "Display P3", "Adobe RGB (1998)", "BT.2020"]
                     currentIndex: root.settingsController ? Math.max(0, ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"].indexOf(root.settingsController.displayColorSpace)) : 0
                     onActivated: if (root.settingsController) root.settingsController.displayColorSpace = ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"][currentIndex]
                 }
             }
-            SettingsHeading { text: qsTr("Color processing") }
             SettingsRow {
                 title: qsTr("Apply embedded ICC color profiles")
-                description: root.settingsController && !root.settingsController.colorManagementAvailable ? qsTr("Color profile conversion is unavailable in this build.") : qsTr("Convert embedded RGB profiles into the selected display space.")
+                description: root.settingsController && !root.settingsController.colorManagementAvailable ? qsTr("Color profile conversion is unavailable in this build.") : ""
                 controlWidth: 40
                 SettingsToggle {
+                    objectName: "settingsApplyColorProfiles"
                     text: qsTr("Apply embedded ICC color profiles")
                     enabled: root.settingsController && root.settingsController.colorManagementAvailable
                     checked: root.settingsController ? root.settingsController.applyEmbeddedColorProfiles : true
@@ -467,6 +512,7 @@ Popup {
                 description: qsTr("Keep 16-bit and floating-point samples instead of using an 8-bit display buffer.")
                 controlWidth: 40
                 SettingsToggle {
+                    objectName: "settingsPreserveHighBitDepth"
                     text: qsTr("Preserve high bit depth when available")
                     checked: root.settingsController ? root.settingsController.preserveHighBitDepth : true
                     onToggled: if (root.settingsController) root.settingsController.preserveHighBitDepth = checked
@@ -475,7 +521,6 @@ Popup {
             SettingsHeading { text: qsTr("Image presentation") }
             SettingsRow {
                 title: qsTr("Thumbnail presentation")
-                description: qsTr("Show the complete image for inspection, or crop it to fill a fixed preview frame.")
                 controlWidth: 210
                 SettingsComboBox {
                     objectName: "settingsThumbnailPresentation"
@@ -497,9 +542,9 @@ Popup {
             }
             SettingsRow {
                 title: qsTr("Honor EXIF orientation")
-                description: qsTr("Automatically rotate images according to their metadata.")
                 controlWidth: 40
                 SettingsToggle {
+                    objectName: "settingsHonorExifOrientation"
                     text: qsTr("Honor EXIF orientation")
                     checked: root.settingsController ? root.settingsController.honorExifOrientation : true
                     onToggled: if (root.settingsController) root.settingsController.honorExifOrientation = checked
@@ -507,7 +552,6 @@ Popup {
             }
             SettingsRow {
                 title: qsTr("Smooth display")
-                description: qsTr("Use the same interpolation setting as the workspace toolbar.")
                 controlWidth: 40
                 SettingsToggle {
                     objectName: "settingsSmoothDisplay"
@@ -544,17 +588,30 @@ Popup {
                         : modelData.id === "rename" ? qsTr("Browse and full screen")
                         : modelData.id === "openFolder" && Qt.platform.os === "osx" && modelData.sequence === "Ctrl+O"
                           ? qsTr("Browse; no selection") : qsTr("Browse")
-                    controlWidth: 270
+                    controlWidth: 290
                     Row {
                         width: parent.width
                         spacing: 8
                         Rectangle {
-                            width: parent.width - editButton.width - 8
+                            width: parent.width - editButton.width - (resetButton.visible ? resetButton.width + 8 : 0) - 8
                             height: 32
                             radius: Theme.radius
                             color: Theme.paperWhite
                             border.color: Theme.opticalGray
                             Text { anchors.centerIn: parent; text: shortcutRow.modelData.nativeSequence; color: Theme.graphiteInk; font.family: Theme.monoFont; font.pixelSize: 12 }
+                        }
+                        SettingsButton {
+                            id: resetButton
+                            objectName: "resetShortcut-" + shortcutRow.modelData.id
+                            visible: !shortcutRow.modelData.isDefault
+                            text: qsTr("Reset")
+                            Accessible.name: qsTr("Reset shortcut: %1").arg(shortcutRow.title)
+                            onClicked: {
+                                if (root.settingsController) {
+                                    root.settingsController.resetShortcut(shortcutRow.modelData.id)
+                                    root.shortcutMessage = qsTr("Shortcut reset to default.")
+                                }
+                            }
                         }
                         SettingsButton {
                             id: editButton
@@ -570,75 +627,33 @@ Popup {
             SettingsButton { text: qsTr("Restore default shortcuts…"); onClicked: resetShortcutsDialog.showConfirmation() }
             Item { width: 1; height: 12 }
             SettingsNotice { text: root.shortcutMessage; severity: "success" }
-            Item { width: 1; height: 20 }
-            SettingsHeading { text: qsTr("Fixed shortcuts") }
-            BodyText {
-                width: parent.width
-                text: qsTr("These keys follow the current platform and cannot be changed here. Shortcuts apply in the contexts shown; text fields keep their editing keys.")
+            Item { width: 1; height: 16 }
+            SettingsButton {
+                id: fixedShortcutsToggle
+                objectName: "fixedShortcutsToggle"
+                text: (checked ? "▾ " : "▸ ") + qsTr("Fixed shortcuts")
+                checkable: true
             }
-            Repeater {
-                model: root.fixedShortcutGroups
-                delegate: Column {
-                    required property var modelData
+            Column {
+                width: parent.width
+                visible: fixedShortcutsToggle.checked
+                Item { width: 1; height: 12 }
+                BodyText {
                     width: parent.width
-                    Item { width: 1; height: 20 }
-                    SettingsHeading { text: parent.modelData.title }
-                    Repeater {
-                        model: parent.modelData.entries
-                        delegate: ShortcutReferenceRow { required property var modelData; entry: modelData }
+                    text: qsTr("These keys follow the current platform and cannot be changed here. Shortcuts apply in the contexts shown; text fields keep their editing keys.")
+                }
+                Repeater {
+                    model: root.fixedShortcutGroups
+                    delegate: Column {
+                        required property var modelData
+                        width: parent.width
+                        Item { width: 1; height: 16 }
+                        SettingsHeading { text: parent.modelData.title }
+                        Repeater {
+                            model: parent.modelData.entries
+                            delegate: ShortcutReferenceRow { required property var modelData; entry: modelData }
+                        }
                     }
-                }
-            }
-        }
-    }
-    Component {
-        id: updatesPage
-        Column {
-            width: pageLoader.width
-            SettingsHeading { text: qsTr("Update checks") }
-            SettingsRow {
-                title: qsTr("Automatically check for updates")
-                description: qsTr("Check when Lumen starts. Updating requires your confirmation.")
-                controlWidth: 40
-                SettingsToggle {
-                    text: qsTr("Automatically check for updates")
-                    checked: root.settingsController ? root.settingsController.automaticUpdateChecks : true
-                    onToggled: if (root.settingsController) root.settingsController.automaticUpdateChecks = checked
-                }
-            }
-            SettingsHeading { text: qsTr("Version status") }
-            BodyText { text: qsTr("Installed version %1").arg(root.settingsController ? root.settingsController.applicationVersion : ""); color: Theme.graphiteInk }
-            Item { width: 1; height: 12 }
-            SettingsNotice {
-                objectName: "settingsUpdateStatus"
-                text: root.updateStatusText()
-                severity: root.settingsController && root.settingsController.updateState === "error" ? "error" : root.settingsController && ["latest", "ready", "downloaded"].indexOf(root.settingsController.updateState) >= 0 ? "success" : "info"
-            }
-            Item { width: 1; height: 12 }
-            ProgressBar {
-                objectName: "settingsUpdateProgress"
-                width: parent.width
-                visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0
-                indeterminate: root.settingsController && (root.settingsController.updateState !== "downloading" || root.settingsController.updateDownloadProgress < 0)
-                from: 0; to: 100
-                value: root.settingsController ? Math.max(0, root.settingsController.updateDownloadProgress) : 0
-            }
-            Item { width: 1; height: 12 }
-            Flow {
-                width: parent.width
-                spacing: 8
-                SettingsButton {
-                    objectName: "checkUpdateButton"
-                    text: root.settingsController && root.settingsController.updateState === "error" ? qsTr("Try again") : qsTr("Check now")
-                    enabled: root.settingsController && ["checking", "downloading", "verifying", "ready", "installing"].indexOf(root.settingsController.updateState) < 0
-                    onClicked: root.settingsController.checkForUpdates(true)
-                }
-                SettingsButton {
-                    objectName: "viewUpdateButton"
-                    visible: root.settingsController && ["available", "downloaded"].includes(root.settingsController.updateState)
-                    primary: true
-                    text: qsTr("View update")
-                    onClicked: root.updateDetailsRequested()
                 }
             }
         }

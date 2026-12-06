@@ -112,7 +112,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             showSettings = true;
         } else if (arguments.at(i) == QStringLiteral("--show-diagnostics-settings")) {
             showSettings = true;
-            settingsStartupSection = 4;
+            settingsStartupSection = 3;
         } else if (arguments.at(i) == QStringLiteral("--show-appearance-settings")) {
             showSettings = true;
             settingsStartupSection = 1;
@@ -124,7 +124,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             settingsStartupSection = 1;
         } else if (arguments.at(i) == QStringLiteral("--show-update-settings")) {
             showSettings = true;
-            settingsStartupSection = 3;
+            settingsStartupSection = 0;
         } else if (arguments.at(i) == QStringLiteral("--select") && i + 1 < arguments.size()) {
             selectedPath = QFileInfo(arguments.at(++i)).absoluteFilePath();
         } else if (arguments.at(i) == QStringLiteral("--display-mode") &&

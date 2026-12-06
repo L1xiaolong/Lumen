@@ -7,7 +7,7 @@ Item {
     property int controlWidth: 210
     default property alias controls: controlHost.data
     width: parent ? parent.width : 600
-    implicitHeight: Math.max(52, labels.implicitHeight + 16, controlHost.childrenRect.height + 16)
+    implicitHeight: Math.max(root.description.length > 0 ? 52 : 42, labels.implicitHeight + 14, controlHost.childrenRect.height + 14)
     height: implicitHeight
     data: [Column {
         id: labels

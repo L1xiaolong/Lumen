@@ -26,7 +26,6 @@ Column {
     SettingsHeading { text: qsTr("Recording") }
     SettingsRow {
         title: qsTr("Record application logs")
-        description: qsTr("Keep local logs to help investigate problems.")
         controlWidth: 40
         SettingsToggle {
             objectName: "loggingSwitch"
@@ -37,8 +36,8 @@ Column {
     }
     SettingsRow {
         title: qsTr("Minimum log level")
-        description: root.settingsController && !root.settingsController.loggingEnabled ? qsTr("Enable application logs to change this setting.") : qsTr("Record events at this level and above.")
         SettingsComboBox {
+            objectName: "logLevelComboBox"
             width: parent.width
             model: ["Debug", "Info", "Warning", "Error", "Fatal"]
             currentIndex: root.settingsController ? model.indexOf(root.settingsController.logLevel) : 1
@@ -117,8 +116,6 @@ Column {
             onToggled: root.includeDumps = checked
         }
     }
-    Item { width: 1; height: root.includeDumps ? 12 : 0 }
-    SettingsNotice { text: root.includeDumps ? qsTr("Crash dumps may contain file paths and memory fragments. Include them only when you intend to share this information.") : "" }
     Item { width: 1; height: 12 }
     Flow {
         width: parent.width

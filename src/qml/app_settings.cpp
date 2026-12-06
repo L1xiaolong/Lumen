@@ -415,12 +415,14 @@ QVariantList AppSettings::shortcutEntries() const {
     for (const auto& definition : kShortcutDefinitions) {
         const QString action = QLatin1String(definition.id);
         const QString sequence = shortcutFor(action);
+        const QString defaultSequence = QLatin1String(definition.defaultSequence);
         entries.push_back(QVariantMap{
             {QStringLiteral("id"), action},
             {QStringLiteral("sequence"), sequence},
             {QStringLiteral("nativeSequence"),
              QKeySequence::fromString(sequence, QKeySequence::PortableText)
                  .toString(QKeySequence::NativeText)},
+            {QStringLiteral("isDefault"), sequence == defaultSequence},
         });
     }
     return entries;
@@ -597,6 +599,19 @@ QString AppSettings::setShortcut(const QString& action, const QString& sequence)
     ++shortcutsRevision_;
     emit shortcutsChanged();
     return {};
+}
+
+void AppSettings::resetShortcut(const QString& action) {
+    const auto* definition = shortcutDefinition(action);
+    if (!definition)
+        return;
+    const QString defaultSequence = QLatin1String(definition->defaultSequence);
+    if (shortcuts_.value(action) == defaultSequence)
+        return;
+    shortcuts_.insert(action, defaultSequence);
+    QSettings().remove(QStringLiteral("shortcuts/") + action);
+    ++shortcutsRevision_;
+    emit shortcutsChanged();
 }
 
 void AppSettings::resetShortcuts() {

@@ -419,7 +419,7 @@ ApplicationWindow {
                 updatesVisible: !window.showingFullScreen && !window.modalVisible
                 settingsController: appSettings
                 diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
-                onDiagnosticsRequested: window.openSettings(4)
+                onDiagnosticsRequested: window.openSettings(3)
                 onUpdatesRequested: updateDialog.open()
             }
         }
