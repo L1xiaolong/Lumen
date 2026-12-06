@@ -211,8 +211,20 @@ Rectangle {
             anchors.topMargin: 1
             anchors.bottomMargin: 1
             radius: 6
-            color: parent.selected ? root.selectionBg
-                   : parent.rowHovered ? root.hoverBg : "transparent"
+            color: parent.selected ? Theme.accentSurface : root.hoverBg
+            opacity: parent.selected ? (Theme.darkMode ? 0.55 : 0.65)
+                     : parent.rowHovered ? 1.0 : 0.0
+            Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
+            Rectangle {
+                visible: place.selected
+                anchors.left: parent.left
+                anchors.leftMargin: 3
+                anchors.verticalCenter: parent.verticalCenter
+                width: 3
+                height: 14
+                radius: 1.5
+                color: Theme.accent
+            }
         }
 
         Image {
@@ -222,7 +234,10 @@ Rectangle {
             height: root.iconSize_
             source: root.placeIcon(parent.entry)
             sourceSize: Qt.size(32, 32)
-            opacity: parent.selected ? 0.95 : 0.72
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            opacity: parent.selected ? 0.98 : 0.86
         }
 
         Text {
@@ -779,8 +794,20 @@ Rectangle {
                 anchors.topMargin: 1
                 anchors.bottomMargin: 1
                 radius: 6
-                color: treeDelegate.isCurrentFolder ? root.selectionBg
-                       : treeDelegate.rowHovered ? root.hoverBg : "transparent"
+                color: treeDelegate.isCurrentFolder ? Theme.accentSurface : root.hoverBg
+                opacity: treeDelegate.isCurrentFolder ? (Theme.darkMode ? 0.55 : 0.65)
+                         : treeDelegate.rowHovered ? 1.0 : 0.0
+                Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
+                Rectangle {
+                    visible: treeDelegate.isCurrentFolder
+                    anchors.left: parent.left
+                    anchors.leftMargin: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 3
+                    height: 14
+                    radius: 1.5
+                    color: Theme.accent
+                }
             }
 
             Repeater {

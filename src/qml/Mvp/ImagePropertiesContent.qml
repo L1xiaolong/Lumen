@@ -31,6 +31,21 @@ Rectangle {
     readonly property bool hasDetailedMetadata: hasItem && controller.advancedGroups.some(function(group) {
         return !!group.nativeMetadata
     })
+    readonly property var exposurePills: {
+        if (!hasItem || !controller || controller.directory || effectiveTab !== 0)
+            return []
+        const captureGroup = (controller.overviewGroups || []).find(function(g) { return g.id === "capture" })
+        if (!captureGroup || !captureGroup.fields)
+            return []
+        const wanted = ["focal-length", "aperture", "exposure", "iso"]
+        const pills = []
+        for (let i = 0; i < wanted.length; ++i) {
+            const field = captureGroup.fields.find(function(f) { return f.id === wanted[i] })
+            if (field && String(field.value || "").trim().length > 0)
+                pills.push({ id: field.id, label: field.label, value: String(field.value) })
+        }
+        return pills
+    }
     signal closeRequested()
     signal headerDragStarted(point position)
     signal headerDragMoved(point position)
@@ -171,6 +186,48 @@ Rectangle {
                 width: parent.width
                 text: qsTr("Color or metadata warnings (%1)").arg(root.controller ? root.controller.warnings.length : 0)
                 onClicked: root.selectTab(2)
+            }
+            Flow {
+                id: exposureSummaryStrip
+                objectName: "exposureSummaryStrip"
+                visible: root.exposurePills.length > 0
+                width: parent.width
+                spacing: 6
+                Repeater {
+                    model: root.exposurePills
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: pillRow.implicitWidth + 16
+                        height: 26
+                        radius: 6
+                        color: Theme.raisedSurface
+                        border.width: 1
+                        border.color: Theme.borderSubtle
+                        Row {
+                            id: pillRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Rectangle {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: modelData.id === "aperture" ? Theme.accent
+                                     : modelData.id === "exposure" ? Theme.encodedBadgeText
+                                     : modelData.id === "iso" ? Theme.rawBadgeText
+                                     : Theme.yuvBadgeText
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.value
+                                color: Theme.graphiteInk
+                                font.family: Theme.monoFont
+                                font.pixelSize: 11
+                                font.weight: Theme.emphasisFontWeight
+                            }
+                        }
+                    }
+                }
             }
             Repeater {
                 model: root.groups || []

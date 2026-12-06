@@ -115,6 +115,15 @@ Rectangle {
                         : commandPaletteCapsule.hovered ? Theme.borderStrong : Theme.borderSubtle
             Behavior on color { ColorAnimation { duration: Theme.motionFast } }
             Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -2
+                z: -1
+                radius: 9
+                color: "transparent"
+                border.width: 2
+                border.color: Theme.elevationHalo
+            }
         }
 
         contentItem: Item {
@@ -196,8 +205,27 @@ Rectangle {
                 radius: 5
                 color: Theme.raisedSurface
                 border.width: 1
-                border.color: Theme.borderSubtle
+                border.color: Theme.borderStrong
                 visible: root.activePaneAvailable && root.activeDirectoryAvailable
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: -1
+                    z: -1
+                    radius: 6
+                    color: "transparent"
+                    border.width: 1
+                    border.color: Theme.elevationHalo
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 1
+                    anchors.rightMargin: 1
+                    height: 1
+                    radius: 1
+                    color: Theme.darkMode ? "#1AFFFFFF" : "#80FFFFFF"
+                }
                 Behavior on x { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
                 Behavior on width { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
             }
@@ -281,6 +309,17 @@ Rectangle {
                 border.width: compareButton.visualFocus ? 1 : (root.compareEnabled ? 0 : 1)
                 border.color: compareButton.visualFocus ? Theme.probeBlue : Theme.borderSubtle
                 Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                Rectangle {
+                    visible: root.compareEnabled
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 1
+                    anchors.rightMargin: 1
+                    height: 1
+                    radius: 1
+                    color: "#26FFFFFF"
+                }
             }
 
             contentItem: Item {

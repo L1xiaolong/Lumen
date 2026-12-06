@@ -204,9 +204,28 @@ Rectangle {
         objectName: "paneEmptyState"
         z: 2
         anchors.centerIn: contactSheet
-        width: Math.min(contactSheet.width - 32, 420)
+        width: Math.min(contactSheet.width - 32, 360)
         visible: contactSheet.visible && contactSheet.count === 0
         spacing: 12
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 48
+            height: 48
+            radius: 12
+            color: Theme.accentSurface
+            border.width: 1
+            border.color: Theme.borderSubtle
+            Image {
+                anchors.centerIn: parent
+                width: 22
+                height: 22
+                source: Theme.iconPrefix + (root.controller.filterText.length > 0 ? "search.svg" : "folder-open.svg")
+                sourceSize: Qt.size(44, 44)
+                fillMode: Image.PreserveAspectFit
+                opacity: 0.85
+            }
+        }
         Text {
             objectName: "paneEmptyMessage"
             width: parent.width
@@ -228,6 +247,16 @@ Rectangle {
             onClicked: {
                 root.activate()
                 root.controller.setFilterText("")
+            }
+        }
+        SettingsButton {
+            objectName: "emptyOpenFolderButton"
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.controller.filterText.length === 0
+            text: qsTr("Open folder…")
+            onClicked: {
+                root.activate()
+                root.controller.chooseDirectory()
             }
         }
     }
