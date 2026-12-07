@@ -1,6 +1,7 @@
 #include "io/directory_snapshot_store.h"
 
 #include "diagnostics/diagnostics.h"
+#include "io/supported_image_formats.h"
 
 #include <QCollator>
 #include <QCryptographicHash>
@@ -89,6 +90,7 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
     records.reserve(count);
     QCollator collator = scannerCollator();
     QHash<QString, QCollatorSortKey> typeKeys;
+    const auto supportedSuffixes = supportedImageSuffixes();
     for (qint32 index = 0; index < count; ++index) {
         QString fileName;
         qint64 fileSize = 0;
@@ -102,6 +104,9 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
         if (fileName.isEmpty() || fileName.contains(QLatin1Char('/')) ||
             fileName.contains(QLatin1Char('\\'))) {
             return std::nullopt;
+        }
+        if (!isDirectory && !supportedSuffixes.contains(QFileInfo(fileName).suffix(), Qt::CaseInsensitive)) {
+            continue;
         }
         ImageFileRecord record;
         record.path = base.absoluteFilePath(fileName);

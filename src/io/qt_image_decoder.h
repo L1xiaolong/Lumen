@@ -2,6 +2,7 @@
 
 #include "io/image_decoder.h"
 
+#include <QByteArrayView>
 #include <QStringList>
 
 class QImageReader;
@@ -13,6 +14,7 @@ class QtImageDecoder final : public IImageDecoder {
     [[nodiscard]] static bool autoOrientationEnabled();
     [[nodiscard]] static bool preserveHighBitDepth();
     [[nodiscard]] static QStringList supportedSuffixes();
+    [[nodiscard]] static bool isDisabledFormat(QByteArrayView format);
     [[nodiscard]] static bool seekFrame(QImageReader& reader, int index,
                                         const DecodeRequest& request);
     static void setAutoOrientationEnabled(bool enabled);

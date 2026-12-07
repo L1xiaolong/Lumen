@@ -114,9 +114,9 @@ QString formatReleaseNotes(const QString& markdown, const QString& version) {
         QTextBlockFormat format = block.blockFormat();
         const bool heading = format.headingLevel() > 0;
         const bool listItem = block.textList();
-        format.setTopMargin(block == notes.begin() ? 0 : heading ? 18 : listItem ? 4 : 8);
-        format.setBottomMargin(heading ? 6 : 4);
-        format.setLineHeight(120, QTextBlockFormat::ProportionalHeight);
+        format.setTopMargin(block == notes.begin() ? 0 : heading ? 20 : listItem ? 5 : 8);
+        format.setBottomMargin(heading ? 6 : listItem ? 5 : 8);
+        format.setLineHeight(148, QTextBlockFormat::ProportionalHeight);
         QTextCursor cursor(block);
         cursor.setBlockFormat(format);
         if (heading) {

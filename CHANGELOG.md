@@ -1,5 +1,9 @@
 # Lumen 更新日志
 
+## 未发布
+
+- macOS 和 Windows 移除 `.heif`、`.heic` 和 `.avif` 支持及其解码依赖。
+
 ## Lumen v1.1.5
 
 本次更新新增文件操作和图像编辑撤销，支持批量调整图片，并精简 macOS 与 Windows 安装包。

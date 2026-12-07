@@ -20,11 +20,6 @@ struct SequenceImage {
 [[nodiscard]] QString writeSequenceImage(QIODevice& file, const QImage& image, const QString& format);
 [[nodiscard]] QString copyMpoFrame(QIODevice& file, const QString& path, int index);
 
-#ifdef LUMEN_MULTIFRAME_HEIF
-[[nodiscard]] SequenceImage readHeifFrame(const DecodeRequest& request, const QString& format);
-[[nodiscard]] bool canWriteHeifFrame(const QString& format);
-[[nodiscard]] bool writeHeifFrame(QIODevice& file, const QImage& image, const QString& format);
-#endif
 #ifdef LUMEN_MULTIFRAME_DICOM
 [[nodiscard]] SequenceImage readDicomFrame(const DecodeRequest& request, const QString& format);
 [[nodiscard]] bool isDicomFrameFormat(const QString& format);

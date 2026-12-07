@@ -14,4 +14,4 @@
 
 ## ⚡ 性能优化
 
-- **精简安装包**的图像解码依赖与发布文件。macOS 和 Windows 安装包保留 HEIF / AVIF 浏览和逐帧另存为 PNG 或 JPEG 的能力。TIFF、WebP、DICOM 解码组件及 HEIF / AVIF 原格式导出已移出安装包。
+- **精简安装包**的图像解码依赖与发布文件。macOS 和 Windows 均已移除 `.heif`、`.heic` 和 `.avif` 支持及其解码依赖。两平台的安装包同时关闭 TIFF、WebP 和 DICOM 解码器。
