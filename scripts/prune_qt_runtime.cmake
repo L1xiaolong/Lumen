@@ -148,9 +148,12 @@ if(PACKAGE_PLATFORM STREQUAL "macos")
 endif()
 
 # SVG remains required by the application icon/image provider. Keep ICO/ICNS for native shell
-# artwork. Packages use libheif for HEIC/HEIF and AVIF on both platforms.
+# artwork.
 remove_plugins("imageformats"
+    qavif
     qgif
+    qheic
+    qheif
     qjp2
     qmacheif
     qmng

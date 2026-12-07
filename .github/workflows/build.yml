@@ -36,19 +36,15 @@ jobs:
           cache: true
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf giflib libde265 dav1d
-      - name: Build size-optimized libheif (macOS)
-        if: runner.os == 'macOS'
-        run: bash scripts/build_libheif_macos.sh "$PWD/build/macos-preset-debug/libheif"
+        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf giflib
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          # Deliberately absent: libtiff, libwebp, dcmtk and aom. Their
-          # multi-frame codecs and the AVIF encoder compile out (the build
-          # probes these libraries quietly), keeping the installer small.
+          # Omitting libtiff, libwebp and dcmtk keeps their multi-frame codecs
+          # out of the installer.
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
@@ -65,15 +61,12 @@ jobs:
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
             mingw-w64-ucrt-x86_64-giflib
-            mingw-w64-ucrt-x86_64-libde265
-            mingw-w64-ucrt-x86_64-dav1d
             mingw-w64-ucrt-x86_64-lcms2
       - name: Configure (macOS)
         if: runner.os == 'macOS'
         run: >-
           cmake --preset macos-debug
           -DCMAKE_PREFIX_PATH="$(brew --prefix)"
-          -Dlibheif_DIR="$PWD/build/macos-preset-debug/libheif/install/lib/cmake/libheif"
           -DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON
@@ -107,13 +100,6 @@ jobs:
           env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH
           "$QT_LINT_ROOT/bin/qmllint"
           "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/LumenQml.rsp"
-      - name: Build size-optimized libheif (Windows)
-        # Keep the CI gate and the release packages on the same libheif:
-        # decoders (libde265, dav1d) only, without the AVIF encoder.
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        run: bash scripts/build_libheif_msys2.sh
-
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}

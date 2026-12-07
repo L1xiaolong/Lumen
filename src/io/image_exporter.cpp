@@ -40,6 +40,8 @@ QString readPixels(const ImageExportSource& source, const IImageDecoder& decoder
         }
         // Export encoded pixels from the file in their source color space, with orientation applied.
         QImageReader reader(source.path);
+        if (QtImageDecoder::isDisabledFormat(reader.format()))
+            return message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."));
         reader.setAutoTransform(true);
         if (index && !QtImageDecoder::seekFrame(reader, *index, request))
             return message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."));
@@ -90,6 +92,8 @@ QImage preparePixels(QImage image, bool jpeg) {
 }
 
 QString writePixels(QIODevice& file, const QImage& image, const QString& format) {
+    if (QtImageDecoder::isDisabledFormat(format.toLatin1()))
+        return message(QT_TRANSLATE_NOOP("ImageExport", "Could not export the image."));
     if (canWriteSequenceImage(format)) return writeSequenceImage(file, image, format);
     QImageWriter writer(&file, format.toLatin1());
     if (format == QStringLiteral("jpg")) writer.setQuality(95);
@@ -222,6 +226,7 @@ QStringList imageExportFormats(const QStringList& paths) {
 
 QStringList frameExportFormats(const QString& sourceFormat) {
     auto formats = writableExportFormats();
+    if (QtImageDecoder::isDisabledFormat(sourceFormat.toLatin1())) return formats;
     if (sourceFormat == QStringLiteral("raw") || sourceFormat == QStringLiteral("yuv") ||
         canWriteSequenceImage(sourceFormat) ||
         QImageWriter::supportedImageFormats().contains(sourceFormat.toLatin1())) {

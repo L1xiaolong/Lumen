@@ -40,15 +40,6 @@ QByteArray readerFormatForSuffix(const QString& suffix) {
     if (suffix == QStringLiteral("dib")) {
         return QByteArrayLiteral("bmp");
     }
-    if (suffix == QStringLiteral("heic") || suffix == QStringLiteral("heif")) {
-        const QList<QByteArray>& formats = availableFormats();
-        const QByteArray requested = suffix.toLatin1();
-        if (formats.contains(requested)) {
-            return requested;
-        }
-        return formats.contains(QByteArrayLiteral("heic")) ? QByteArrayLiteral("heic")
-                                                           : QByteArrayLiteral("heif");
-    }
     return suffix.toLatin1();
 }
 
@@ -104,11 +95,8 @@ QStringList QtImageDecoder::supportedSuffixes() {
         if (formats.contains(QByteArrayLiteral("bmp"))) {
             result.append({QStringLiteral("bmp"), QStringLiteral("dib")});
         }
-        if (containsAny(formats, {QByteArrayLiteral("heic"), QByteArrayLiteral("heif")})) {
-            result.append({QStringLiteral("heic"), QStringLiteral("heif")});
-        }
         for (const auto& format : {QByteArrayLiteral("gif"), QByteArrayLiteral("webp"),
-                                   QByteArrayLiteral("avif"), QByteArrayLiteral("tiff")}) {
+                                   QByteArrayLiteral("tiff")}) {
             if (formats.contains(format)) result.append(QString::fromLatin1(format));
         }
         if (formats.contains(QByteArrayLiteral("tiff"))) result.append(QStringLiteral("tif"));
@@ -117,6 +105,14 @@ QStringList QtImageDecoder::supportedSuffixes() {
         return result;
     }();
     return suffixes;
+}
+
+bool QtImageDecoder::isDisabledFormat(QByteArrayView format) {
+    // An externally installed Qt image plugin may still recognize these formats.
+    for (const QByteArrayView disabled : {"heif", "heic", "avif", "heifs", "heics", "avifs"}) {
+        if (format.compare(disabled, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
 }
 
 void QtImageDecoder::setAutoOrientationEnabled(bool enabled) {
@@ -241,6 +237,8 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
             if (regional || frameIndex != 0) return {{}, reader.errorString()};
             // Some camera exports keep an old extension when replacing a damaged file. Let Qt
             // inspect the signature if the suffix-selected decoder could not read its contents.
+            const auto detectedFormat = QImageReader::imageFormat(request.path);
+            if (isDisabledFormat(detectedFormat)) return {{}, QStringLiteral("Unsupported image format")};
             QImageReader contentReader(request.path);
             contentReader.setAutoTransform(autoOrientationEnabled());
             contentReader.setDecideFormatFromContent(true);
@@ -249,7 +247,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
             if (!prepareReader(contentReader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
             image = contentReader.read();
             if (image.isNull()) return {{}, contentReader.errorString()};
-            fileFormat = QString::fromLatin1(QImageReader::imageFormat(request.path)).toUpper();
+            fileFormat = QString::fromLatin1(detectedFormat).toUpper();
             frameCount = std::max(1, contentReader.imageCount());
         }
     }

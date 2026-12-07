@@ -2,6 +2,7 @@
 
 #include "io/jxl_exr_decoder.h"
 #include "io/metadata_writer.h"
+#include "io/qt_image_decoder.h"
 #include "io/raw_preset_store.h"
 
 #include <QCoreApplication>
@@ -480,6 +481,8 @@ QString transformRaw(const QString& path, RawImageParameters sourceParameters,
 
 QString loadEncoded(const QString& path, QImage& image) {
     QImageReader reader(path);
+    if (QtImageDecoder::isDisabledFormat(reader.format()))
+        return QCoreApplication::translate("FileOperations", "This image format is read-only.");
     reader.setAutoTransform(true);
     image = reader.read();
     return image.isNull() ? reader.errorString() : QString{};
@@ -525,7 +528,8 @@ QString ImageTransformer::ensureBackup(const QString& path) {
 }
 
 bool ImageTransformer::supportsEditing(const QString& path) {
-    return !JxlExrDecoder::supportsPath(path);
+    return !JxlExrDecoder::supportsPath(path) &&
+        !QtImageDecoder::isDisabledFormat(QFileInfo(path).suffix().toLatin1());
 }
 
 QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,

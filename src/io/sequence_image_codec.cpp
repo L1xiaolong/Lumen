@@ -526,10 +526,6 @@ QStringList sequenceImageSuffixes() {
 #ifdef LUMEN_MULTIFRAME_WEBP
     suffixes.append(QStringLiteral("webp"));
 #endif
-#ifdef LUMEN_MULTIFRAME_HEIF
-    suffixes.append({QStringLiteral("heif"), QStringLiteral("heic"), QStringLiteral("heifs"),
-                     QStringLiteral("heics"), QStringLiteral("avif"), QStringLiteral("avifs")});
-#endif
 #ifdef LUMEN_MULTIFRAME_DICOM
     suffixes.append({QStringLiteral("dcm"), QStringLiteral("dicom")});
 #endif
@@ -546,11 +542,6 @@ std::optional<SequenceImage> readSequenceImage(const DecodeRequest& request) {
 #endif
 #ifdef LUMEN_MULTIFRAME_WEBP
     if (suffix == QStringLiteral("webp")) return readWebp(request);
-#endif
-#ifdef LUMEN_MULTIFRAME_HEIF
-    for (const auto& format : {QStringLiteral("heif"), QStringLiteral("heic"), QStringLiteral("avif")}) {
-        if (suffix == format || suffix == format + QLatin1Char('s')) return readHeifFrame(request, format);
-    }
 #endif
 #ifdef LUMEN_MULTIFRAME_DICOM
     if (isDicomFrameFormat(suffix)) return readDicomFrame(request, suffix);
@@ -569,9 +560,6 @@ bool canWriteSequenceImage(const QString& format) {
 #ifdef LUMEN_MULTIFRAME_GIF_WRITE
     if (format == QStringLiteral("gif")) return true;
 #endif
-#ifdef LUMEN_MULTIFRAME_HEIF
-    if (canWriteHeifFrame(format)) return true;
-#endif
 #ifdef LUMEN_MULTIFRAME_DICOM
     if (isDicomFrameFormat(format)) return true;
 #endif
@@ -589,9 +577,6 @@ QString writeSequenceImage(QIODevice& file, const QImage& image, const QString& 
 #endif
 #ifdef LUMEN_MULTIFRAME_GIF_WRITE
     else if (format == QStringLiteral("gif")) okay = writeGif(file, image);
-#endif
-#ifdef LUMEN_MULTIFRAME_HEIF
-    else if (canWriteHeifFrame(format)) okay = writeHeifFrame(file, image, format);
 #endif
     return okay ? QString{} : QStringLiteral("Could not encode the image as %1").arg(format.toUpper());
 }

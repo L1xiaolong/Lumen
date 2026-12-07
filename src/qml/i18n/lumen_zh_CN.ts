@@ -4459,6 +4459,14 @@ Choose another folder or drop images here</source>
         <source>Open installer</source>
         <translation>打开安装包</translation>
     </message>
+    <message>
+        <source>Later</source>
+        <translation>稍后提醒</translation>
+    </message>
+    <message>
+        <source>View on GitHub</source>
+        <translation>在 GitHub 查看</translation>
+    </message>
 </context>
 <context>
     <name>UpdateErrors</name>
