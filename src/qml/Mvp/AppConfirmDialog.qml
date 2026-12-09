@@ -4,8 +4,8 @@ import "."
 
 Dialog {
     id: root
-    property string dialogTitle: qsTr("")
-    property string message: qsTr("")
+    property string dialogTitle: ""
+    property string message: ""
     property string confirmText: qsTr("Confirm")
     property bool showCancelButton: true
     property bool destructive: false

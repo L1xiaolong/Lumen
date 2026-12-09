@@ -180,8 +180,6 @@ Dialog {
             visible: !root.resultSummary
             enabled: !root.awaitingResize
 
-            ButtonGroup { id: units }
-
             Rectangle {
                 anchors.fill: parent
                 radius: 6
@@ -199,9 +197,8 @@ Dialog {
                 text: qsTr("Pixels")
                 hoverEnabled: true
                 focusPolicy: Qt.StrongFocus
-                checkable: true
-                checked: !root.percentageMode
-                ButtonGroup.group: units
+                Accessible.checkable: true
+                Accessible.checked: !root.percentageMode
                 onClicked: root.setPercentageMode(false)
                 background: Rectangle {
                     radius: 4
@@ -228,9 +225,8 @@ Dialog {
                 text: qsTr("Percent")
                 hoverEnabled: true
                 focusPolicy: Qt.StrongFocus
-                checkable: true
-                checked: root.percentageMode
-                ButtonGroup.group: units
+                Accessible.checkable: true
+                Accessible.checked: root.percentageMode
                 onClicked: root.setPercentageMode(true)
                 background: Rectangle {
                     radius: 4

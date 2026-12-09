@@ -174,7 +174,7 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const {
         return file.fileName;
     case TechnicalLabelRole: {
         if (file.isDirectory) {
-            return QStringLiteral("Folder");
+            return QCoreApplication::translate("ThumbnailTile", "Folder");
         }
         if (rawParametersRequired_.contains(file.path))
             return QCoreApplication::translate("RawParameters", "Set image parameters");
@@ -182,13 +182,15 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const {
         const QString dimensionText =
             dimensions.isValid()
                 ? QStringLiteral("%1×%2").arg(dimensions.width()).arg(dimensions.height())
-                : QStringLiteral("Reading size…");
+                : QCoreApplication::translate("ThumbnailTile", "Reading size…");
         const QString type = (file.fileType.isEmpty() ? QFileInfo(file.fileName).suffix()
                                                        : file.fileType)
                                  .toUpper();
         const int bitDepth = bitDepths_.value(file.path);
         const QString bitDepthText =
-            bitDepth > 0 ? QStringLiteral("%1 bit").arg(bitDepth) : QStringLiteral("Reading…");
+            bitDepth > 0
+                ? QCoreApplication::translate("ThumbnailTile", "%1 bit").arg(bitDepth)
+                : QCoreApplication::translate("ThumbnailTile", "Reading…");
         return QStringLiteral("%1 | %2 | %3 | %4")
             .arg(type, dimensionText, bitDepthText, formattedFileSize(file.fileSize));
     }

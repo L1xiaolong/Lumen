@@ -47,8 +47,8 @@ Item {
     }
 
     function slotColor(slot) {
-        const colors = ["#5E6AD2", "#1F8A7B", "#C4832E", "#C44D66"]
-        return slot >= 0 && slot < colors.length ? colors[slot] : "#5E6AD2"
+        const colors = ["#525CE6", "#167A6C", "#9A6012", "#B83B56"]
+        return slot >= 0 && slot < colors.length ? colors[slot] : "#525CE6"
     }
 
     signal closeRequested()
@@ -172,7 +172,7 @@ Item {
         objectName: "comparisonScreenshotSaveDialog"
         title: qsTr("Save comparison screenshot")
         fileMode: PlatformDialogs.FileDialog.SaveFile
-        nameFilters: ["PNG image (*.png)"]
+        nameFilters: [qsTr("PNG image (*.png)")]
         defaultSuffix: "png"
         onAccepted: root.captureScreenshot(selectedFile)
     }
@@ -382,21 +382,25 @@ Item {
 
                     Button {
                         id: sideBySideBtn
+                        readonly property bool active: root.controller.presentationMode === 0
                         height: 24
                         width: sbsRow.implicitWidth + 14
                         padding: 0
-                        checkable: true
-                        checked: root.controller.presentationMode === 0
                         hoverEnabled: true
-                        ToolTip.visible: hovered
+                        Accessible.name: qsTr("Side by side")
+                        Accessible.checkable: true
+                        Accessible.checked: active
+                        ToolTip.visible: hovered || visualFocus
                         ToolTip.text: qsTr("Side by side · Hold %1 while zooming or panning to adjust one image")
                             .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
                         ToolTip.delay: 500
                         onClicked: root.controller.setPresentationMode(0)
                         background: Rectangle {
                             radius: 5
-                            color: sideBySideBtn.checked ? "#2E2E3A"
+                            color: sideBySideBtn.active ? "#2E2E3A"
                                  : sideBySideBtn.hovered ? "#25252E" : "transparent"
+                            border.width: sideBySideBtn.visualFocus ? 1 : 0
+                            border.color: Theme.accent
                         }
                         contentItem: Item {
                             Row {
@@ -413,10 +417,10 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: root.width >= 820
                                     text: qsTr("Side by side")
-                                    color: sideBySideBtn.checked ? "#F4F4F6" : "#9E9EA8"
+                                    color: sideBySideBtn.active ? "#F4F4F6" : "#9E9EA8"
                                     font.family: Theme.uiFont
                                     font.pixelSize: 12
-                                    font.weight: sideBySideBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                    font.weight: sideBySideBtn.active ? Theme.emphasisFontWeight : Font.Normal
                                 }
                             }
                         }
@@ -424,22 +428,26 @@ Item {
 
                     Button {
                         id: splitModeBtn
+                        readonly property bool active: root.controller.presentationMode === 1
                         height: 24
                         width: splitRow.implicitWidth + 14
                         padding: 0
                         enabled: root.paths.length === 2
                         opacity: enabled ? 1.0 : 0.42
-                        checkable: true
-                        checked: root.controller.presentationMode === 1
                         hoverEnabled: true
-                        ToolTip.visible: hovered
+                        Accessible.name: qsTr("Vertical split")
+                        Accessible.checkable: true
+                        Accessible.checked: active
+                        ToolTip.visible: hovered || visualFocus
                         ToolTip.text: qsTr("Vertical split")
                         ToolTip.delay: 500
                         onClicked: root.controller.setPresentationMode(1)
                         background: Rectangle {
                             radius: 5
-                            color: splitModeBtn.checked ? "#2E2E3A"
+                            color: splitModeBtn.active ? "#2E2E3A"
                                  : splitModeBtn.hovered ? "#25252E" : "transparent"
+                            border.width: splitModeBtn.visualFocus ? 1 : 0
+                            border.color: Theme.accent
                         }
                         contentItem: Item {
                             Row {
@@ -456,10 +464,10 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: root.width >= 820
                                     text: qsTr("Split")
-                                    color: splitModeBtn.checked ? "#F4F4F6" : "#9E9EA8"
+                                    color: splitModeBtn.active ? "#F4F4F6" : "#9E9EA8"
                                     font.family: Theme.uiFont
                                     font.pixelSize: 12
-                                    font.weight: splitModeBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                    font.weight: splitModeBtn.active ? Theme.emphasisFontWeight : Font.Normal
                                 }
                             }
                         }
@@ -467,15 +475,17 @@ Item {
 
                     Button {
                         id: holdCandidateBtn
+                        readonly property bool active: root.controller.holdCandidate
                         height: 24
                         width: holdRow.implicitWidth + 14
                         padding: 0
                         enabled: root.paths.length === 2 && root.controller.presentationMode === 0
                         opacity: enabled ? 1.0 : 0.42
-                        checkable: true
-                        checked: root.controller.holdCandidate
                         hoverEnabled: true
-                        ToolTip.visible: hovered
+                        Accessible.name: qsTr("Hold B")
+                        Accessible.checkable: true
+                        Accessible.checked: active
+                        ToolTip.visible: hovered || visualFocus
                         ToolTip.text: qsTr("Hold B to inspect the candidate")
                         ToolTip.delay: 500
                         onPressed: root.controller.setHoldCandidate(true)
@@ -483,8 +493,10 @@ Item {
                         onCanceled: root.controller.setHoldCandidate(false)
                         background: Rectangle {
                             radius: 5
-                            color: holdCandidateBtn.checked ? "#2B2F52"
+                            color: holdCandidateBtn.active ? "#2B2F52"
                                  : holdCandidateBtn.hovered ? "#25252E" : "transparent"
+                            border.width: holdCandidateBtn.visualFocus ? 1 : 0
+                            border.color: Theme.accent
                         }
                         contentItem: Item {
                             Row {
@@ -501,10 +513,10 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: root.width >= 820
                                     text: qsTr("Hold B")
-                                    color: holdCandidateBtn.checked ? "#B4BAFF" : "#9E9EA8"
+                                    color: holdCandidateBtn.active ? "#B4BAFF" : "#9E9EA8"
                                     font.family: Theme.uiFont
                                     font.pixelSize: 12
-                                    font.weight: holdCandidateBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                    font.weight: holdCandidateBtn.active ? Theme.emphasisFontWeight : Font.Normal
                                 }
                             }
                         }
@@ -540,24 +552,26 @@ Item {
             Button {
                 id: syncButton
                 objectName: "compareSynchronizedButton"
+                readonly property bool active: root.controller.synchronized
                 Layout.preferredHeight: 28
                 Layout.preferredWidth: syncRow.implicitWidth + 14
                 padding: 0
-                checkable: true
-                checked: root.controller.synchronized
                 hoverEnabled: true
-                ToolTip.visible: hovered
+                Accessible.name: qsTr("Sync")
+                Accessible.checkable: true
+                Accessible.checked: active
+                ToolTip.visible: hovered || visualFocus
                 ToolTip.text: qsTr("Synchronize zoom and pan · Hold %1 to adjust one image")
                     .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
                 ToolTip.delay: 500
-                onClicked: root.controller.setSynchronized(checked)
+                onClicked: root.controller.setSynchronized(!root.controller.synchronized)
                 background: Rectangle {
                     radius: 6
-                    color: syncButton.checked
+                    color: syncButton.active
                            ? (syncButton.hovered ? "#343966" : "#2A2E52")
                            : (syncButton.hovered ? "#25252E" : "transparent")
-                    border.width: syncButton.checked ? 1 : 0
-                    border.color: "#4B5399"
+                    border.width: syncButton.visualFocus || syncButton.active ? 1 : 0
+                    border.color: syncButton.visualFocus ? Theme.accent : "#4B5399"
                 }
                 contentItem: Item {
                     Row {
@@ -573,10 +587,10 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: qsTr("Sync")
-                            color: syncButton.checked ? "#C4C9FF" : "#9E9EA8"
+                            color: syncButton.active ? "#C4C9FF" : "#9E9EA8"
                             font.family: Theme.uiFont
                             font.pixelSize: 12
-                            font.weight: syncButton.checked ? Theme.emphasisFontWeight : Font.Normal
+                            font.weight: syncButton.active ? Theme.emphasisFontWeight : Font.Normal
                         }
                     }
                 }
@@ -598,9 +612,10 @@ Item {
                 Layout.preferredWidth: hudBtnRow.implicitWidth + 16
                 padding: 0
                 hoverEnabled: true
-                checkable: true
-                checked: hudPopup.visible
-                ToolTip.visible: hovered && !hudPopup.visible
+                Accessible.name: qsTr("HUD")
+                Accessible.checkable: true
+                Accessible.checked: hudPopup.visible
+                ToolTip.visible: (hovered || visualFocus) && !hudPopup.visible
                 ToolTip.text: qsTr("HUD overlays, smooth display & rotate tools")
                 ToolTip.delay: 500
                 onClicked: {
@@ -612,7 +627,8 @@ Item {
                     color: hudPopup.visible ? "#2E2E3A"
                          : hudMenuButton.hovered ? "#24242C" : "#1D1D23"
                     border.width: 1
-                    border.color: hudPopup.visible ? "#4B5399" : "#2B2B34"
+                    border.color: hudMenuButton.visualFocus ? Theme.accent
+                                : hudPopup.visible ? "#4B5399" : "#2B2B34"
                 }
                 contentItem: Item {
                     Row {
@@ -674,12 +690,13 @@ Item {
     // Dark Studio HUD & Transform Popover
     Popup {
         id: hudPopup
-        x: Math.max(8, Math.min(root.width - width - 8,
-                    rightGroup.x + hudMenuButton.x + hudMenuButton.width - width))
-        y: toolbar.height + 6
+        parent: hudMenuButton
+        x: Math.max(-rightGroup.x - hudMenuButton.x + 8, hudMenuButton.width - width)
+        y: hudMenuButton.height + 6
         width: 244
         padding: 8
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        onClosed: Qt.callLater(function() { if (root.visible) root.forceActiveFocus() })
         background: Rectangle {
             radius: 10
             color: "#18181D"
@@ -747,7 +764,7 @@ Item {
                 topPadding: 2
                 bottomPadding: 2
                 text: qsTr("OVERLAYS")
-                color: "#72727E"
+                color: "#9898A6"
                 font.family: Theme.uiFont
                 font.pixelSize: 10
                 font.weight: Font.DemiBold

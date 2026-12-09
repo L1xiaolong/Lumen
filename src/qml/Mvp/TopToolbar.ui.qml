@@ -3,9 +3,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "."
 
-// Minimal top control strip shown ONLY in multi-pane (2-4 pane) split mode above the
-// workspace card (single-pane mode merges these controls directly into PaneHeader for
-// zero double-bar chrome).
+// Minimal top control strip shown in multi-pane (2-4 pane) split mode and on Windows
+// (unified window chrome) so workspace cards and inspector panels sit cleanly below the
+// system caption buttons with a generous draggable title bar region.
 Rectangle {
     id: root
     width: 1180
@@ -35,7 +35,9 @@ Rectangle {
     property bool galleryEnabled: false
     property real navigationWidth: Theme.sidebarWidth
     property real captionButtonsWidth: 0
-    readonly property rect leftControlsBounds: Qt.rect(leftGroup.x, 0, leftGroup.width + 8, height)
+    readonly property rect leftControlsBounds:
+        leftGroup.width > 0 ? Qt.rect(leftGroup.x, 0, leftGroup.width + 8, height)
+                            : Qt.rect(0, 0, 0, height)
     readonly property rect centerControlsBounds: Qt.rect(0, 0, 0, 0)
     readonly property rect rightControlsBounds: Qt.rect(rightGroup.x - 8, 0, rightGroup.width + 16, height)
 
@@ -47,6 +49,7 @@ Rectangle {
     property alias galleryControl: galleryModeButton
     property alias sortControl: sortButton
     property alias inspectorControl: inspectorToggleButton
+    property alias compareControl: galleryCompareButton
 
     // Left: Shown compactly when sidebar is collapsed; quiet split label when sidebar is open.
     RowLayout {
@@ -62,8 +65,8 @@ Rectangle {
             visible: !root.navigatorVisible
             controlSize: root.toolbarButtonSize
             renderedIconSize: root.toolbarIconSize
-            checkable: true
-            checked: root.navigatorVisible
+            toggleSemantic: true
+            activeState: root.navigatorVisible
             iconSource: root.iconPrefix + "sidebar.svg"
             toolTipText: qsTr("Show sidebar")
             shortcutText: root.navigatorShortcutText
@@ -117,7 +120,9 @@ Rectangle {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("%1 Panes").arg(root.paneCount)
+                        text: root.paneCount > 1
+                              ? qsTr("%1 Panes").arg(root.paneCount)
+                              : qsTranslate("FolderNavigator", "Add split pane")
                         color: Theme.accent
                         font.family: Theme.uiFont
                         font.pixelSize: 12
@@ -127,10 +132,10 @@ Rectangle {
             }
         }
         Text {
-            visible: root.navigatorVisible
+            visible: root.navigatorVisible && root.paneCount > 1
             Layout.leftMargin: 4
             text: qsTr("%1 Panes").arg(root.paneCount)
-            color: Theme.faintInk
+            color: Theme.mutedInk
             font.family: Theme.uiFont
             font.pixelSize: 12
             font.weight: Font.Medium
@@ -183,8 +188,8 @@ Rectangle {
                     controlSize: root.toolbarButtonSize - 4
                     renderedIconSize: 14
                     suppressCheckedBackground: true
-                    checkable: true
-                    checked: root.displayMode === 0
+                    toggleSemantic: true
+                    activeState: root.displayMode === 0
                     enabled: root.activePaneAvailable && root.activeDirectoryAvailable && root.gridEnabled
                     iconSource: root.iconPrefix + "grid.svg"
                     toolTipText: root.gridEnabled ? qsTr("Grid view") : qsTr("Grid view is available with up to 2 browser panes")
@@ -195,8 +200,8 @@ Rectangle {
                     controlSize: root.toolbarButtonSize - 4
                     renderedIconSize: 14
                     suppressCheckedBackground: true
-                    checkable: true
-                    checked: root.displayMode === 1
+                    toggleSemantic: true
+                    activeState: root.displayMode === 1
                     enabled: root.activePaneAvailable && root.activeDirectoryAvailable
                     iconSource: root.iconPrefix + "list.svg"
                     toolTipText: qsTr("List view")
@@ -208,8 +213,8 @@ Rectangle {
                     controlSize: root.toolbarButtonSize - 4
                     renderedIconSize: 14
                     suppressCheckedBackground: true
-                    checkable: true
-                    checked: root.displayMode === 2
+                    toggleSemantic: true
+                    activeState: root.displayMode === 2
                     enabled: root.activePaneAvailable && root.activeDirectoryAvailable && root.galleryEnabled
                     iconSource: root.iconPrefix + "gallery.svg"
                     toolTipText: qsTr("Gallery view")
@@ -238,8 +243,8 @@ Rectangle {
                 anchors.fill: parent
                 controlSize: root.toolbarButtonSize
                 renderedIconSize: root.toolbarIconSize
-                checkable: true
-                checked: root.inspectorVisible
+                toggleSemantic: true
+                activeState: root.inspectorVisible
                 enabled: root.activePaneAvailable && root.activeDirectoryAvailable
                 iconSource: root.iconPrefix + "info.svg"
                 toolTipText: root.inspectorVisible ? qsTr("Hide inspector") : qsTr("Show inspector (Properties, Histogram & RAW/YUV)")
@@ -255,6 +260,44 @@ Rectangle {
                 height: 6
                 radius: 3
                 color: Theme.exposureAmber
+            }
+        }
+
+        Button {
+            id: galleryCompareButton
+            objectName: "topToolbarCompareButton"
+            visible: root.displayMode === 2 && root.compareEnabled
+            Layout.preferredHeight: root.toolbarButtonSize
+            Layout.preferredWidth: galleryCompareBtnRow.implicitWidth + 16
+            padding: 0
+            hoverEnabled: true
+            Accessible.name: qsTr("Compare (%1)").arg(root.compareSelectionCount)
+            background: Rectangle {
+                radius: 6
+                color: galleryCompareButton.down ? Theme.primaryButtonPressed
+                     : galleryCompareButton.hovered ? Theme.primaryButtonHover : Theme.primaryButton
+            }
+            contentItem: Item {
+                Row {
+                    id: galleryCompareBtnRow
+                    anchors.centerIn: parent
+                    spacing: 4
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 13
+                        height: 13
+                        source: "qrc:/icons/ui-dark/compare.svg"
+                        sourceSize: Qt.size(26, 26)
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Compare (%1)").arg(root.compareSelectionCount)
+                        color: Theme.primaryButtonText
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Theme.emphasisFontWeight
+                    }
+                }
             }
         }
     }

@@ -1,4 +1,5 @@
 #include "diagnostics/crash_capture.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <exception>
@@ -133,17 +134,18 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     }
     const base::FilePath database(directory.toStdString() + "/crashpad");
     auto db = crashpad::CrashReportDatabase::Initialize(database);
-    if (!db || !db->GetSettings()->SetUploadsEnabled(false)) return QStringLiteral("Cannot initialize local crash database");
+    if (!db || !db->GetSettings()->SetUploadsEnabled(false))
+        return QCoreApplication::translate("mvpview::DiagnosticsController", "Cannot initialize local crash database");
     const base::FilePath handler((bin + QStringLiteral("/../Helpers/crashpad_handler")).toStdString());
     std::map<std::string, std::string> annotations{{"session", session.toStdString()},
         {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID}};
     if (!impl_->client.StartHandler(handler, database, database, "", annotations,
                                    {"--no-rate-limit"}, true, false))
-        return QStringLiteral("Crashpad helper failed to initialize");
+        return QCoreApplication::translate("mvpview::DiagnosticsController", "Crashpad helper failed to initialize");
     return {};
 #else
     Q_UNUSED(directory); Q_UNUSED(executableDirectory); Q_UNUSED(session);
-    return QStringLiteral("Crash capture is unavailable in this platform or build");
+    return QCoreApplication::translate("mvpview::DiagnosticsController", "Crash capture is unavailable in this platform or build");
 #endif
 }
 bool CrashCapture::alive() const {

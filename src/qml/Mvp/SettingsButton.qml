@@ -33,7 +33,7 @@ Button {
         color: root.primary
                ? (root.down ? Theme.primaryButtonPressed : root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
                : root.destructive
-                 ? (root.down || root.hovered ? Theme.dangerHover : Theme.danger)
+                 ? (root.down ? Theme.dangerButtonPressed : root.hovered ? Theme.dangerButtonHover : Theme.dangerButton)
                  : (root.down ? Theme.pressedSurface : root.hovered ? Theme.softHover : Theme.raisedSurface)
         border.width: root.visualFocus ? 2 : (root.primary || root.destructive) ? 0 : 1
         border.color: root.visualFocus ? Theme.probeBlue : Theme.borderStrong

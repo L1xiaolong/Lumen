@@ -68,11 +68,12 @@ Rectangle {
     property real captionButtonsWidth: 0
     readonly property bool multiPaneMode: root.workspaceController.paneCount !== undefined &&
                                           root.workspaceController.paneCount > 1
-    readonly property rect titleBarLeftControls: multiPaneMode
+    readonly property bool useTopWindowBar: multiPaneMode || captionButtonsWidth > 0
+    readonly property rect titleBarLeftControls: useTopWindowBar
         ? Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height)
         : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 50)
     readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
-    readonly property rect titleBarRightControls: multiPaneMode
+    readonly property rect titleBarRightControls: useTopWindowBar
         ? Qt.rect(toolbar.x + toolbar.rightControlsBounds.x, 0, toolbar.rightControlsBounds.width, toolbar.height)
         : Qt.rect(Math.max(0, width - 480 - captionButtonsWidth), 0, 480 + captionButtonsWidth, 50)
     function toggleInspectorPanel() {
@@ -165,7 +166,7 @@ Rectangle {
     TopToolbar {
         id: toolbar
         objectName: "topToolbar"
-        visible: root.multiPaneMode
+        visible: root.useTopWindowBar
         anchors.left: gutter.right
         anchors.leftMargin: root.navigatorVisible ? 0 : 8
         anchors.right: parent.right
@@ -243,6 +244,10 @@ Rectangle {
         function onClicked() { root.toggleInspectorPanel(); }
     }
     Connections {
+        target: toolbar.compareControl
+        function onClicked() { root.workspaceController.compareSelected(); }
+    }
+    Connections {
         target: root.controller
         function onGalleryImageChanged() {
             if (root.controller.galleryImageReady && galleryProbeArea.containsMouse) {
@@ -285,7 +290,8 @@ Rectangle {
         sidebarVisible: root.navigatorVisible
         inspectorVisible: root.inspectorVisible
         rawInspectorHint: !!root.controller && !!root.controller.canEditRaw
-        captionButtonsWidth: root.captionButtonsWidth
+        topToolbarVisible: root.useTopWindowBar
+        captionButtonsWidth: root.useTopWindowBar ? 0 : root.captionButtonsWidth
         openFolderShortcutText: root.openShortcutUsesSelection ? ""
             : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
         navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
@@ -436,7 +442,8 @@ Rectangle {
             sidebarVisible: root.navigatorVisible
             inspectorVisible: root.inspectorVisible
             rawInspectorHint: !!root.controller && !!root.controller.canEditRaw
-            captionButtonsWidth: root.captionButtonsWidth
+            topToolbarVisible: root.useTopWindowBar
+            captionButtonsWidth: root.useTopWindowBar ? 0 : root.captionButtonsWidth
             openFolderShortcutText: root.openShortcutUsesSelection ? ""
                 : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
             navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
@@ -891,10 +898,9 @@ Rectangle {
                             iconSource: "qrc:/icons/ui-dark/actual-size.svg"
                             toolTipText: qsTr("100% (1:1)")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0
-                            checkable: true
-                            autoExclusive: true
-                            checked: galleryWorkspace.actualPixels &&
-                                     Math.abs(galleryWorkspace.manualZoom - 1.0) < 0.001
+                            toggleSemantic: true
+                            activeState: galleryWorkspace.actualPixels &&
+                                         Math.abs(galleryWorkspace.manualZoom - 1.0) < 0.001
                             shortcutText: "1"
                             onClicked: galleryWorkspace.showActualPixels()
                         }
@@ -907,9 +913,8 @@ Rectangle {
                             iconSource: "qrc:/icons/ui-dark/fit.svg"
                             toolTipText: qsTr("Fit to window")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0
-                            checkable: true
-                            autoExclusive: true
-                            checked: !galleryWorkspace.actualPixels
+                            toggleSemantic: true
+                            activeState: !galleryWorkspace.actualPixels
                             shortcutText: "F"
                             onClicked: galleryWorkspace.fitImage()
                         }
@@ -975,7 +980,26 @@ Rectangle {
                     keyNavigationEnabled: true
                     activeFocusOnTab: true
                     property bool keyboardNavigating: false
+                    property bool keyboardSelectPending: false
+                    property bool keyboardExtendSelection: false
                     property bool keyboardKeepSelection: false
+                    function applyPendingKeyboardSelection() {
+                        if (!keyboardSelectPending || !currentItem)
+                            return
+                        const keepOnly = keyboardKeepSelection
+                        const extend = keyboardExtendSelection
+                        keyboardSelectPending = false
+                        keyboardExtendSelection = false
+                        keyboardKeepSelection = false
+                        positionViewAtIndex(currentIndex, GridView.Contain)
+                        galleryWorkspace.showPreview(currentItem.path,
+                                                     currentItem.thumbnailUrl,
+                                                     currentItem.fileName,
+                                                     currentItem.technicalLabel,
+                                                     currentItem.isDirectory)
+                        if (!keepOnly)
+                            root.controller.selectPath(currentItem.path, extend, false)
+                    }
                     function syncSelectionToCurrent() {
                         if (!galleryWorkspace.visible || !root.controller)
                             return;
@@ -1015,26 +1039,47 @@ Rectangle {
                             Qt.callLater(syncSelectionToCurrent);
                         }
                     }
-                    onActiveFocusChanged: if (!activeFocus) keyboardNavigating = false
+                    onActiveFocusChanged: {
+                        if (!activeFocus) {
+                            keyboardNavigating = false
+                            keyboardSelectPending = false
+                        }
+                    }
                     onCurrentItemChanged: {
-                        if (keyboardNavigating && currentItem) {
-                            positionViewAtIndex(currentIndex, GridView.Contain);
+                        if (keyboardSelectPending) {
+                            applyPendingKeyboardSelection()
+                        } else if (keyboardNavigating && currentItem) {
+                            positionViewAtIndex(currentIndex, GridView.Contain)
                             galleryWorkspace.showPreview(currentItem.path,
                                                          currentItem.thumbnailUrl,
                                                          currentItem.fileName,
                                                          currentItem.technicalLabel,
-                                                         currentItem.isDirectory);
+                                                         currentItem.isDirectory)
                             if (!keyboardKeepSelection)
-                                root.controller.selectPath(currentItem.path, false, false);
+                                root.controller.selectPath(currentItem.path, false, false)
                         }
                     }
                     Keys.onPressed: function (event) {
                         if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0) {
-                            keyboardNavigating = true;
-                            keyboardKeepSelection = Boolean((event.modifiers & Qt.ControlModifier)
-                                                            || (event.modifiers & Qt.MetaModifier)
-                                                            || (event.modifiers & Qt.ShiftModifier));
-                            event.accepted = false;
+                            keyboardNavigating = true
+                            const keepOnly = Boolean((event.modifiers & Qt.ControlModifier)
+                                                     || (event.modifiers & Qt.MetaModifier))
+                            const extend = Boolean(event.modifiers & Qt.ShiftModifier) && !keepOnly
+                            keyboardKeepSelection = keepOnly
+                            keyboardExtendSelection = extend
+                            keyboardSelectPending = true
+                            if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                                if (count > 0) {
+                                    currentIndex = event.key === Qt.Key_Home ? 0 : count - 1
+                                    positionViewAtIndex(currentIndex, GridView.Contain)
+                                    applyPendingKeyboardSelection()
+                                }
+                                keyboardSelectPending = false
+                                event.accepted = true
+                                return
+                            }
+                            Qt.callLater(function() { galleryStrip.keyboardSelectPending = false })
+                            event.accepted = false
                         } else if ((event.key === Qt.Key_Space || (!root.macOS &&
                                     (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
                             keyboardNavigating = true;
@@ -1205,11 +1250,11 @@ Rectangle {
                                     width: 18
                                     height: 16
                                     radius: 8
-                                    color: galleryDelegate.compareOrdinal === 2 ? Theme.paneSecondaryAccent : Theme.accent
+                                    color: galleryDelegate.compareOrdinal === 2 ? Theme.paneSecondaryAccent : Theme.primaryButton
                                     Text {
                                         anchors.centerIn: parent
                                         text: "#" + galleryDelegate.compareOrdinal
-                                        color: "#FFFFFF"
+                                        color: galleryDelegate.compareOrdinal === 2 ? Theme.paneSecondaryOnAccent : Theme.primaryButtonText
                                         font.family: Theme.monoFont
                                         font.pixelSize: 9
                                         font.weight: Font.DemiBold
@@ -1831,7 +1876,7 @@ Rectangle {
         objectName: "newFolderDialog"
         parent: root
         dialogTitle: qsTr("New folder")
-        description: qsTr("Create a folder in ") + root.controller.currentFolderName
+        description: qsTr("Create a folder in %1").arg(root.controller.currentFolderName)
         initialText: qsTr("New folder")
         acceptText: qsTr("Create")
         onSubmitted: function(text) {

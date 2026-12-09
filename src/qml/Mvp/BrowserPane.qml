@@ -21,6 +21,7 @@ Rectangle {
     property bool sidebarVisible: true
     property bool inspectorVisible: false
     property bool rawInspectorHint: false
+    property bool topToolbarVisible: false
     property real captionButtonsWidth: 0
     property string openFolderShortcutText: ""
     property string navigatorShortcutText: ""
@@ -76,6 +77,7 @@ Rectangle {
         sidebarVisible: root.sidebarVisible
         inspectorVisible: root.inspectorVisible
         rawInspectorHint: root.rawInspectorHint
+        topToolbarVisible: root.topToolbarVisible
         captionButtonsWidth: root.captionButtonsWidth
         openFolderShortcutText: root.openFolderShortcutText
         navigatorShortcutText: root.navigatorShortcutText
@@ -627,7 +629,9 @@ Rectangle {
 
                         ToolTip.visible: subMouse.containsMouse
                         ToolTip.delay: 500
-                        ToolTip.text: subChip.modelData.name + " · " + qsTr("Click to open · ⌥+Click for split pane")
+                        ToolTip.text: subChip.modelData.name + " · " + (Qt.platform.os === "osx"
+                            ? qsTr("Click to open · ⌥+Click for split pane")
+                            : qsTr("Click to open · Alt+Click for split pane"))
 
                         MouseArea {
                             id: subMouse
@@ -896,16 +900,52 @@ Rectangle {
             contactSheet.contentY = Math.max(contactSheet.originY, Math.min(saved, maximum))
         }
         property bool keyboardNavigating: false
+        property bool keyboardSelectPending: false
+        property bool keyboardExtendSelection: false
+        property bool keyboardKeepSelection: false
         readonly property bool keyboardFocusVisible: activeFocus && keyboardNavigating
+        function applyPendingKeyboardSelection() {
+            if (!keyboardSelectPending || !currentItem || !currentItem.fileTile)
+                return
+            const keepOnly = keyboardKeepSelection
+            const extend = keyboardExtendSelection
+            keyboardSelectPending = false
+            keyboardExtendSelection = false
+            keyboardKeepSelection = false
+            positionViewAtIndex(currentIndex, GridView.Contain)
+            if (!keepOnly)
+                root.workspaceController.selectPath(root.paneIndex, currentItem.fileTile.path, extend, false)
+        }
         function isBlankAt(x, y) {
             const item = itemAt(x + contentX, y + contentY)
             return !item || !item.containsThumbnailPoint(x, y)
         }
-        onActiveFocusChanged: keyboardNavigating = activeFocus
+        onActiveFocusChanged: {
+            keyboardNavigating = activeFocus
+            if (!activeFocus)
+                keyboardSelectPending = false
+        }
+        onCurrentItemChanged: applyPendingKeyboardSelection()
         Keys.onPressed: function(event) {
             if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0) {
                 keyboardNavigating = true
                 root.activate()
+                const keepOnly = Boolean((event.modifiers & Qt.ControlModifier) || (event.modifiers & Qt.MetaModifier))
+                const extend = Boolean(event.modifiers & Qt.ShiftModifier) && !keepOnly
+                keyboardKeepSelection = keepOnly
+                keyboardExtendSelection = extend
+                keyboardSelectPending = true
+                if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                    if (count > 0) {
+                        currentIndex = event.key === Qt.Key_Home ? 0 : count - 1
+                        positionViewAtIndex(currentIndex, GridView.Contain)
+                        applyPendingKeyboardSelection()
+                    }
+                    keyboardSelectPending = false
+                    event.accepted = true
+                    return
+                }
+                Qt.callLater(function() { contactSheet.keyboardSelectPending = false })
                 event.accepted = false
             } else if ((event.key === Qt.Key_Space || (Qt.platform.os !== "osx" &&
                         (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {

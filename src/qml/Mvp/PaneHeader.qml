@@ -14,12 +14,13 @@ Rectangle {
     property bool sidebarVisible: true
     property bool inspectorVisible: false
     property bool rawInspectorHint: false
+    property bool topToolbarVisible: false
     property real captionButtonsWidth: 0
     property string openFolderShortcutText: ""
     property string navigatorShortcutText: ""
     property string compareShortcutText: "C"
     readonly property bool multiplePanes: workspaceController.paneCount !== undefined && workspaceController.paneCount > 1
-    readonly property bool unifiedHeaderMode: !multiplePanes
+    readonly property bool unifiedHeaderMode: !multiplePanes && !topToolbarVisible
     readonly property int displayMode: controller ? controller.displayMode : 0
     readonly property int sortMode: controller ? controller.sortMode : 0
     readonly property bool activeDirectoryAvailable: !!controller && controller.currentDirectory.length > 0
@@ -282,7 +283,7 @@ Rectangle {
             height: 18
             radius: 4
             color: root.active
-                   ? (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.accent)
+                   ? (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.primaryButton)
                    : (root.paneIndex === 1 ? Theme.paneSecondarySurface : Theme.softHover)
             Behavior on color { ColorAnimation { duration: Theme.motionFast } }
             Text {
@@ -290,7 +291,7 @@ Rectangle {
                 anchors.centerIn: parent
                 text: "P" + (root.paneIndex + 1)
                 color: root.active
-                       ? "#FFFFFF"
+                       ? (root.paneIndex === 1 ? Theme.paneSecondaryOnAccent : Theme.primaryButtonText)
                        : (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.mutedInk)
                 font.family: Theme.monoFont
                 font.pixelSize: 10
@@ -1102,7 +1103,7 @@ Rectangle {
             id: unifiedControlsRow
             visible: root.unifiedHeaderMode
             anchors.right: parent.right
-            anchors.rightMargin: 10 + root.captionButtonsWidth
+            anchors.rightMargin: 10 + (root.unifiedHeaderMode ? root.captionButtonsWidth : 0)
             anchors.verticalCenter: navigationButtons.verticalCenter
             spacing: 5
 
@@ -1150,8 +1151,8 @@ Rectangle {
                         controlSize: 22
                         renderedIconSize: 14
                         suppressCheckedBackground: true
-                        checkable: true
-                        checked: root.displayMode === 0
+                        toggleSemantic: true
+                        activeState: root.displayMode === 0
                         enabled: root.activeDirectoryAvailable
                         iconSource: root.iconPrefix + "grid.svg"
                         toolTipText: qsTranslate("TopToolbar.ui", "Grid view")
@@ -1163,8 +1164,8 @@ Rectangle {
                         controlSize: 22
                         renderedIconSize: 14
                         suppressCheckedBackground: true
-                        checkable: true
-                        checked: root.displayMode === 1
+                        toggleSemantic: true
+                        activeState: root.displayMode === 1
                         enabled: root.activeDirectoryAvailable
                         iconSource: root.iconPrefix + "list.svg"
                         toolTipText: qsTranslate("TopToolbar.ui", "List view")
@@ -1176,8 +1177,8 @@ Rectangle {
                         controlSize: 22
                         renderedIconSize: 14
                         suppressCheckedBackground: true
-                        checkable: true
-                        checked: root.displayMode === 2
+                        toggleSemantic: true
+                        activeState: root.displayMode === 2
                         enabled: root.activeDirectoryAvailable
                         iconSource: root.iconPrefix + "gallery.svg"
                         toolTipText: qsTranslate("TopToolbar.ui", "Gallery view")
@@ -1210,8 +1211,8 @@ Rectangle {
                     anchors.fill: parent
                     controlSize: 26
                     renderedIconSize: 15
-                    checkable: true
-                    checked: root.inspectorVisible
+                    toggleSemantic: true
+                    activeState: root.inspectorVisible
                     enabled: root.activeDirectoryAvailable
                     iconSource: root.iconPrefix + "info.svg"
                     toolTipText: root.inspectorVisible

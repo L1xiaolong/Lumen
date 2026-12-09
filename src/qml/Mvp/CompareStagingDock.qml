@@ -103,11 +103,11 @@ Rectangle {
                         width: 15
                         height: 15
                         radius: 7.5
-                        color: slotItem.index === 1 ? Theme.paneSecondaryAccent : Theme.accent
+                        color: slotItem.index === 1 ? Theme.paneSecondaryAccent : Theme.primaryButton
                         Text {
                             anchors.centerIn: parent
                             text: String(slotItem.index + 1)
-                            color: "#FFFFFF"
+                            color: slotItem.index === 1 ? Theme.paneSecondaryOnAccent : Theme.primaryButtonText
                             font.family: Theme.monoFont
                             font.pixelSize: 9
                             font.weight: Font.DemiBold

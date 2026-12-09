@@ -4,12 +4,6 @@
 <context>
     <name>AppConfirmDialog</name>
     <message>
-        <location filename="../Mvp/AppConfirmDialog.qml" line="7"/>
-        <location filename="../Mvp/AppConfirmDialog.qml" line="8"/>
-        <source></source>
-        <translation></translation>
-    </message>
-    <message>
         <location filename="../Mvp/AppConfirmDialog.qml" line="9"/>
         <source>Confirm</source>
         <translation>确认</translation>
@@ -50,12 +44,6 @@
 </context>
 <context>
     <name>AppTextInputDialog</name>
-    <message>
-        <location filename="../Mvp/AppTextInputDialog.qml" line="9"/>
-        <location filename="../Mvp/AppTextInputDialog.qml" line="10"/>
-        <source></source>
-        <translation></translation>
-    </message>
     <message>
         <location filename="../Mvp/AppTextInputDialog.qml" line="12"/>
         <source>Save</source>
@@ -124,7 +112,9 @@
     </message>
     <message numerus="yes">
         <source>Undid %1 for %n item(s)</source>
-        <translation><numerusform>已撤销「%1」，共 %n 项</numerusform></translation>
+        <translation>
+            <numerusform>已撤销「%1」，共 %n 项</numerusform>
+        </translation>
     </message>
     <message>
         <source>%1 · %2 could not be undone · %3</source>
@@ -218,12 +208,12 @@
     <message>
         <location filename="../browse_controller.cpp" line="764"/>
         <source>Network drive (%1:)</source>
-        <translation type="unfinished">网络驱动器 (%1:)</translation>
+        <translation>网络驱动器 (%1:)</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="765"/>
         <source>Local disk (%1:)</source>
-        <translation type="unfinished">本地磁盘 (%1:)</translation>
+        <translation>本地磁盘 (%1:)</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1187"/>
@@ -251,68 +241,68 @@
         <location filename="../browse_controller.cpp" line="1462"/>
         <location filename="../browse_controller.cpp" line="1487"/>
         <source>Select an image to export.</source>
-        <translation type="unfinished">请选择要导出的图片。</translation>
+        <translation>请选择要导出的图片。</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1470"/>
         <source>Export %1 images</source>
-        <translation type="unfinished">导出 %1 张图片</translation>
+        <translation>导出 %1 张图片</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1470"/>
         <source>Save Image As</source>
-        <translation type="unfinished">另存图片</translation>
+        <translation>另存图片</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1471"/>
         <source>Export</source>
-        <translation type="unfinished">导出</translation>
+        <translation>导出</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1477"/>
         <source>Could not open the system export dialog.</source>
-        <translation type="unfinished">无法打开系统导出窗口。</translation>
+        <translation>无法打开系统导出窗口。</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1488"/>
         <source>This export format is unavailable.</source>
-        <translation type="unfinished">当前无法使用此导出格式。</translation>
+        <translation>当前无法使用此导出格式。</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1493"/>
         <source>Choose a local export folder.</source>
-        <translation type="unfinished">请选择本地文件夹作为导出位置。</translation>
+        <translation>请选择本地文件夹作为导出位置。</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1509"/>
         <source>Exporting %1 images…</source>
-        <translation type="unfinished">正在导出 %1 张图片…</translation>
+        <translation>正在导出 %1 张图片…</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1510"/>
         <source>Saving %1…</source>
-        <translation type="unfinished">正在保存 %1…</translation>
+        <translation>正在保存 %1…</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1531"/>
         <source>%1 saved, %2 failed</source>
-        <translation type="unfinished">已保存 %1 张，失败 %2 张</translation>
+        <translation>已保存 %1 张，失败 %2 张</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1533"/>
         <source>Saved %1</source>
-        <translation type="unfinished">已保存 %1</translation>
+        <translation>已保存 %1</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1535"/>
         <source>Could not save image</source>
-        <translation type="unfinished">无法保存图片</translation>
+        <translation>无法保存图片</translation>
     </message>
     <message>
         <location filename="../browse_controller.cpp" line="1712"/>
         <source>Opening the network folder timed out after 10 seconds: %1
 Returned to the previous folder.</source>
-        <translation type="unfinished">打开网络文件夹超过 10 秒：%1
+        <translation>打开网络文件夹超过 10 秒：%1
 已返回上一次正常打开的文件夹。</translation>
     </message>
     <message>
@@ -371,6 +361,10 @@ Returned to the previous folder.</source>
         <location filename="../browse_controller.cpp" line="1203"/>
         <source>The clipboard does not contain files</source>
         <translation>剪贴板中没有文件</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
     </message>
 </context>
 <context>
@@ -600,6 +594,10 @@ Returned to the previous folder.</source>
         <source>Close inspector</source>
         <translation>关闭检查器</translation>
     </message>
+    <message>
+        <source>Create a folder in %1</source>
+        <translation>在 %1 中新建文件夹</translation>
+    </message>
 </context>
 <context>
     <name>BrowseWorkspaceController</name>
@@ -690,7 +688,7 @@ Returned to the previous folder.</source>
     <message>
         <location filename="../Mvp/PaneHeader.qml" line="545"/>
         <source>No subfolders</source>
-        <translation type="unfinished">没有子文件夹</translation>
+        <translation>没有子文件夹</translation>
     </message>
     <message>
         <location filename="../Mvp/PaneHeader.qml" line="733"/>
@@ -862,6 +860,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Projects</source>
         <translation>项目</translation>
+    </message>
+    <message>
+        <source>Click to open · Alt+Click for split pane</source>
+        <translation>点击打开 · Alt+点击在分屏中打开</translation>
     </message>
 </context>
 <context>
@@ -1170,11 +1172,6 @@ Choose another folder or drop images here</source>
         <translation>B · 对比图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="655"/>
-        <source>No EXIF</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <location filename="../ComparePage.qml" line="65"/>
         <location filename="../Pages/ComparePage.qml" line="64"/>
         <source>Move over an image</source>
@@ -1277,6 +1274,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Rotate slot %1</source>
         <translation>旋转槽位 %1</translation>
+    </message>
+    <message>
+        <source>PNG image (*.png)</source>
+        <translation>PNG 图片 (*.png)</translation>
     </message>
 </context>
 <context>
@@ -1496,6 +1497,26 @@ Choose another folder or drop images here</source>
         <source>Clear history…</source>
         <translation>清理历史资料…</translation>
     </message>
+    <message>
+        <source>Debug</source>
+        <translation>调试 (Debug)</translation>
+    </message>
+    <message>
+        <source>Info</source>
+        <translation>信息 (Info)</translation>
+    </message>
+    <message>
+        <source>Warning</source>
+        <translation>警告 (Warning)</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>错误 (Error)</translation>
+    </message>
+    <message>
+        <source>Fatal</source>
+        <translation>严重 (Fatal)</translation>
+    </message>
 </context>
 <context>
     <name>FileOperations</name>
@@ -1704,6 +1725,146 @@ Choose another folder or drop images here</source>
         <source>Image processing failed. Reopen the image and try again.</source>
         <translation>图片处理失败，请重新打开图片后重试。</translation>
     </message>
+    <message>
+        <source>A parameter file or restore backup with that name already exists. Use another name.</source>
+        <translation>同名参数文件或恢复备份已存在，请使用其他名称。</translation>
+    </message>
+    <message>
+        <source>An item with that name already exists. Use another name.</source>
+        <translation>已存在同名项目，请使用其他名称。</translation>
+    </message>
+    <message>
+        <source>Cannot copy or move a folder inside itself: %1</source>
+        <translation>无法将文件夹复制或移动到自身内部：%1</translation>
+    </message>
+    <message>
+        <source>Cannot read a complete RAW/YUV frame with these parameters. Check the file and layout parameters.</source>
+        <translation>按当前参数无法读取完整的 RAW/YUV 图像帧，请检查文件与格式参数。</translation>
+    </message>
+    <message>
+        <source>Could not copy file: %1. Choose another destination and try again.</source>
+        <translation>无法复制文件：%1。请选择其他目标位置并重试。</translation>
+    </message>
+    <message>
+        <source>Could not create folder: %1. Choose another destination and try again.</source>
+        <translation>无法创建文件夹：%1。请选择其他目标位置并重试。</translation>
+    </message>
+    <message>
+        <source>Could not preserve image metadata.</source>
+        <translation>无法保留图片元数据。</translation>
+    </message>
+    <message>
+        <source>Could not preserve image metadata: %1</source>
+        <translation>无法保留图片元数据：%1</translation>
+    </message>
+    <message>
+        <source>Could not rename the item. Use another name and try again.</source>
+        <translation>无法重命名该项目，请使用其他名称重试。</translation>
+    </message>
+    <message>
+        <source>Enter a name.</source>
+        <translation>请输入名称。</translation>
+    </message>
+    <message>
+        <source>Exiv2 could not open the source metadata.</source>
+        <translation>Exiv2 无法打开源图片元数据。</translation>
+    </message>
+    <message>
+        <source>Exiv2 could not open the transformed image.</source>
+        <translation>Exiv2 无法打开处理后的图片。</translation>
+    </message>
+    <message>
+        <source>Exiv2 could not return the transformed image data.</source>
+        <translation>Exiv2 无法写回处理后的图片数据。</translation>
+    </message>
+    <message>
+        <source>Invalid RAW/YUV layout. Check the parameters and try again.</source>
+        <translation>RAW/YUV 格式参数无效，请检查后重试。</translation>
+    </message>
+    <message>
+        <source>Rename cannot move a file to another folder. Enter only a filename.</source>
+        <translation>重命名不能将文件移动到其他目录，请仅输入文件名。</translation>
+    </message>
+    <message>
+        <source>Source no longer exists: %1</source>
+        <translation>源文件已不存在：%1</translation>
+    </message>
+    <message>
+        <source>Symbolic links are not copied: %1</source>
+        <translation>不会复制符号链接：%1</translation>
+    </message>
+    <message>
+        <source>The current folder is not writable. Choose another destination.</source>
+        <translation>当前文件夹不可写入，请选择其他目标位置。</translation>
+    </message>
+    <message>
+        <source>The filename contains an invalid character. Remove reserved punctuation and control characters.</source>
+        <translation>文件名包含无效字符，请移除保留符号和控制字符。</translation>
+    </message>
+    <message>
+        <source>The filename is empty or reserved. Enter another name.</source>
+        <translation>文件名为空或属于系统保留名称，请输入其他名称。</translation>
+    </message>
+    <message>
+        <source>The filename is reserved on Windows. Use another name.</source>
+        <translation>该文件名在 Windows 中为保留名称，请使用其他名称。</translation>
+    </message>
+    <message>
+        <source>The filename is too long or ends with a dot or space. Shorten it and remove trailing dots and spaces.</source>
+        <translation>文件名过长或以句点/空格结尾，请缩短并移除末尾句点或空格。</translation>
+    </message>
+    <message>
+        <source>The moved item has changed or is no longer available.</source>
+        <translation>已移动的项目发生变化或不再可用。</translation>
+    </message>
+    <message>
+        <source>The name contains unsupported characters. Use another name and try again.</source>
+        <translation>名称包含不支持的字符，请使用其他名称重试。</translation>
+    </message>
+    <message>
+        <source>The requested image exceeds the 250-megapixel safety limit.</source>
+        <translation>目标图片尺寸超过 2.5 亿像素安全限制。</translation>
+    </message>
+    <message>
+        <source>The sidecar rename failed and the image filename could not be restored</source>
+        <translation>关联附属文件重命名失败，且无法恢复原图片文件名</translation>
+    </message>
+    <message>
+        <source>The sidecar rename failed; the image filename was restored</source>
+        <translation>关联附属文件重命名失败，已恢复原图片文件名</translation>
+    </message>
+    <message>
+        <source>The source item no longer exists. Refresh the folder and select it again.</source>
+        <translation>源项目已不存在，请刷新文件夹后重新选择。</translation>
+    </message>
+    <message>
+        <source>The transformed image is too large to save.</source>
+        <translation>处理后的图片体积过大，无法保存。</translation>
+    </message>
+    <message>
+        <source>Unable to create the original backup. Choose another location and try again.</source>
+        <translation>无法创建原图备份，请选择其他位置重试。</translation>
+    </message>
+    <message>
+        <source>Unable to read a complete RAW/YUV frame. Check the file and layout parameters.</source>
+        <translation>无法读取完整的 RAW/YUV 帧，请检查文件与布局参数。</translation>
+    </message>
+    <message>
+        <source>Unable to read the complete source file. Check that the file is complete and try again.</source>
+        <translation>无法读取完整源文件，请确认文件未损坏后重试。</translation>
+    </message>
+    <message>
+        <source>Unable to save restore information. Choose another location and try again.</source>
+        <translation>无法保存恢复信息，请选择其他位置重试。</translation>
+    </message>
+    <message>
+        <source>Unsupported filesystem item: %1</source>
+        <translation>不支持的文件系统项目：%1</translation>
+    </message>
+    <message>
+        <source>Width and height must be greater than zero.</source>
+        <translation>宽度和高度必须大于 0。</translation>
+    </message>
 </context>
 <context>
     <name>FolderNavigator</name>
@@ -1910,13 +2071,29 @@ Choose another folder or drop images here</source>
         <source>Remove from Projects</source>
         <translation>从项目列表移除</translation>
     </message>
+    <message>
+        <source>Open in split pane (Alt+Click)</source>
+        <translation>在分屏中打开 (Alt+点击)</translation>
+    </message>
 </context>
 <context>
     <name>FullScreenPage</name>
-    <message><source>Up</source><translation>↑</translation></message>
-    <message><source>Down</source><translation>↓</translation></message>
-    <message><source>Save frames…</source><translation>保存各帧…</translation></message>
-    <message><source>Set RAW/YUV parameters</source><translation>设置 RAW/YUV 参数</translation></message>
+    <message>
+        <source>Up</source>
+        <translation>↑</translation>
+    </message>
+    <message>
+        <source>Down</source>
+        <translation>↓</translation>
+    </message>
+    <message>
+        <source>Save frames…</source>
+        <translation>保存各帧…</translation>
+    </message>
+    <message>
+        <source>Set RAW/YUV parameters</source>
+        <translation>设置 RAW/YUV 参数</translation>
+    </message>
     <message>
         <source>Previous frame</source>
         <translation>上一帧</translation>
@@ -2099,10 +2276,29 @@ Choose another folder or drop images here</source>
         <source>Loading %1…</source>
         <translation>正在加载 %1…</translation>
     </message>
+    <message>
+        <source>Exit</source>
+        <translation>退出</translation>
+    </message>
+    <message>
+        <source>Exit full screen</source>
+        <translation>退出全屏</translation>
+    </message>
+    <message>
+        <source>Previous image</source>
+        <translation>上一张图片</translation>
+    </message>
+    <message>
+        <source>Next image</source>
+        <translation>下一张图片</translation>
+    </message>
 </context>
 <context>
     <name>ImageExportDialog</name>
-    <message><source>Save %1 frames</source><translation>保存 %1 帧</translation></message>
+    <message>
+        <source>Save %1 frames</source>
+        <translation>保存 %1 帧</translation>
+    </message>
     <message>
         <location filename="../Mvp/ImageExportDialog.qml" line="108"/>
         <source>Save Image As</source>
@@ -2806,6 +3002,314 @@ Choose another folder or drop images here</source>
         <source>Warnings</source>
         <translation>警告</translation>
     </message>
+    <message>
+        <source>Active dimensions</source>
+        <translation>有效区域尺寸</translation>
+    </message>
+    <message>
+        <source>Active origin</source>
+        <translation>有效区域起点</translation>
+    </message>
+    <message>
+        <source>Alpha bit depth</source>
+        <translation>Alpha 位深</translation>
+    </message>
+    <message>
+        <source>Alpha exponent bits</source>
+        <translation>Alpha 指数位数</translation>
+    </message>
+    <message>
+        <source>Alternate HDR headroom (log₂)</source>
+        <translation>备选 HDR 余量 (log₂)</translation>
+    </message>
+    <message>
+        <source>Alternate image</source>
+        <translation>备选图像</translation>
+    </message>
+    <message>
+        <source>Alternate offset</source>
+        <translation>备选偏移</translation>
+    </message>
+    <message>
+        <source>Animation loop count</source>
+        <translation>动画循环次数</translation>
+    </message>
+    <message>
+        <source>Animation time base</source>
+        <translation>动画时间基准</translation>
+    </message>
+    <message>
+        <source>Animation time codes</source>
+        <translation>动画时间码</translation>
+    </message>
+    <message>
+        <source>As-shot white balance</source>
+        <translation>拍摄白平衡</translation>
+    </message>
+    <message>
+        <source>Baseline HDR headroom (log₂)</source>
+        <translation>基准 HDR 余量 (log₂)</translation>
+    </message>
+    <message>
+        <source>Baseline image</source>
+        <translation>基准图像</translation>
+    </message>
+    <message>
+        <source>Baseline offset</source>
+        <translation>基准偏移</translation>
+    </message>
+    <message>
+        <source>Blue primary</source>
+        <translation>蓝色原色</translation>
+    </message>
+    <message>
+        <source>CFA colors</source>
+        <translation>CFA 通道颜色</translation>
+    </message>
+    <message>
+        <source>CFA pattern</source>
+        <translation>CFA 排列模式</translation>
+    </message>
+    <message>
+        <source>Camera maker notes</source>
+        <translation>相机厂商注释</translation>
+    </message>
+    <message>
+        <source>Channel black offsets</source>
+        <translation>通道黑电平偏移</translation>
+    </message>
+    <message>
+        <source>Color channels</source>
+        <translation>颜色通道数</translation>
+    </message>
+    <message>
+        <source>Color space</source>
+        <translation>色彩空间</translation>
+    </message>
+    <message>
+        <source>DNG calibration</source>
+        <translation>DNG 校准</translation>
+    </message>
+    <message>
+        <source>DNG version</source>
+        <translation>DNG 版本</translation>
+    </message>
+    <message>
+        <source>Daylight white balance</source>
+        <translation>日光白平衡</translation>
+    </message>
+    <message>
+        <source>EXIF tags</source>
+        <translation>EXIF 标签</translation>
+    </message>
+    <message>
+        <source>Embedded ICC size</source>
+        <translation>内嵌 ICC 大小</translation>
+    </message>
+    <message>
+        <source>Encoded dimensions</source>
+        <translation>编码尺寸</translation>
+    </message>
+    <message>
+        <source>Exponent bits</source>
+        <translation>指数位数</translation>
+    </message>
+    <message>
+        <source>Extra channels</source>
+        <translation>附加通道</translation>
+    </message>
+    <message>
+        <source>File flags</source>
+        <translation>文件标志</translation>
+    </message>
+    <message>
+        <source>File format version</source>
+        <translation>文件格式版本</translation>
+    </message>
+    <message>
+        <source>Gain map JPEG components</source>
+        <translation>增益图 JPEG 分量</translation>
+    </message>
+    <message>
+        <source>Gain map application color space</source>
+        <translation>增益图应用色彩空间</translation>
+    </message>
+    <message>
+        <source>Gain map dimensions</source>
+        <translation>增益图尺寸</translation>
+    </message>
+    <message>
+        <source>Gain map encoded size</source>
+        <translation>增益图编码大小</translation>
+    </message>
+    <message>
+        <source>Gain map file offset</source>
+        <translation>增益图文件偏移</translation>
+    </message>
+    <message>
+        <source>Gain map flags</source>
+        <translation>增益图标志</translation>
+    </message>
+    <message>
+        <source>Gain map gamma</source>
+        <translation>增益图 Gamma</translation>
+    </message>
+    <message>
+        <source>Gain map maximum (log₂)</source>
+        <translation>增益图最大值 (log₂)</translation>
+    </message>
+    <message>
+        <source>Gain map metadata channels</source>
+        <translation>增益图元数据通道</translation>
+    </message>
+    <message>
+        <source>Gain map minimum (log₂)</source>
+        <translation>增益图最小值 (log₂)</translation>
+    </message>
+    <message>
+        <source>Gamma</source>
+        <translation>Gamma</translation>
+    </message>
+    <message>
+        <source>Green primary</source>
+        <translation>绿色原色</translation>
+    </message>
+    <message>
+        <source>HDR gain map (ISO 21496-1)</source>
+        <translation>HDR 增益图 (ISO 21496-1)</translation>
+    </message>
+    <message>
+        <source>ICC representation size</source>
+        <translation>ICC 描述大小</translation>
+    </message>
+    <message>
+        <source>IPTC tags</source>
+        <translation>IPTC 标签</translation>
+    </message>
+    <message>
+        <source>Intensity target</source>
+        <translation>目标亮度</translation>
+    </message>
+    <message>
+        <source>Intrinsic dimensions</source>
+        <translation>固有尺寸</translation>
+    </message>
+    <message>
+        <source>JPEG XL codestream</source>
+        <translation>JPEG XL 码流</translation>
+    </message>
+    <message>
+        <source>JPEG XL container boxes</source>
+        <translation>JPEG XL 容器盒</translation>
+    </message>
+    <message>
+        <source>JPEG XL encoded color</source>
+        <translation>JPEG XL 编码色彩</translation>
+    </message>
+    <message>
+        <source>JPEG XL extra channels</source>
+        <translation>JPEG XL 附加通道</translation>
+    </message>
+    <message>
+        <source>Linear below</source>
+        <translation>线性阈值下限</translation>
+    </message>
+    <message>
+        <source>Minimum luminance</source>
+        <translation>最小亮度</translation>
+    </message>
+    <message>
+        <source>Minimum reader version</source>
+        <translation>最低读取器版本</translation>
+    </message>
+    <message>
+        <source>OpenEXR channels</source>
+        <translation>OpenEXR 通道</translation>
+    </message>
+    <message>
+        <source>OpenEXR container</source>
+        <translation>OpenEXR 容器</translation>
+    </message>
+    <message>
+        <source>OpenEXR header</source>
+        <translation>OpenEXR 文件头</translation>
+    </message>
+    <message>
+        <source>Original profile used</source>
+        <translation>使用原始配置文件</translation>
+    </message>
+    <message>
+        <source>Part count</source>
+        <translation>分块数量</translation>
+    </message>
+    <message>
+        <source>Pixel aspect ratio</source>
+        <translation>像素宽高比</translation>
+    </message>
+    <message>
+        <source>Preview dimensions</source>
+        <translation>预览尺寸</translation>
+    </message>
+    <message>
+        <source>RAW image count</source>
+        <translation>RAW 图像数量</translation>
+    </message>
+    <message>
+        <source>RAW sensor</source>
+        <translation>RAW 传感器</translation>
+    </message>
+    <message>
+        <source>Red primary</source>
+        <translation>红色原色</translation>
+    </message>
+    <message>
+        <source>Relative to peak luminance</source>
+        <translation>相对峰值亮度</translation>
+    </message>
+    <message>
+        <source>Saturation level</source>
+        <translation>饱和电平</translation>
+    </message>
+    <message>
+        <source>Sensor bit depth</source>
+        <translation>传感器位深</translation>
+    </message>
+    <message>
+        <source>Sensor colors</source>
+        <translation>传感器颜色</translation>
+    </message>
+    <message>
+        <source>Sensor dimensions</source>
+        <translation>传感器尺寸</translation>
+    </message>
+    <message>
+        <source>Sensor row stride</source>
+        <translation>传感器行步长</translation>
+    </message>
+    <message>
+        <source>Storage</source>
+        <translation>存储方式</translation>
+    </message>
+    <message>
+        <source>The embedded ISO 21496-1 gain map or its metadata could not be read.</source>
+        <translation>无法读取内嵌的 ISO 21496-1 增益图或其元数据。</translation>
+    </message>
+    <message>
+        <source>This ISO 21496-1 gain map requires a newer metadata reader.</source>
+        <translation>此 ISO 21496-1 增益图需要更新版本的元数据读取器。</translation>
+    </message>
+    <message>
+        <source>White point</source>
+        <translation>白点</translation>
+    </message>
+    <message>
+        <source>Writer version</source>
+        <translation>写入器版本</translation>
+    </message>
+    <message>
+        <source>XMP tags</source>
+        <translation>XMP 标签</translation>
+    </message>
 </context>
 <context>
     <name>ImagePropertiesContent</name>
@@ -3144,38 +3648,38 @@ Choose another folder or drop images here</source>
     <message>
         <location filename="../panorama_canvas.cpp" line="554"/>
         <source>This JPEG needs more memory to open in 360°. Convert it to a single-scan JPEG.</source>
-        <translation type="unfinished">打开此 JPEG 的 360° 视图需要更多内存。请将其转换为单扫描 JPEG。</translation>
+        <translation>打开此 JPEG 的 360° 视图需要更多内存。请将其转换为单扫描 JPEG。</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="555"/>
         <source>Could not load the panorama.</source>
-        <translation type="unfinished">无法加载全景图。</translation>
+        <translation>无法加载全景图。</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="557"/>
         <source>Preparing full detail…</source>
-        <translation type="unfinished">正在生成高清瓦片…</translation>
+        <translation>正在生成高清瓦片…</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="590"/>
         <source>Preview only · Full detail unavailable</source>
-        <translation type="unfinished">当前为预览，高清瓦片不可用</translation>
+        <translation>当前为预览，高清瓦片不可用</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="797"/>
         <location filename="../panorama_canvas.cpp" line="806"/>
         <source>Pixel unavailable</source>
-        <translation type="unfinished">像素值不可用</translation>
+        <translation>像素值不可用</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="806"/>
         <source>Reading pixel…</source>
-        <translation type="unfinished">正在读取像素…</translation>
+        <translation>正在读取像素…</translation>
     </message>
     <message>
         <location filename="../panorama_canvas.cpp" line="985"/>
         <source>The graphics device could not display this panorama.</source>
-        <translation type="unfinished">图形设备无法显示这张全景图。</translation>
+        <translation>图形设备无法显示这张全景图。</translation>
     </message>
 </context>
 <context>
@@ -3591,57 +4095,57 @@ Choose another folder or drop images here</source>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="135"/>
         <source>Unable to load preset: %1. Select another preset and try again.</source>
-        <translation type="unfinished">无法加载预设 %1，请选择其他预设后重试。</translation>
+        <translation>无法加载预设 %1，请选择其他预设后重试。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="147"/>
         <source>Enter a preset name.</source>
-        <translation type="unfinished">请输入预设名称。</translation>
+        <translation>请输入预设名称。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="149"/>
         <source>The parameters are incomplete or invalid. Check them and try again.</source>
-        <translation type="unfinished">参数不完整或无效，请检查后重试。</translation>
+        <translation>参数不完整或无效，请检查后重试。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="158"/>
         <source>Preset saved: %1</source>
-        <translation type="unfinished">已保存预设：%1</translation>
+        <translation>已保存预设：%1</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="163"/>
         <source>Select a saved preset.</source>
-        <translation type="unfinished">请选择已保存的预设。</translation>
+        <translation>请选择已保存的预设。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="166"/>
         <source>Unable to delete preset: %1. Try again.</source>
-        <translation type="unfinished">无法删除预设 %1，请重试。</translation>
+        <translation>无法删除预设 %1，请重试。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="171"/>
         <source>Preset deleted: %1</source>
-        <translation type="unfinished">已删除预设：%1</translation>
+        <translation>已删除预设：%1</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="177"/>
         <source>No RAW/YUV file is selected.</source>
-        <translation type="unfinished">未选择 RAW/YUV 文件。</translation>
+        <translation>未选择 RAW/YUV 文件。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="181"/>
         <source>The parameters do not describe one complete frame.</source>
-        <translation type="unfinished">这些参数无法描述一个完整帧。</translation>
+        <translation>这些参数无法描述一个完整帧。</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="194"/>
         <source>Parameters applied to %1 %2 file(s) in this folder</source>
-        <translation type="unfinished">已将参数应用到此文件夹中的 %1 个 %2 文件</translation>
+        <translation>已将参数应用到此文件夹中的 %1 个 %2 文件</translation>
     </message>
     <message>
         <location filename="../raw_parameters_controller.cpp" line="255"/>
         <source>RAW/YUV parameters do not describe one complete frame</source>
-        <translation type="unfinished">RAW/YUV 参数无法描述一个完整帧</translation>
+        <translation>RAW/YUV 参数无法描述一个完整帧</translation>
     </message>
 </context>
 <context>
@@ -4462,6 +4966,34 @@ Choose another folder or drop images here</source>
         <source>Version %1 was downloaded. Open the installer to finish updating.</source>
         <translation>已下载版本 %1。打开安装包以完成更新。</translation>
     </message>
+    <message>
+        <source>Color management</source>
+        <translation>色彩管理</translation>
+    </message>
+    <message>
+        <source>Language, startup, file operations, and updates.</source>
+        <translation>语言、启动、文件操作与软件更新。</translation>
+    </message>
+    <message>
+        <source>Reset</source>
+        <translation>重置</translation>
+    </message>
+    <message>
+        <source>Reset shortcut: %1</source>
+        <translation>重置快捷键：%1</translation>
+    </message>
+    <message>
+        <source>Shortcut reset to default.</source>
+        <translation>已恢复默认快捷键。</translation>
+    </message>
+    <message>
+        <source>Theme, canvas background, color management, and image presentation.</source>
+        <translation>界面主题、画布背景、色彩管理与图片呈现。</translation>
+    </message>
+    <message>
+        <source>Updating requires your confirmation.</source>
+        <translation>安装更新前会先征得您的确认。</translation>
+    </message>
 </context>
 <context>
     <name>SortMenu</name>
@@ -4520,6 +5052,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Add to compare queue</source>
         <translation>加入对比队列</translation>
+    </message>
+    <message>
+        <source>%1 bit</source>
+        <translation>%1 位</translation>
     </message>
 </context>
 <context>
@@ -4851,6 +5387,18 @@ Choose another folder or drop images here</source>
         <source>Could not save the installer. Details: %1</source>
         <translation>无法保存安装包。详细信息：%1</translation>
     </message>
+    <message>
+        <source>An update is already in progress.</source>
+        <translation>已有更新正在进行中。</translation>
+    </message>
+    <message>
+        <source>The update did not finish. Try again.</source>
+        <translation>更新未完成，请重试。</translation>
+    </message>
+    <message>
+        <source>The update feed does not match this release. Check for updates again.</source>
+        <translation>更新源与当前版本不匹配，请重新检查更新。</translation>
+    </message>
 </context>
 <context>
     <name>WindowCaptionButtons</name>
@@ -4877,24 +5425,105 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>mvpview::FullScreenController</name>
-    <message><source>No frame sequence is available to save.</source><translation>没有可保存的多帧图像。</translation></message>
-    <message><source>Save %1 frames</source><translation>保存 %1 帧</translation></message>
-    <message><source>Save</source><translation>保存</translation></message>
-    <message><source>Could not open the system export dialog.</source><translation>无法打开系统保存对话框。</translation></message>
-    <message><source>This export format is unavailable.</source><translation>此导出格式不可用。</translation></message>
-    <message><source>Choose a local export folder.</source><translation>请选择本地导出目录。</translation></message>
-    <message><source>%1 saved, %2 failed</source><translation>已保存 %1 帧，%2 帧失败</translation></message>
+    <message>
+        <source>No frame sequence is available to save.</source>
+        <translation>没有可保存的多帧图像。</translation>
+    </message>
+    <message>
+        <source>Save %1 frames</source>
+        <translation>保存 %1 帧</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Could not open the system export dialog.</source>
+        <translation>无法打开系统保存对话框。</translation>
+    </message>
+    <message>
+        <source>This export format is unavailable.</source>
+        <translation>此导出格式不可用。</translation>
+    </message>
+    <message>
+        <source>Choose a local export folder.</source>
+        <translation>请选择本地导出目录。</translation>
+    </message>
+    <message>
+        <source>%1 saved, %2 failed</source>
+        <translation>已保存 %1 帧，%2 帧失败</translation>
+    </message>
 </context>
 <context>
     <name>ImageExport</name>
-    <message><source>Format</source><translation>格式</translation></message>
-    <message><source>Original %1 (.%2)</source><translation>原始 %1（.%2）</translation></message>
-    <message><source>Choose another name to avoid replacing the destination's RAW/YUV parameters.</source><translation>目标已有 RAW/YUV 参数文件，请选择其他文件名。</translation></message>
-    <message><source>Could not copy the complete RAW/YUV file.</source><translation>无法复制完整的 RAW/YUV 文件。</translation></message>
-    <message><source>Could not save the RAW/YUV parameters.</source><translation>无法保存 RAW/YUV 参数。</translation></message>
-    <message><source>Could not read the RAW/YUV frames.</source><translation>无法读取 RAW/YUV 帧。</translation></message>
-    <message><source>Could not copy a complete RAW/YUV frame.</source><translation>无法复制完整的 RAW/YUV 帧。</translation></message>
-    <message><source>Could not decode the requested image frame.</source><translation>无法解码指定图像帧。</translation></message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Original %1 (.%2)</source>
+        <translation>原始 %1（.%2）</translation>
+    </message>
+    <message>
+        <source>Choose another name to avoid replacing the destination's RAW/YUV parameters.</source>
+        <translation>目标已有 RAW/YUV 参数文件，请选择其他文件名。</translation>
+    </message>
+    <message>
+        <source>Could not copy the complete RAW/YUV file.</source>
+        <translation>无法复制完整的 RAW/YUV 文件。</translation>
+    </message>
+    <message>
+        <source>Could not save the RAW/YUV parameters.</source>
+        <translation>无法保存 RAW/YUV 参数。</translation>
+    </message>
+    <message>
+        <source>Could not read the RAW/YUV frames.</source>
+        <translation>无法读取 RAW/YUV 帧。</translation>
+    </message>
+    <message>
+        <source>Could not copy a complete RAW/YUV frame.</source>
+        <translation>无法复制完整的 RAW/YUV 帧。</translation>
+    </message>
+    <message>
+        <source>Could not decode the requested image frame.</source>
+        <translation>无法解码指定图像帧。</translation>
+    </message>
+    <message>
+        <source>Choose a different name to keep the original image.</source>
+        <translation>请使用其他文件名以保留原图。</translation>
+    </message>
+    <message>
+        <source>Choose a local file to save to.</source>
+        <translation>请选择本地文件路径进行保存。</translation>
+    </message>
+    <message>
+        <source>Choose a regular file as the destination.</source>
+        <translation>请选择常规文件作为保存目标。</translation>
+    </message>
+    <message>
+        <source>Could not export the image.</source>
+        <translation>无法导出图片。</translation>
+    </message>
+    <message>
+        <source>Could not prepare pixels for export.</source>
+        <translation>无法准备用于导出的像素数据。</translation>
+    </message>
+    <message>
+        <source>Full-resolution pixels are unavailable.</source>
+        <translation>无法获取全分辨率像素数据。</translation>
+    </message>
+    <message>
+        <source>The destination already exists. Choose another name or confirm replacement.</source>
+        <translation>目标文件已存在，请更改名称或确认覆盖。</translation>
+    </message>
+    <message>
+        <source>This export format is unavailable.</source>
+        <translation>当前无法使用此导出格式。</translation>
+    </message>
+    <message>
+        <source>Use the .%1 extension for the selected format.</source>
+        <translation>所选格式请使用 .%1 扩展名。</translation>
+    </message>
 </context>
 <context>
     <name>CompareStagingDock</name>
@@ -4929,6 +5558,377 @@ Choose another folder or drop images here</source>
     <message>
         <source>Select 1 more</source>
         <translation>再选 1 张即可对比</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::AppSettings</name>
+    <message>
+        <source>The application cannot be closed automatically.</source>
+        <translation>无法自动关闭应用。</translation>
+    </message>
+    <message>
+        <source>The application settings could not be cleared.</source>
+        <translation>无法清除应用设置。</translation>
+    </message>
+    <message>
+        <source>Some local application data could not be removed: %1</source>
+        <translation>部分本地应用数据无法删除：%1</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::BrowseController</name>
+    <message>
+        <source>Undoing %1…</source>
+        <translation>正在撤销「%1」…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Undid %1 for %n item(s)</source>
+        <translation>
+            <numerusform>已撤销「%1」，共 %n 项</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>%1 · %2 could not be undone · %3</source>
+        <translation>%1 · %2 项无法撤销 · %3</translation>
+    </message>
+    <message>
+        <source>Could not undo %1</source>
+        <translation>无法撤销「%1」</translation>
+    </message>
+    <message>
+        <source>The operation could not be undone.</source>
+        <translation>无法撤销此操作。</translation>
+    </message>
+    <message>
+        <source>Image edit</source>
+        <translation>图像编辑</translation>
+    </message>
+    <message>
+        <source>Rename</source>
+        <translation>重命名</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>移动</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>新建文件夹</translation>
+    </message>
+    <message>
+        <source>Move to Trash</source>
+        <translation>移到废纸篓</translation>
+    </message>
+    <message>
+        <source>macOS denied access to %1.</source>
+        <translation>macOS 拒绝访问 %1。</translation>
+    </message>
+    <message>
+        <source>Opening %1…</source>
+        <translation>正在打开 %1…</translation>
+    </message>
+    <message>
+        <source>Connecting to network folder…</source>
+        <translation>正在连接网络文件夹…</translation>
+    </message>
+    <message>
+        <source>Network folder is unavailable: %1</source>
+        <translation>网络文件夹不可用：%1</translation>
+    </message>
+    <message>
+        <source>%1 %2 item(s) to the clipboard</source>
+        <translation>已%1 %2 项到剪贴板</translation>
+    </message>
+    <message>
+        <source>%1 %2 item(s)…</source>
+        <translation>%1 %2 项…</translation>
+    </message>
+    <message>
+        <source>%1 items · %2 selected</source>
+        <translation>%1 项 · 已选 %2 项</translation>
+    </message>
+    <message>
+        <source>%1 of %2 item(s) could not be moved to Trash</source>
+        <translation>%2 项中有 %1 项无法移入回收站</translation>
+    </message>
+    <message>
+        <source>Choose a folder for this pane</source>
+        <translation>为此窗格选择文件夹</translation>
+    </message>
+    <message>
+        <source>Copied</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Could not open the system file manager</source>
+        <translation>无法打开系统文件管理器</translation>
+    </message>
+    <message>
+        <source>Network drive (%1:)</source>
+        <translation>网络驱动器 (%1:)</translation>
+    </message>
+    <message>
+        <source>Local disk (%1:)</source>
+        <translation>本地磁盘 (%1:)</translation>
+    </message>
+    <message>
+        <source>Cut</source>
+        <translation>剪切</translation>
+    </message>
+    <message>
+        <source>Finished processing %1</source>
+        <translation>已完成处理 %1</translation>
+    </message>
+    <message>
+        <source>Processing %1 images…</source>
+        <translation>正在处理 %1 张图片…</translation>
+    </message>
+    <message>
+        <source>%1 processed, %2 failed</source>
+        <translation>已处理 %1 张，失败 %2 张</translation>
+    </message>
+    <message>
+        <source>Select an image to edit.</source>
+        <translation>请选择要编辑的图片。</translation>
+    </message>
+    <message>
+        <source>Select an image to export.</source>
+        <translation>请选择要导出的图片。</translation>
+    </message>
+    <message>
+        <source>Export %1 images</source>
+        <translation>导出 %1 张图片</translation>
+    </message>
+    <message>
+        <source>Save Image As</source>
+        <translation>另存图片</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Could not open the system export dialog.</source>
+        <translation>无法打开系统导出窗口。</translation>
+    </message>
+    <message>
+        <source>This export format is unavailable.</source>
+        <translation>当前无法使用此导出格式。</translation>
+    </message>
+    <message>
+        <source>Choose a local export folder.</source>
+        <translation>请选择本地文件夹作为导出位置。</translation>
+    </message>
+    <message>
+        <source>Exporting %1 images…</source>
+        <translation>正在导出 %1 张图片…</translation>
+    </message>
+    <message>
+        <source>Saving %1…</source>
+        <translation>正在保存 %1…</translation>
+    </message>
+    <message>
+        <source>%1 saved, %2 failed</source>
+        <translation>已保存 %1 张，失败 %2 张</translation>
+    </message>
+    <message>
+        <source>Saved %1</source>
+        <translation>已保存 %1</translation>
+    </message>
+    <message>
+        <source>Could not save image</source>
+        <translation>无法保存图片</translation>
+    </message>
+    <message>
+        <source>Opening the network folder timed out after 10 seconds: %1
+Returned to the previous folder.</source>
+        <translation>打开网络文件夹超过 10 秒：%1
+已返回上一次正常打开的文件夹。</translation>
+    </message>
+    <message>
+        <source>Folder is hidden, unreadable, or unavailable: %1</source>
+        <translation>文件夹已隐藏、无法读取或不可用：%1</translation>
+    </message>
+    <message>
+        <source>Moved %1 item(s) to Trash</source>
+        <translation>已将 %1 项移入回收站</translation>
+    </message>
+    <message>
+        <source>Processing %1…</source>
+        <translation>正在处理 %1…</translation>
+    </message>
+    <message>
+        <source>Refreshing %1…</source>
+        <translation>正在刷新 %1…</translation>
+    </message>
+    <message>
+        <source>Renamed to %1</source>
+        <translation>已重命名为 %1</translation>
+    </message>
+    <message>
+        <source>Restoring the previous folder…</source>
+        <translation>正在恢复上次的文件夹…</translation>
+    </message>
+    <message>
+        <source>Saved changes to %1</source>
+        <translation>已保存对 %1 的更改</translation>
+    </message>
+    <message>
+        <source>Scanning %1…</source>
+        <translation>正在扫描 %1…</translation>
+    </message>
+    <message>
+        <source>Scanning %1… %2 items</source>
+        <translation>正在扫描 %1… %2 项</translation>
+    </message>
+    <message>
+        <source>Select 2–4 images to compare</source>
+        <translation>选择 2～4 张图片进行对比</translation>
+    </message>
+    <message>
+        <source>The clipboard does not contain files</source>
+        <translation>剪贴板中没有文件</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::PanoramaCanvas</name>
+    <message>
+        <source>This JPEG needs more memory to open in 360°. Convert it to a single-scan JPEG.</source>
+        <translation>打开此 JPEG 的 360° 视图需要更多内存。请将其转换为单扫描 JPEG。</translation>
+    </message>
+    <message>
+        <source>Could not load the panorama.</source>
+        <translation>无法加载全景图。</translation>
+    </message>
+    <message>
+        <source>Preparing full detail…</source>
+        <translation>正在生成高清瓦片…</translation>
+    </message>
+    <message>
+        <source>Preview only · Full detail unavailable</source>
+        <translation>当前为预览，高清瓦片不可用</translation>
+    </message>
+    <message>
+        <source>Pixel unavailable</source>
+        <translation>像素值不可用</translation>
+    </message>
+    <message>
+        <source>Reading pixel…</source>
+        <translation>正在读取像素…</translation>
+    </message>
+    <message>
+        <source>The graphics device could not display this panorama.</source>
+        <translation>图形设备无法显示这张全景图。</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::RawParametersController</name>
+    <message>
+        <source>Unable to load preset: %1. Select another preset and try again.</source>
+        <translation>无法加载预设 %1，请选择其他预设后重试。</translation>
+    </message>
+    <message>
+        <source>Enter a preset name.</source>
+        <translation>请输入预设名称。</translation>
+    </message>
+    <message>
+        <source>The parameters are incomplete or invalid. Check them and try again.</source>
+        <translation>参数不完整或无效，请检查后重试。</translation>
+    </message>
+    <message>
+        <source>Preset saved: %1</source>
+        <translation>已保存预设：%1</translation>
+    </message>
+    <message>
+        <source>Select a saved preset.</source>
+        <translation>请选择已保存的预设。</translation>
+    </message>
+    <message>
+        <source>Unable to delete preset: %1. Try again.</source>
+        <translation>无法删除预设 %1，请重试。</translation>
+    </message>
+    <message>
+        <source>Preset deleted: %1</source>
+        <translation>已删除预设：%1</translation>
+    </message>
+    <message>
+        <source>No RAW/YUV file is selected.</source>
+        <translation>未选择 RAW/YUV 文件。</translation>
+    </message>
+    <message>
+        <source>The parameters do not describe one complete frame.</source>
+        <translation>这些参数无法描述一个完整帧。</translation>
+    </message>
+    <message>
+        <source>Parameters applied to %1 %2 file(s) in this folder</source>
+        <translation>已将参数应用到此文件夹中的 %1 个 %2 文件</translation>
+    </message>
+    <message>
+        <source>RAW/YUV parameters do not describe one complete frame</source>
+        <translation>RAW/YUV 参数无法描述一个完整帧</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::DiagnosticsController</name>
+    <message>
+        <source>Cannot compress diagnostic file.</source>
+        <translation>无法压缩诊断文件。</translation>
+    </message>
+    <message>
+        <source>Cannot create temporary export directory.</source>
+        <translation>无法创建临时导出目录。</translation>
+    </message>
+    <message>
+        <source>Cannot finalize ZIP export.</source>
+        <translation>无法完成 ZIP 归档导出。</translation>
+    </message>
+    <message>
+        <source>Cannot initialize ZIP export.</source>
+        <translation>无法初始化 ZIP 导出。</translation>
+    </message>
+    <message>
+        <source>Cannot initialize local crash database</source>
+        <translation>无法初始化本地崩溃报告数据库</translation>
+    </message>
+    <message>
+        <source>Cannot save ZIP export.</source>
+        <translation>无法保存 ZIP 导出文件。</translation>
+    </message>
+    <message>
+        <source>Cannot write export manifest.</source>
+        <translation>无法写入导出清单。</translation>
+    </message>
+    <message>
+        <source>Cannot write the ZIP file.</source>
+        <translation>无法写入 ZIP 文件。</translation>
+    </message>
+    <message>
+        <source>Choose a local ZIP file.</source>
+        <translation>请选择本地 ZIP 文件路径。</translation>
+    </message>
+    <message>
+        <source>Choose a location outside the diagnostics directory.</source>
+        <translation>请选择诊断目录之外的保存位置。</translation>
+    </message>
+    <message>
+        <source>Crash capture is unavailable in this platform or build</source>
+        <translation>当前平台或构建版本不支持崩溃采集</translation>
+    </message>
+    <message>
+        <source>Crashpad helper failed to initialize</source>
+        <translation>Crashpad 崩溃采集组件初始化失败</translation>
+    </message>
+    <message>
+        <source>Export cancelled.</source>
+        <translation>已取消导出。</translation>
+    </message>
+    <message>
+        <source>Export is running.</source>
+        <translation>诊断导出正在进行中。</translation>
+    </message>
+    <message>
+        <source>Logs: %1 days / %2 MiB. Crash reports: %3 days / %4 reports / %5 MiB. Active sessions are protected.</source>
+        <translation>保留策略：日志 %1 天 / %2 MiB；崩溃报告 %3 天 / %4 份 / %5 MiB。正在运行的会话受保护不会被清理。</translation>
     </message>
 </context>
 </TS>

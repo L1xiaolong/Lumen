@@ -22,7 +22,23 @@ Item {
                                   settingsController.smoothDisplay === undefined)
                                  ? true : settingsController.smoothDisplay
     property string iconPrefix: Theme.iconPrefix
+    readonly property string studioIconPrefix: "qrc:/icons/ui-dark/"
     property string pixelText: qsTr("Move over the image")
+    property bool hasPixelReadout: false
+    property bool chromeRevealed: false
+    property real lastPointerX: -1
+    property real lastPointerY: -1
+    property bool topEdgeActive: false
+    property bool leftEdgeActive: false
+    property bool rightEdgeActive: false
+    readonly property bool popupBlockingChrome:
+        fullScreenContextMenu.visible || propertiesDialog.visible || renameDialog.visible ||
+        trashDialog.visible || (rawDialogLoader.item && rawDialogLoader.item.visible) ||
+        frameExportDialog.blockingPopupVisible
+    readonly property bool chromeVisible:
+        root.visible && !popupBlockingChrome &&
+        (chromeRevealed || topEdgeActive || controlBarHover.hovered ||
+         prevArrowHover.hovered || nextArrowHover.hovered)
     property string inspectedPath: ""
     property bool fileInformationVisible: true
     property bool thumbnailVisible: true
@@ -32,7 +48,10 @@ Item {
     readonly property bool panoramaActive: root.controller.panoramaEnabled
     readonly property int frameIndex: root.controller.frameIndex
     readonly property int frameCount: root.controller.frameCount
-    onFrameIndexChanged: pixelText = qsTr("Move over the image")
+    onFrameIndexChanged: {
+        pixelText = qsTr("Move over the image")
+        hasPixelReadout = false
+    }
     readonly property string imageError: panoramaActive
         ? (panoramaCanvas ? panoramaCanvas.errorText : "") : controller.errorText
     property Item messageParent: root
@@ -93,7 +112,13 @@ Item {
     function open(paths, initialIndex) {
         propertiesDialog.close()
         pixelText = qsTr("Move over the image")
+        hasPixelReadout = false
         inspectedPath = ""
+        chromeRevealed = true
+        topEdgeActive = false
+        leftEdgeActive = false
+        rightEdgeActive = false
+        chromeHideTimer.restart()
         controller.open(paths, initialIndex)
         forceActiveFocus()
     }
@@ -128,12 +153,14 @@ Item {
         function onUndoOperationFinished(message, failed) {
             if (!root.visible) return
             undoNotice.text = message
-            undoNotice.color = failed ? Theme.danger : Theme.graphiteInk
+            undoNotice.color = failed ? "#FFFFFF" : Theme.inspectionText
+            undoNotice.isError = failed
             undoNoticeTimer.restart()
         }
     }
     Label {
         id: undoNotice
+        property bool isError: false
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         anchors.topMargin: 24
@@ -145,9 +172,10 @@ Item {
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
         background: Rectangle {
-            color: Theme.raisedSurface
+            color: undoNotice.isError ? Theme.dangerButton : Theme.inspectionOverlay
             radius: Theme.popupRadius
-            border.color: Theme.borderStrong
+            border.width: 1
+            border.color: undoNotice.isError ? Theme.dangerBorder : Theme.inspectionOverlayBorder
         }
         Timer { id: undoNoticeTimer; interval: 5000 }
     }
@@ -220,6 +248,295 @@ Item {
         value: root.pixelValueVisible && !navigationHover.hovered
     }
 
+    Timer {
+        id: chromeHideTimer
+        interval: 2200
+        onTriggered: {
+            if (!controlBarHover.hovered && !prevArrowHover.hovered &&
+                    !nextArrowHover.hovered && !root.topEdgeActive)
+                root.chromeRevealed = false
+        }
+    }
+
+    HoverHandler {
+        id: canvasActivityHover
+        enabled: root.visible && !root.popupBlockingChrome
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        blocking: false
+        onHoveredChanged: {
+            if (!hovered) {
+                root.topEdgeActive = false
+                root.leftEdgeActive = false
+                root.rightEdgeActive = false
+            }
+        }
+        onPointChanged: {
+            const px = point.position.x
+            const py = point.position.y
+            root.topEdgeActive = py <= 76
+            root.leftEdgeActive = px <= 88
+            root.rightEdgeActive = px >= root.width - 88
+            if (root.lastPointerX < 0 ||
+                    Math.abs(px - root.lastPointerX) + Math.abs(py - root.lastPointerY) >= 2) {
+                root.lastPointerX = px
+                root.lastPointerY = py
+                root.chromeRevealed = true
+                chromeHideTimer.restart()
+            }
+        }
+    }
+
+    Rectangle {
+        id: fullScreenControlBar
+        objectName: "fullScreenControlBar"
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 16
+        height: 34
+        width: controlBarRow.implicitWidth + 10
+        radius: 8
+        z: 30
+        color: Theme.inspectionOverlay
+        border.width: 1
+        border.color: Theme.inspectionOverlayBorder
+        opacity: root.chromeVisible ? 1.0 : 0.0
+        visible: opacity > 0.01
+        enabled: root.chromeVisible
+        Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+
+        HoverHandler {
+            id: controlBarHover
+            onHoveredChanged: {
+                if (!hovered && root.chromeRevealed)
+                    chromeHideTimer.restart()
+            }
+        }
+
+        Row {
+            id: controlBarRow
+            anchors.centerIn: parent
+            spacing: 2
+
+            AppIconButton {
+                objectName: "fullScreenFitButton"
+                visible: !root.panoramaActive
+                controlSize: 26
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "fit.svg"
+                toolTipText: qsTr("Fit to window")
+                shortcutText: "F"
+                onClicked: root.controller.fitImage()
+            }
+            AppIconButton {
+                objectName: "fullScreenActualPixelsButton"
+                visible: !root.panoramaActive
+                controlSize: 26
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "actual-size.svg"
+                toolTipText: qsTr("100% (1:1)")
+                shortcutText: "1"
+                onClicked: root.controller.actualPixels()
+            }
+            AppIconButton {
+                objectName: "fullScreenSmoothButton"
+                visible: !root.panoramaActive
+                controlSize: 26
+                renderedIconSize: 15
+                forceDark: true
+                toggleSemantic: true
+                activeState: root.smoothDisplay
+                iconSource: root.studioIconPrefix + "smooth-display.svg"
+                toolTipText: qsTranslate("ComparePage", "Smooth display")
+                onClicked: root.setSmoothDisplay(!root.smoothDisplay)
+            }
+            AppIconButton {
+                objectName: "fullScreenPropertiesButton"
+                visible: !!root.propertiesController && root.controller.currentPath.length > 0
+                controlSize: 26
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "info.svg"
+                toolTipText: qsTr("Properties")
+                shortcutText: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1))
+                onClicked: root.showPropertiesDialog()
+            }
+
+            Item {
+                visible: !root.panoramaActive || (!!root.propertiesController && root.controller.currentPath.length > 0)
+                anchors.verticalCenter: parent.verticalCenter
+                width: 9
+                height: 16
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 1
+                    height: 16
+                    color: Theme.studioDivider
+                }
+            }
+
+            Button {
+                id: exitFullScreenButton
+                objectName: "fullScreenExitButton"
+                height: 26
+                width: exitRow.implicitWidth + 14
+                padding: 0
+                hoverEnabled: true
+                Accessible.name: qsTr("Exit full screen")
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: qsTr("Exit full screen") + " · Esc"
+                ToolTip.delay: 500
+                onClicked: root.closeRequested()
+                background: Rectangle {
+                    radius: 6
+                    color: exitFullScreenButton.down ? "#363640"
+                         : exitFullScreenButton.hovered ? "#282832" : "transparent"
+                    border.width: exitFullScreenButton.visualFocus ? 1 : 0
+                    border.color: Theme.accent
+                }
+                contentItem: Item {
+                    Row {
+                        id: exitRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 13
+                            height: 13
+                            source: root.studioIconPrefix + "close.svg"
+                            sourceSize: Qt.size(26, 26)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Exit")
+                            color: Theme.inspectionText
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: Theme.emphasisFontWeight
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: exitKeyLabel.implicitWidth + 8
+                            height: 16
+                            radius: 4
+                            color: "#22222A"
+                            border.width: 1
+                            border.color: "#32323E"
+                            Text {
+                                id: exitKeyLabel
+                                anchors.centerIn: parent
+                                text: "Esc"
+                                color: Theme.inspectionMutedText
+                                font.family: Theme.monoFont
+                                font.pixelSize: 10
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Button {
+        id: previousImageButton
+        objectName: "fullScreenPreviousButton"
+        anchors.left: parent.left
+        anchors.leftMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        width: 38
+        height: 52
+        padding: 0
+        z: 28
+        hoverEnabled: true
+        readonly property bool available: !root.panoramaActive && root.controller.canGoPrevious
+        readonly property bool shown: available && !root.popupBlockingChrome &&
+                                      (root.chromeVisible || root.leftEdgeActive || prevArrowHover.hovered)
+        opacity: shown ? 1.0 : 0.0
+        visible: available && opacity > 0.01
+        enabled: shown
+        Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+        Accessible.name: qsTr("Previous image")
+        ToolTip.visible: hovered || visualFocus
+        ToolTip.text: qsTr("Previous image") + " · ←"
+        ToolTip.delay: 500
+        onClicked: root.controller.showPrevious()
+        HoverHandler {
+            id: prevArrowHover
+            onHoveredChanged: if (!hovered && root.chromeRevealed) chromeHideTimer.restart()
+        }
+        background: Rectangle {
+            radius: 10
+            color: previousImageButton.down ? "#E62A2A34"
+                 : previousImageButton.hovered ? "#E0202028" : Theme.inspectionOverlay
+            border.width: 1
+            border.color: previousImageButton.visualFocus ? Theme.accent : Theme.inspectionOverlayBorder
+        }
+        contentItem: Item {
+            Image {
+                anchors.centerIn: parent
+                width: 18
+                height: 18
+                source: root.studioIconPrefix + "back.svg"
+                sourceSize: Qt.size(36, 36)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+            }
+        }
+    }
+
+    Button {
+        id: nextImageButton
+        objectName: "fullScreenNextButton"
+        anchors.right: parent.right
+        anchors.rightMargin: 16
+        anchors.verticalCenter: parent.verticalCenter
+        width: 38
+        height: 52
+        padding: 0
+        z: 28
+        hoverEnabled: true
+        readonly property bool available: !root.panoramaActive && root.controller.canGoNext
+        readonly property bool shown: available && !root.popupBlockingChrome &&
+                                      (root.chromeVisible || root.rightEdgeActive || nextArrowHover.hovered)
+        opacity: shown ? 1.0 : 0.0
+        visible: available && opacity > 0.01
+        enabled: shown
+        Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+        Accessible.name: qsTr("Next image")
+        ToolTip.visible: hovered || visualFocus
+        ToolTip.text: qsTr("Next image") + " · →"
+        ToolTip.delay: 500
+        onClicked: root.controller.showNext()
+        HoverHandler {
+            id: nextArrowHover
+            onHoveredChanged: if (!hovered && root.chromeRevealed) chromeHideTimer.restart()
+        }
+        background: Rectangle {
+            radius: 10
+            color: nextImageButton.down ? "#E62A2A34"
+                 : nextImageButton.hovered ? "#E0202028" : Theme.inspectionOverlay
+            border.width: 1
+            border.color: nextImageButton.visualFocus ? Theme.accent : Theme.inspectionOverlayBorder
+        }
+        contentItem: Item {
+            Image {
+                anchors.centerIn: parent
+                width: 18
+                height: 18
+                source: root.studioIconPrefix + "forward.svg"
+                sourceSize: Qt.size(36, 36)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+            }
+        }
+    }
+
     Rectangle {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -229,15 +546,17 @@ Item {
         radius: 8
         z: 26
         visible: root.controller.panoramaAvailable && !root.panoramaActive
-        color: Qt.rgba(Theme.raisedSurface.r, Theme.raisedSurface.g, Theme.raisedSurface.b, 0.92)
-        border.color: Theme.opticalGray
+        color: Theme.inspectionOverlay
+        border.width: 1
+        border.color: Theme.inspectionOverlayBorder
 
         AppIconButton {
             id: enterPanorama
             objectName: "openPanoramaPreview"
             anchors.fill: parent
+            forceDark: true
             text: qsTr("View in 360°")
-            iconSource: root.iconPrefix + "panorama.svg"
+            iconSource: root.studioIconPrefix + "panorama.svg"
             shortcutText: "V"
             onClicked: root.controller.setPanoramaEnabled(true)
         }
@@ -253,8 +572,9 @@ Item {
         radius: 8
         z: 26
         visible: root.frameCount > 1
-        color: Theme.raisedSurface
-        border.color: Theme.opticalGray
+        color: Theme.inspectionOverlay
+        border.width: 1
+        border.color: Theme.inspectionOverlayBorder
 
         Row {
             id: frameControls
@@ -263,9 +583,10 @@ Item {
 
             AppIconButton {
                 objectName: "previousFrame"
+                forceDark: true
                 toolTipText: qsTr("Previous frame")
                 shortcutText: qsTr("Up")
-                iconSource: root.iconPrefix + "up.svg"
+                iconSource: root.studioIconPrefix + "up.svg"
                 enabled: root.frameIndex > 0
                 onClicked: root.controller.showFrame(root.frameIndex - 1)
             }
@@ -276,16 +597,17 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: (root.frameIndex + 1) + "/" + root.frameCount
                 Accessible.name: qsTr("Frame %1 / %2").arg(root.frameIndex + 1).arg(root.frameCount)
-                color: Theme.graphiteInk
-                font.family: Theme.uiFont
+                color: Theme.inspectionText
+                font.family: Theme.monoFont
                 font.pixelSize: 13
             }
 
             AppIconButton {
                 objectName: "nextFrame"
+                forceDark: true
                 toolTipText: qsTr("Next frame")
                 shortcutText: qsTr("Down")
-                iconSource: root.iconPrefix + "down.svg"
+                iconSource: root.studioIconPrefix + "down.svg"
                 enabled: root.frameIndex + 1 < root.frameCount
                 onClicked: root.controller.showFrame(root.frameIndex + 1)
             }
@@ -298,8 +620,10 @@ Item {
         function onPixelHovered(sourceSlot, pixel, valueText, valid) {
             if (!valid) {
                 root.pixelText = qsTr("Move over the image")
+                root.hasPixelReadout = false
                 return
             }
+            root.hasPixelReadout = true
             root.pixelText = "(" + pixel.x + "," + pixel.y + ") " + valueText
         }
         function onContextMenuRequested(position) {
@@ -332,7 +656,8 @@ Item {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.margins: 16
-        width: Math.min(imageName.implicitWidth, Math.max(0, parent.width - 32))
+        width: Math.min(imageName.implicitWidth,
+                        Math.max(0, parent.width - 32 - (fullScreenControlBar.visible ? fullScreenControlBar.width + 12 : 0)))
         height: imageName.implicitHeight
         z: 25
 
@@ -345,7 +670,9 @@ Item {
                 const position = root.controller.positionText
                 const fileName = root.controller.fileName
                 const heading = position.length > 0 ? "[" + position + "] " + fileName : fileName
-                return [heading, root.resolutionText, root.controller.fileSizeText, root.zoomText].join(", ")
+                return [heading, root.resolutionText, root.controller.fileSizeText, root.zoomText]
+                    .filter(function(part) { return part && String(part).length > 0 })
+                    .join(", ")
             }
             elide: Text.ElideRight
         }
@@ -354,7 +681,10 @@ Item {
     Item {
         id: pixelInfo
         objectName: "fullScreenPixelInfo"
-        visible: root.pixelValueVisible
+        visible: root.pixelValueVisible &&
+                 (root.panoramaActive
+                  ? Boolean(root.panoramaCanvas && root.panoramaCanvas.pixelReadout)
+                  : root.hasPixelReadout)
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 16
@@ -365,10 +695,11 @@ Item {
         ImageReadout {
             id: pixelLabel
             objectName: "fullScreenPixelInfoText"
+            monospace: true
             anchors.left: parent.left
             anchors.right: parent.right
             text: root.panoramaActive
-                  ? ((root.panoramaCanvas && root.panoramaCanvas.pixelReadout) || qsTr("Move over the image"))
+                  ? ((root.panoramaCanvas && root.panoramaCanvas.pixelReadout) || "")
                   : root.pixelText
             elide: Text.ElideRight
         }
@@ -475,9 +806,9 @@ Item {
         width: Math.min(460, parent.width - 32)
         height: Math.max(42, messageContent.implicitHeight + 20)
         radius: Theme.popupRadius
-        color: Theme.raisedSurface
+        color: Theme.inspectionOverlay
         border.width: Theme.popupBorderWidth
-        border.color: root.imageError.length > 0 ? Theme.dangerBorder : Theme.borderStrong
+        border.color: root.imageError.length > 0 ? Theme.dangerBorder : Theme.inspectionOverlayBorder
         Column {
             id: messageContent
             anchors.centerIn: parent
@@ -489,9 +820,9 @@ Item {
                 wrapMode: Text.Wrap
                 text: root.imageError.length > 0
                       ? root.imageError : qsTr("Loading %1…").arg(root.controller.fileName)
-                color: root.imageError.length > 0 ? Theme.danger : Theme.graphiteInk
+                color: root.imageError.length > 0 ? "#F17A7A" : Theme.inspectionText
                 font.family: Theme.uiFont
-                font.pixelSize: 11
+                font.pixelSize: 12
             }
             SettingsButton {
                 anchors.horizontalCenter: parent.horizontalCenter
