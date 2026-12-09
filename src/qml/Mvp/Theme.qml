@@ -19,29 +19,34 @@ QtObject {
     readonly property color softHover: darkMode ? "#14FFFFFF" : "#0B000000"
     readonly property color pressedSurface: darkMode ? "#1EFFFFFF" : "#14000000"
     readonly property color graphiteInk: darkMode ? "#EFEFF2" : "#18181B"
-    readonly property color mutedInk: darkMode ? "#8E8E99" : "#6E6E77"
-    readonly property color faintInk: darkMode ? "#64646E" : "#9E9EA8"
+    readonly property color mutedInk: darkMode ? "#A0A0AC" : "#56565F"
+    readonly property color faintInk: darkMode ? "#828290" : "#6B6B76"
 
     // Indigo is reserved for primary CTAs, active toggles, and selection marks.
-    readonly property color accent: darkMode ? "#6E78FF" : "#5E6AD2"
+    // Foreground accent stays WCAG AA on subtle/accent surfaces; solid fills stay AA with white text.
+    readonly property color accent: darkMode ? "#8E97FF" : "#4C58C0"
     readonly property color accentSurface: darkMode ? "#282A44" : "#EEEEFB"
     readonly property color accentHoverSurface: darkMode ? "#323558" : "#E3E5F8"
     readonly property color selectionMutedInk: darkMode ? "#B9BCD4" : "#555870"
     readonly property color probeBlue: accent
     readonly property color paneSecondaryAccent: darkMode ? "#7CE0CE" : "#136F63"
+    readonly property color paneSecondaryOnAccent: darkMode ? "#0B2420" : "#FFFFFF"
     readonly property color paneSecondarySurface: darkMode ? "#1F3936" : "#E5F5F2"
     readonly property color exposureAmber: darkMode ? "#E0A357" : "#B87524"
-    readonly property color danger: darkMode ? "#F17A7A" : "#E5484D"
-    readonly property color dangerHover: darkMode ? "#E06363" : "#D9383D"
+    readonly property color danger: darkMode ? "#F17A7A" : "#C42B30"
+    readonly property color dangerHover: darkMode ? "#E06363" : "#B4282D"
+    readonly property color dangerButton: "#C93338"
+    readonly property color dangerButtonHover: "#B4282D"
+    readonly property color dangerButtonPressed: "#9B2025"
     readonly property color dangerSurface: darkMode ? "#432A2D" : "#FBEDED"
     readonly property color dangerBorder: darkMode ? "#724248" : "#E5BABA"
     readonly property color success: darkMode ? "#85C79C" : "#3E7452"
     readonly property color successSurface: darkMode ? "#243A2C" : "#EAF5EE"
     readonly property color successBorder: darkMode ? "#3E674C" : "#BCD9C6"
     readonly property color accentBorder: darkMode ? "#7F88FF" : "#5E6AD2"
-    readonly property color primaryButton: accent
-    readonly property color primaryButtonHover: darkMode ? "#7E87FF" : "#505CC4"
-    readonly property color primaryButtonPressed: darkMode ? "#5D67EC" : "#444FB3"
+    readonly property color primaryButton: darkMode ? "#525CE6" : "#5E6AD2"
+    readonly property color primaryButtonHover: darkMode ? "#4751D6" : "#505CC4"
+    readonly property color primaryButtonPressed: darkMode ? "#3D46C4" : "#444FB3"
     readonly property color primaryButtonText: "#FFFFFF"
     readonly property color overlay: darkMode ? "#66000000" : "#2E000000"
     readonly property color searchFieldSurface: darkMode ? "#1B1B20" : "#FFFFFF"
@@ -97,7 +102,7 @@ QtObject {
     // Distinct cues for file selection, keyboard focus, and the active pane.
     readonly property color thumbnailWell: darkMode ? "#1C1C21" : "#EFEFF2"
     readonly property color fileSelectionSurface: accentSurface
-    readonly property color fileSelectionBadge: accent
+    readonly property color fileSelectionBadge: primaryButton
     readonly property color fileSelectionBorder: accentBorder
     readonly property color keyboardFocus: accent
     readonly property color activePaneHeader: darkMode ? "#1B1B21" : "#FAFAFC"

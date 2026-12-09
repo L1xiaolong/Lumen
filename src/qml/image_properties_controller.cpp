@@ -204,19 +204,19 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
                 {QStringLiteral("message"), QCoreApplication::translate("ImageProperties", "Display histogram unavailable")}};
     const quint64 samples = static_cast<quint64>(std::max<qint64>(0, histogram.sampledPixelCount));
     QVariantList channels;
-    channels << channelMap(QStringLiteral("luma"), QString::fromUtf8(QT_TRANSLATE_NOOP("ImageProperties", "Luma")), QStringLiteral("#52616B"),
+    channels << channelMap(QStringLiteral("luma"), text(QT_TRANSLATE_NOOP("ImageProperties", "Luma")), QStringLiteral("#52616B"),
                            histogram.luma.bins, samples, histogram.luma.mean,
                            histogram.luma.standardDeviation, histogram.luma.minimum,
                            histogram.luma.maximum)
-             << channelMap(QStringLiteral("red"), QString::fromUtf8(QT_TRANSLATE_NOOP("ImageProperties", "Red")), QStringLiteral("#D65A5A"),
+             << channelMap(QStringLiteral("red"), text(QT_TRANSLATE_NOOP("ImageProperties", "Red")), QStringLiteral("#D65A5A"),
                            histogram.red.bins, samples, histogram.red.mean,
                            histogram.red.standardDeviation, histogram.red.minimum,
                            histogram.red.maximum)
-             << channelMap(QStringLiteral("green"), QString::fromUtf8(QT_TRANSLATE_NOOP("ImageProperties", "Green")), QStringLiteral("#4E9D69"),
+             << channelMap(QStringLiteral("green"), text(QT_TRANSLATE_NOOP("ImageProperties", "Green")), QStringLiteral("#4E9D69"),
                            histogram.green.bins, samples, histogram.green.mean,
                            histogram.green.standardDeviation, histogram.green.minimum,
                            histogram.green.maximum)
-             << channelMap(QStringLiteral("blue"), QString::fromUtf8(QT_TRANSLATE_NOOP("ImageProperties", "Blue")), QStringLiteral("#527BC9"),
+             << channelMap(QStringLiteral("blue"), text(QT_TRANSLATE_NOOP("ImageProperties", "Blue")), QStringLiteral("#527BC9"),
                            histogram.blue.bins, samples, histogram.blue.mean,
                            histogram.blue.standardDeviation, histogram.blue.minimum,
                            histogram.blue.maximum);

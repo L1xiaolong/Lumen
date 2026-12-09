@@ -18,7 +18,7 @@ class DiagnosticsController final : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(int progress READ progress NOTIFY changed)
     Q_PROPERTY(QString exportedPath READ exportedPath NOTIFY changed)
-    Q_PROPERTY(QString retentionSummary READ retentionSummary CONSTANT)
+    Q_PROPERTY(QString retentionSummary READ retentionSummary NOTIFY changed)
 public:
     explicit DiagnosticsController(diagnostics::Service& service, QObject* parent = nullptr);
     ~DiagnosticsController() override;

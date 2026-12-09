@@ -6,8 +6,8 @@ import "."
 Dialog {
     id: root
 
-    property string dialogTitle: qsTr("")
-    property string description: qsTr("")
+    property string dialogTitle: ""
+    property string description: ""
     property string initialText: ""
     property string acceptText: qsTr("Save")
     property bool selectFileBaseName: false

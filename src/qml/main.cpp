@@ -223,6 +223,8 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
                      &fullScreenPropertiesController, &mvpview::ImagePropertiesController::retranslate);
     QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
                      &browseController, &mvpview::BrowseWorkspaceController::retranslate);
+    QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
+                     &diagnosticsController, &mvpview::DiagnosticsController::changed);
     engine.rootContext()->setContextProperty(QStringLiteral("fullScreenPropertiesController"), &fullScreenPropertiesController);
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("diagnosticsController"), &diagnosticsController);

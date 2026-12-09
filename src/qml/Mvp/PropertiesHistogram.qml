@@ -94,15 +94,14 @@ Item {
                 objectName: "histogramLogScaleButton"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                implicitWidth: 56
                 text: root.logScale ? qsTr("Log") : qsTr("Linear")
-                checkable: true
-                checked: root.logScale
+                Accessible.checkable: true
+                Accessible.checked: root.logScale
                 enabled: root.histogramData.valid === true && root.channels.length > 0
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 ToolTip.text: qsTr("Toggle logarithmic histogram scale")
-                onToggled: root.logScale = checked
+                onClicked: root.logScale = !root.logScale
             }
         }
         Rectangle {

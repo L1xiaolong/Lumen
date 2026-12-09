@@ -636,12 +636,12 @@ Rectangle {
                             width: paneBadgeText.implicitWidth + 8
                             height: 16
                             radius: 4
-                            color: nodeItem.openPaneNum === 2 ? Theme.paneSecondaryAccent : Theme.accent
+                            color: nodeItem.openPaneNum === 2 ? Theme.paneSecondaryAccent : Theme.primaryButton
                             Text {
                                 id: paneBadgeText
                                 anchors.centerIn: parent
                                 text: "P" + nodeItem.openPaneNum
-                                color: "#FFFFFF"
+                                color: nodeItem.openPaneNum === 2 ? Theme.paneSecondaryOnAccent : Theme.primaryButtonText
                                 font.family: Theme.monoFont
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
@@ -684,7 +684,9 @@ Rectangle {
                             }
                             ToolTip.visible: splitHoverMouse.containsMouse
                             ToolTip.delay: 400
-                            ToolTip.text: qsTr("Open in split pane (⌥+Click)")
+                            ToolTip.text: root.macOS
+                                ? qsTr("Open in split pane (⌥+Click)")
+                                : qsTr("Open in split pane (Alt+Click)")
                         }
 
                         // Manual Remove from Projects (root projects only; never deletes disk files)

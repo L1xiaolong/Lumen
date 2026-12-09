@@ -6,12 +6,17 @@ Button {
     id: control
     Accessible.name: text.length > 0 ? text : toolTipText
     Accessible.description: toolTipText
+    Accessible.checkable: checkable || toggleSemantic
+    Accessible.checked: visualActive
     Accessible.onPressAction: if (enabled) animateClick()
 
     property url iconSource
     property string toolTipText: text
     property string shortcutText: ""
     property bool compact: text.length === 0
+    property bool activeState: false
+    property bool toggleSemantic: false
+    readonly property bool visualActive: checked || activeState
     property bool suppressCheckedBackground: false
     property bool forceDark: false
     property int controlSize: Theme.touchTarget
@@ -25,7 +30,7 @@ Button {
     Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
 
     background: Rectangle {
-        color: (control.checked && !control.suppressCheckedBackground)
+        color: (control.visualActive && !control.suppressCheckedBackground)
                ? (control.forceDark
                   ? (control.down || control.hovered ? "#383852" : "#2D2D43")
                   : (control.down || control.hovered ? Theme.accentHoverSurface : Theme.accentSurface))
@@ -57,8 +62,8 @@ Button {
                 visible: !control.compact
                 text: control.text
                 color: control.forceDark
-                       ? (control.checked ? "#A5A5FF" : "#DDDDE2")
-                       : (control.checked ? Theme.accent : Theme.graphiteInk)
+                       ? (control.visualActive ? "#A5A5FF" : "#DDDDE2")
+                       : (control.visualActive ? Theme.accent : Theme.graphiteInk)
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 font.weight: Font.Medium

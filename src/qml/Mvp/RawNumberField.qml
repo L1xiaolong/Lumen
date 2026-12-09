@@ -29,19 +29,31 @@ TextField {
             controller.setValue(parameterKey, number)
     }
 
-    text: formattedValue()
+    Component.onCompleted: text = formattedValue()
+    Binding {
+        target: root
+        property: "text"
+        value: root.formattedValue()
+        when: !root.activeFocus
+        restoreMode: Binding.RestoreNone
+    }
     implicitHeight: 32
     height: implicitHeight
     leftPadding: 8
     rightPadding: 8
     selectByMouse: true
     color: Theme.graphiteInk
-    font.family: Theme.uiFont
+    font.family: Theme.monoFont
     font.pixelSize: 12
     validator: decimals > 0 ? doubleValidator : integerValidator
     onActiveFocusChanged: if (activeFocus) editingPath = controller ? controller.path : ""
     onEditingFinished: commit()
     onAccepted: commit()
+    Keys.onEscapePressed: function(event) {
+        text = formattedValue()
+        focus = false
+        event.accepted = true
+    }
     background: Rectangle {
         radius: 5
         color: Theme.paperWhite

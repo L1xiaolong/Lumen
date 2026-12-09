@@ -38,11 +38,12 @@ Column {
         title: qsTr("Minimum log level")
         SettingsComboBox {
             objectName: "logLevelComboBox"
+            readonly property var logLevels: ["Debug", "Info", "Warning", "Error", "Fatal"]
             width: parent.width
-            model: ["Debug", "Info", "Warning", "Error", "Fatal"]
-            currentIndex: root.settingsController ? model.indexOf(root.settingsController.logLevel) : 1
+            model: [qsTr("Debug"), qsTr("Info"), qsTr("Warning"), qsTr("Error"), qsTr("Fatal")]
+            currentIndex: root.settingsController ? Math.max(0, logLevels.indexOf(root.settingsController.logLevel)) : 1
             enabled: root.settingsController && root.settingsController.loggingEnabled
-            onActivated: root.settingsController.logLevel = currentText
+            onActivated: root.settingsController.logLevel = logLevels[currentIndex]
         }
     }
     SettingsRow {
