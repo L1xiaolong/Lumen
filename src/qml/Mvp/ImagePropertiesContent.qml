@@ -12,6 +12,7 @@ Rectangle {
     property var controller: null
     property string iconPrefix: Theme.iconPrefix
     property bool draggable: false
+    property bool compactHeader: false
     property bool inspectionActive: true
     property int selectionCount: 1
     property int currentTab: 0
@@ -49,7 +50,7 @@ Rectangle {
     signal closeRequested()
     signal headerDragStarted(point position)
     signal headerDragMoved(point position)
-    color: Theme.paperWhite
+    color: Theme.canvasSurface
     clip: true
 
     function selectTab(index) {
@@ -108,6 +109,7 @@ Rectangle {
         fileName: root.hasItem ? root.controller.fileName : qsTr("No item selected")
         iconPrefix: root.iconPrefix
         draggable: root.draggable
+        compactMode: root.compactHeader
         dragObjectName: "imagePropertiesDragHeader"
         closeObjectName: "closePropertiesButton"
         closeToolTip: qsTr("Close properties")
@@ -200,7 +202,7 @@ Rectangle {
                         width: pillRow.implicitWidth + 16
                         height: 26
                         radius: 6
-                        color: Theme.raisedSurface
+                        color: Theme.subtleSurface
                         border.width: 1
                         border.color: Theme.borderSubtle
                         Row {
@@ -243,9 +245,9 @@ Rectangle {
                         visible: !group.expandable
                         width: parent.width
                         text: group.modelData.title
-                        color: Theme.graphiteInk
+                        color: Theme.mutedInk
                         font.family: Theme.uiFont
-                        font.pixelSize: 13
+                        font.pixelSize: 12
                         font.weight: Theme.emphasisFontWeight
                         wrapMode: Text.Wrap
                     }
@@ -266,9 +268,10 @@ Rectangle {
                         visible: active
                         sourceComponent: Rectangle {
                             implicitHeight: fields.implicitHeight
-                            radius: Theme.radius
-                            color: Theme.raisedSurface
-                            border.color: Theme.opticalGray
+                            radius: 7
+                            color: Theme.subtleSurface
+                            border.width: 1
+                            border.color: Theme.borderSubtle
                             PropertyFieldList {
                                 id: fields
                                 width: parent.width

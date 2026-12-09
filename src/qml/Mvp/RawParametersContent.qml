@@ -11,6 +11,7 @@ Rectangle {
     property string iconPrefix: Theme.iconPrefix
     property Item modalParent: parent
     property bool draggable: false
+    property bool compactHeader: false
     property bool inspectionActive: true
     property int selectionCount: 1
     property bool saveAndApply: false
@@ -23,7 +24,7 @@ Rectangle {
     signal closeRequested()
     signal headerDragStarted(point position)
     signal headerDragMoved(point position)
-    color: Theme.paperWhite
+    color: Theme.canvasSurface
     clip: true
     readonly property var formatNames: ["NV12", "NV21", "I420", "P010", "MIPI RAW10", "MIPI RAW12", "RAW16"]
     readonly property var bayerNames: ["RGGB", "GRBG", "GBRG", "BGGR"]
@@ -72,6 +73,7 @@ Rectangle {
         fileName: root.hasItem ? root.controller.fileName : qsTr("No item selected")
         iconPrefix: root.iconPrefix
         draggable: root.draggable
+        compactMode: root.compactHeader
         dragObjectName: "rawParametersDragHeader"
         closeObjectName: "closeRawParametersButton"
         closeToolTip: qsTr("Close parameters")
@@ -173,9 +175,10 @@ Column {
     Rectangle {
         width: parent.width
         height: layoutFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: layoutFields
             width: parent.width
@@ -214,9 +217,10 @@ Column {
     Rectangle {
         width: parent.width
         height: storageFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: storageFields
             width: parent.width
@@ -242,9 +246,10 @@ Column {
     Rectangle {
         width: parent.width
         height: yuvFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: yuvFields
             width: parent.width
@@ -274,9 +279,10 @@ Column {
     Rectangle {
         width: parent.width
         height: bayerFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: bayerFields
             width: parent.width
@@ -309,9 +315,10 @@ Column {
     Rectangle {
         width: parent.width
         height: wbFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: wbFields
             width: parent.width
@@ -347,9 +354,10 @@ Column {
     Rectangle {
         width: parent.width
         height: ccmFields.implicitHeight
-        color: Theme.raisedSurface
-        radius: Theme.radius
-        border.color: Theme.opticalGray
+        color: Theme.subtleSurface
+        radius: 7
+        border.width: 1
+        border.color: Theme.borderSubtle
         Column {
             id: ccmFields
             width: parent.width

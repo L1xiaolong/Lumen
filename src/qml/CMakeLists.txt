@@ -63,6 +63,7 @@ qt_add_qml_module(LumenQml
         Mvp/SortMenu.qml
         Mvp/BrowserPane.qml
         Mvp/PaneHeader.qml
+        Mvp/CompareStagingDock.qml
         Mvp/CompareLumaHistogram.qml
         Mvp/FolderNavigator.qml
         Mvp/InspectorHeader.qml
@@ -86,7 +87,6 @@ qt_add_qml_module(LumenQml
         Mvp/ProductionFullScreenCanvas.qml
         Mvp/ProductionPanoramaCanvas.qml
         Mvp/TopToolbar.ui.qml
-        Mvp/CommandPalette.qml
         Mvp/WindowCaptionButtons.qml
         Mvp/ApplicationNotices.qml
         Mvp/ThumbnailViewport.qml

@@ -11,10 +11,38 @@ Rectangle {
     property var settingsController: null
     property var searchReturnTarget: null
     property string iconPrefix: Theme.iconPrefix
+    property bool sidebarVisible: true
+    property bool inspectorVisible: false
+    property bool rawInspectorHint: false
+    property real captionButtonsWidth: 0
+    property string openFolderShortcutText: ""
+    property string navigatorShortcutText: ""
+    property string compareShortcutText: "C"
     readonly property bool multiplePanes: workspaceController.paneCount !== undefined && workspaceController.paneCount > 1
+    readonly property bool unifiedHeaderMode: !multiplePanes
+    readonly property int displayMode: controller ? controller.displayMode : 0
+    readonly property int sortMode: controller ? controller.sortMode : 0
+    readonly property bool activeDirectoryAvailable: !!controller && controller.currentDirectory.length > 0
+    readonly property var availableFormatFilters: controller && controller.availableFormatFilters !== undefined
+        ? controller.availableFormatFilters : []
+    readonly property string activeFormatFilter: controller && controller.formatFilter !== undefined
+        ? (controller.formatFilter || "all") : "all"
+    readonly property var activeFormatMeta: {
+        for (let i = 0; i < availableFormatFilters.length; ++i) {
+            if (availableFormatFilters[i].id === activeFormatFilter) return availableFormatFilters[i]
+        }
+        return null
+    }
+    readonly property int folderImageCount: controller && controller.imageCount !== undefined
+        ? controller.imageCount : 0
     readonly property bool active: workspaceController.activePaneIndex === paneIndex
     readonly property bool searchVisible: searchPopup.visible
     readonly property bool searchInputFocused: paneSearch.activeFocus
+    signal toggleSidebarRequested()
+    signal openFolderRequested()
+    signal addPaneRequested()
+    signal sortMenuRequested()
+    signal inspectorToggleRequested()
     objectName: "paneHeader-" + paneIndex
     function activate() { workspaceController.activatePane(paneIndex) }
     function submitLocation() {
@@ -47,7 +75,12 @@ Rectangle {
         breadcrumbSubfolderPopup.y = pos.y
         breadcrumbSubfolderPopup.open()
     }
-    function breadcrumbSegments(rawPath) {
+    function normalizeForCompare(p) {
+        let s = String(p || "").replace(/\\/g, "/")
+        while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1)
+        return Qt.platform.os === "windows" ? s.toLowerCase() : s
+    }
+    function breadcrumbSegments(rawPath, projectList) {
         const path = String(rawPath || "").trim()
         if (path.length === 0) return []
         const segments = []
@@ -59,31 +92,51 @@ Rectangle {
                 acc = i === 0 ? "\\\\" + parts[i] : acc + "\\" + parts[i]
                 segments.push({ label: parts[i], fullPath: acc })
             }
-            return segments
-        }
-        const winDrive = /^([A-Za-z]:)(?:[\\/](.*))?$/.exec(path)
-        if (winDrive) {
-            const drive = winDrive[1]
-            segments.push({ label: drive, fullPath: drive + "/" })
-            const rest = (winDrive[2] || "").split(/[\\/]+/).filter(function(p) { return p.length > 0 })
-            let acc = drive
-            for (let i = 0; i < rest.length; ++i) {
-                acc += "/" + rest[i]
-                segments.push({ label: rest[i], fullPath: acc })
+        } else {
+            const winDrive = /^([A-Za-z]:)(?:[\\/](.*))?$/.exec(path)
+            if (winDrive) {
+                const drive = winDrive[1]
+                segments.push({ label: drive, fullPath: drive + "/" })
+                const rest = (winDrive[2] || "").split(/[\\/]+/).filter(function(p) { return p.length > 0 })
+                let acc = drive
+                for (let i = 0; i < rest.length; ++i) {
+                    acc += "/" + rest[i]
+                    segments.push({ label: rest[i], fullPath: acc })
+                }
+            } else {
+                const isAbsolute = path.startsWith("/")
+                const parts = path.split(/[\\/]+/).filter(function(p) { return p.length > 0 })
+                if (isAbsolute) {
+                    segments.push({ label: "/", fullPath: "/" })
+                }
+                let acc = ""
+                for (let i = 0; i < parts.length; ++i) {
+                    acc = isAbsolute ? (acc + "/" + parts[i]) : (i === 0 ? parts[i] : acc + "/" + parts[i])
+                    segments.push({ label: parts[i], fullPath: acc })
+                }
             }
-            return segments
         }
-        const isAbsolute = path.startsWith("/")
-        const parts = path.split(/[\\/]+/).filter(function(p) { return p.length > 0 })
-        if (isAbsolute) {
-            segments.push({ label: "/", fullPath: "/" })
+        // Project-relative display: if inside an opened Project, slice from that Project root
+        // so "/Users/li/code/Lumen/test_images" displays crisply as "test_images" (full path on hover/click).
+        const projects = projectList || []
+        const normCurrent = normalizeForCompare(path)
+        let bestMatchIndex = -1
+        for (let i = 0; i < projects.length; ++i) {
+            const projNorm = normalizeForCompare(projects[i].path)
+            if (projNorm.length === 0) continue
+            if (normCurrent === projNorm || normCurrent.indexOf(projNorm + "/") === 0) {
+                for (let s = 0; s < segments.length; ++s) {
+                    if (normalizeForCompare(segments[s].fullPath) === projNorm) {
+                        if (s > bestMatchIndex) bestMatchIndex = s
+                        break
+                    }
+                }
+            }
         }
-        let acc = ""
-        for (let i = 0; i < parts.length; ++i) {
-            acc = isAbsolute ? (acc + "/" + parts[i]) : (i === 0 ? parts[i] : acc + "/" + parts[i])
-            segments.push({ label: parts[i], fullPath: acc })
+        if (bestMatchIndex >= 0) {
+            return segments.slice(bestMatchIndex)
         }
-        return segments
+        return segments.length > 3 ? segments.slice(segments.length - 3) : segments
     }
     function focusSearch() {
         if (controller.currentDirectory.length === 0) return
@@ -115,17 +168,60 @@ Rectangle {
         }
     }
 
-        height: root.multiplePanes ? 38 : 34
-        color: root.multiplePanes && root.active ? Theme.activePaneHeader : Theme.sensorWhite
+        height: root.unifiedHeaderMode ? 42 : 36
+        color: root.multiplePanes ? (root.active ? Theme.canvasSurface : Theme.subtleSurface) : Theme.canvasSurface
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
 
+        // Crisp 2px top focus indicator bar in multi-pane mode so active pane is immediately unmistakable
         Rectangle {
-            visible: root.multiplePanes && root.active
+            id: activePaneFocusBar
+            visible: root.multiplePanes
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             height: 2
-            color: Theme.activePaneAccent
+            z: 15
+            color: root.active
+                   ? (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.accent)
+                   : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: 1
+            color: Theme.borderSubtle
+        }
+
+        // Dropping folder(s) onto a pane header opens them (2-4 folders auto-split!).
+        DropArea {
+            id: headerDropArea
+            anchors.fill: parent
+            z: 10
+            onEntered: function(drag) {
+                if (drag.hasUrls) {
+                    root.activate()
+                    drag.acceptProposedAction()
+                }
+            }
+            onDropped: function(drop) {
+                if (drop.hasUrls && root.workspaceController && root.workspaceController.openDroppedUrls !== undefined) {
+                    if (root.workspaceController.openDroppedUrls(drop.urls, root.paneIndex))
+                        drop.acceptProposedAction()
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: 6
+                visible: headerDropArea.containsDrag
+                color: Theme.accentSurface
+                opacity: 0.75
+                border.width: 1
+                border.color: Theme.accent
+            }
         }
 
         MouseArea {
@@ -133,11 +229,82 @@ Rectangle {
             onClicked: root.activate()
         }
 
+        // Collapsed-sidebar fallback controls in single-pane unified mode
+        Row {
+            id: collapsedSidebarFallback
+            visible: root.unifiedHeaderMode && !root.sidebarVisible
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            AppIconButton {
+                objectName: "navigatorToggleButton"
+                controlSize: 26
+                renderedIconSize: 15
+                iconSource: root.iconPrefix + "sidebar.svg"
+                toolTipText: qsTranslate("TopToolbar.ui", "Show sidebar")
+                shortcutText: root.navigatorShortcutText
+                onClicked: root.toggleSidebarRequested()
+            }
+            AppIconButton {
+                objectName: "openFolderButton"
+                controlSize: 26
+                renderedIconSize: 15
+                iconSource: root.iconPrefix + "folder-open.svg"
+                toolTipText: qsTranslate("TopToolbar.ui", "Open folder")
+                shortcutText: root.openFolderShortcutText
+                onClicked: root.openFolderRequested()
+            }
+            AppIconButton {
+                objectName: "folderCompareButton"
+                controlSize: 26
+                renderedIconSize: 15
+                iconSource: root.iconPrefix + "folder-pane-plus.svg"
+                toolTipText: qsTranslate("TopToolbar.ui", "Add browser pane for cross-folder comparison")
+                onClicked: root.addPaneRequested()
+            }
+            Rectangle {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 16
+                color: Theme.borderSubtle
+            }
+        }
+
+        Rectangle {
+            id: paneIdentityPill
+            visible: root.multiplePanes
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            width: paneIdLabel.implicitWidth + 10
+            height: 18
+            radius: 4
+            color: root.active
+                   ? (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.accent)
+                   : (root.paneIndex === 1 ? Theme.paneSecondarySurface : Theme.softHover)
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+            Text {
+                id: paneIdLabel
+                anchors.centerIn: parent
+                text: "P" + (root.paneIndex + 1)
+                color: root.active
+                       ? "#FFFFFF"
+                       : (root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.mutedInk)
+                font.family: Theme.monoFont
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+            }
+        }
+
         Row {
             id: navigationButtons
             anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
-            anchors.leftMargin: 4
+            anchors.left: collapsedSidebarFallback.visible ? collapsedSidebarFallback.right
+                        : paneIdentityPill.visible ? paneIdentityPill.right : parent.left
+            anchors.leftMargin: collapsedSidebarFallback.visible ? 4
+                              : paneIdentityPill.visible ? 4 : 8
             spacing: 0
 
             AppIconButton {
@@ -191,11 +358,13 @@ Rectangle {
             readonly property bool showTextInput: editingLocation || locationField.activeFocus || root.controller.currentDirectory.length === 0
             anchors.left: navigationButtons.right
             anchors.leftMargin: 4
-            anchors.right: selectionCount.visible ? selectionCount.left
+            anchors.right: formatFilterBar.visible ? formatFilterBar.left
+                         : unifiedControlsRow.visible ? unifiedControlsRow.left
+                         : selectionCount.visible ? selectionCount.left
                          : closeButton.visible ? closeButton.left : parent.right
-            anchors.rightMargin: selectionCount.visible || closeButton.visible ? 6 : 8
+            anchors.rightMargin: (formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 8 : 10
             anchors.verticalCenter: navigationButtons.verticalCenter
-            height: root.multiplePanes ? 28 : 26
+            height: 26
             radius: 6
             color: showTextInput ? Theme.searchFieldSurface
                  : (!root.multiplePanes && !locationHover.hovered && !locationPopup.opened)
@@ -239,12 +408,17 @@ Rectangle {
                     height: parent.height
                     spacing: 1
                     Repeater {
-                        model: root.breadcrumbSegments(root.controller.currentDirectory)
+                        model: root.breadcrumbSegments(root.controller.currentDirectory,
+                                                       root.workspaceController && root.workspaceController.projects !== undefined
+                                                       ? root.workspaceController.projects : [])
                         delegate: Row {
                             id: crumbDelegate
                             required property var modelData
                             required property int index
-                            readonly property var allSegments: root.breadcrumbSegments(root.controller.currentDirectory)
+                            readonly property var allSegments: root.breadcrumbSegments(
+                                root.controller.currentDirectory,
+                                root.workspaceController && root.workspaceController.projects !== undefined
+                                ? root.workspaceController.projects : [])
                             readonly property bool isLast: index === allSegments.length - 1
                             readonly property string nextPath: index + 1 < allSegments.length ? allSegments[index + 1].fullPath : ""
                             height: breadcrumbRow.height
@@ -263,11 +437,17 @@ Rectangle {
                                     id: crumbLabel
                                     anchors.centerIn: parent
                                     text: crumbDelegate.modelData.label
-                                    color: crumbDelegate.isLast ? Theme.graphiteInk : Theme.mutedInk
+                                    color: crumbDelegate.isLast
+                                           ? (root.multiplePanes && !root.active ? Theme.mutedInk : Theme.graphiteInk)
+                                           : Theme.mutedInk
                                     font.family: Theme.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: crumbDelegate.isLast ? Theme.emphasisFontWeight : Font.Normal
+                                    font.pixelSize: crumbDelegate.isLast && root.unifiedHeaderMode ? 13 : 12
+                                    font.weight: crumbDelegate.isLast ? Font.DemiBold : Font.Normal
                                 }
+
+                                ToolTip.visible: crumbMouse.containsMouse
+                                ToolTip.delay: 550
+                                ToolTip.text: crumbDelegate.modelData.fullPath
 
                                 MouseArea {
                                     id: crumbMouse
@@ -279,7 +459,10 @@ Rectangle {
                                             root.beginLocationEdit()
                                         } else {
                                             root.activate()
-                                            root.controller.navigateToTypedPath(crumbDelegate.modelData.fullPath)
+                                            if (root.controller.navigateToDirectory !== undefined)
+                                                root.controller.navigateToDirectory(crumbDelegate.modelData.fullPath)
+                                            else
+                                                root.controller.navigateToTypedPath(crumbDelegate.modelData.fullPath)
                                         }
                                     }
                                 }
@@ -287,8 +470,9 @@ Rectangle {
 
                             Rectangle {
                                 id: crumbChevron
-                                // Read the folder when the menu is opened. A binding here could
-                                // ask macOS for access while the browser first renders.
+                                visible: !crumbDelegate.isLast ||
+                                         (root.controller.currentSubfolders !== undefined &&
+                                          root.controller.currentSubfolders.length > 0)
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 18
                                 height: 22
@@ -313,6 +497,17 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    // Quiet folder item count right next to the current folder name in single-pane mode
+                    Text {
+                        visible: root.unifiedHeaderMode && root.folderImageCount > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        leftPadding: 4
+                        text: qsTr("%1 items").arg(root.folderImageCount)
+                        color: Theme.faintInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 11
                     }
                 }
             }
@@ -378,10 +573,9 @@ Rectangle {
                 height: 26
                 controlSize: 25
                 renderedIconSize: 14
+                visible: locationFrame.showTextInput && root.controller.recentLocations.length > 0
                 enabled: root.controller.recentLocations.length > 0
                 checked: locationPopup.opened
-                opacity: (!root.multiplePanes && !locationFrame.showTextInput && !locationHover.hovered && !locationPopup.opened)
-                         ? (enabled ? 0.5 : Theme.disabledOpacity) : (enabled ? 1 : Theme.disabledOpacity)
                 iconSource: root.iconPrefix + "chevron-down.svg"
                 toolTipText: qsTranslate("BrowserPane", "Recent folders")
                 onClicked: {
@@ -735,16 +929,372 @@ Rectangle {
         }
         Component.onCompleted: paneSearch.text = root.controller.filterText
 
-        Text {
-            id: selectionCount
-            visible: root.multiplePanes && root.width >= 300 && root.controller.selectionCount > 0
-            anchors.right: closeButton.visible ? closeButton.left : parent.right
-            anchors.rightMargin: closeButton.visible ? 7 : 8
+        // Smart Linear-Style Format Filter (ONLY shown when folder mixes 2+ format types!)
+        // Unfiltered: quiet "Filter ▾" trigger; Filtered: crisp Indigo removable chip "RAW · 6 ×"
+        Rectangle {
+            id: formatFilterBar
+            objectName: "paneFormatFilterBar-" + root.paneIndex
+            readonly property bool isFiltered: root.activeFormatFilter !== "all" && root.activeFormatMeta !== null
+            visible: root.controller.currentDirectory.length > 0 &&
+                     root.availableFormatFilters.length > 0 &&
+                     root.width >= (root.unifiedHeaderMode ? 500 : 340)
+            anchors.right: unifiedControlsRow.visible ? unifiedControlsRow.left
+                         : selectionCount.visible ? selectionCount.left
+                         : closeButton.visible ? closeButton.left : parent.right
+            anchors.rightMargin: unifiedControlsRow.visible ? 8
+                               : (selectionCount.visible || closeButton.visible) ? 6 : 8
             anchors.verticalCenter: navigationButtons.verticalCenter
-            text: qsTranslate("BrowserPane", "%1 selected").arg(root.controller.selectionCount)
-            color: Theme.mutedInk
-            font.family: Theme.monoFont
-            font.pixelSize: Theme.metadataFontSize
+            width: filterTriggerRow.implicitWidth + (isFiltered ? 10 : 14)
+            height: 24
+            radius: 6
+            color: isFiltered ? Theme.accentSurface
+                 : (filterBtnMouse.containsMouse || formatFilterPopup.visible ? Theme.softHover : "transparent")
+            border.width: 1
+            border.color: isFiltered ? Theme.accentBorder
+                        : (filterBtnMouse.containsMouse || formatFilterPopup.visible ? Theme.borderStrong : Theme.borderSubtle)
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+
+            Row {
+                id: filterTriggerRow
+                anchors.centerIn: parent
+                spacing: 4
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: formatFilterBar.isFiltered
+                          ? (root.activeFormatMeta.label + " · " + root.activeFormatMeta.count)
+                          : qsTr("Filter")
+                    color: formatFilterBar.isFiltered ? Theme.accent : Theme.mutedInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    font.weight: formatFilterBar.isFiltered ? Theme.emphasisFontWeight : Font.Normal
+                }
+
+                Text {
+                    visible: !formatFilterBar.isFiltered
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "▾"
+                    color: Theme.faintInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 10
+                }
+
+                Rectangle {
+                    id: clearFilterBtn
+                    visible: formatFilterBar.isFiltered
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    radius: 8
+                    color: clearFilterMouse.containsMouse ? Theme.accentHoverSurface : "transparent"
+                    z: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: Theme.accent
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: clearFilterMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: function(mouse) {
+                            mouse.accepted = true
+                            root.activate()
+                            root.controller.setFormatFilter("all")
+                        }
+                    }
+                }
+            }
+
+            MouseArea {
+                id: filterBtnMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    root.activate()
+                    if (formatFilterPopup.visible) formatFilterPopup.close()
+                    else formatFilterPopup.open()
+                }
+            }
+
+            Popup {
+                id: formatFilterPopup
+                x: Math.max(-formatFilterBar.x + 8, formatFilterBar.width - width)
+                y: formatFilterBar.height + 5
+                width: 186
+                padding: 5
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                background: Rectangle {
+                    radius: Theme.popupRadius
+                    color: Theme.raisedSurface
+                    border.width: Theme.popupBorderWidth
+                    border.color: Theme.borderStrong
+                }
+                contentItem: Column {
+                    spacing: 2
+                    Repeater {
+                        model: root.availableFormatFilters
+                        delegate: Button {
+                            id: fmtOptionBtn
+                            required property var modelData
+                            readonly property bool selectedOpt: root.activeFormatFilter === modelData.id
+                            width: parent ? parent.width : 176
+                            height: 28
+                            padding: 0
+                            hoverEnabled: true
+                            onClicked: {
+                                root.activate()
+                                root.controller.setFormatFilter(fmtOptionBtn.modelData.id)
+                                formatFilterPopup.close()
+                            }
+                            background: Rectangle {
+                                radius: 6
+                                color: fmtOptionBtn.selectedOpt ? Theme.accentSurface
+                                     : fmtOptionBtn.hovered ? Theme.softHover : "transparent"
+                            }
+                            contentItem: Item {
+                                Text {
+                                    x: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 12
+                                    text: fmtOptionBtn.selectedOpt ? "✓" : ""
+                                    color: Theme.accent
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+                                Text {
+                                    x: 24
+                                    anchors.right: optCountLbl.left
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: fmtOptionBtn.modelData.label
+                                    elide: Text.ElideRight
+                                    color: fmtOptionBtn.selectedOpt ? Theme.accent : Theme.graphiteInk
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: fmtOptionBtn.selectedOpt ? Theme.emphasisFontWeight : Font.Normal
+                                }
+                                Text {
+                                    id: optCountLbl
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: String(fmtOptionBtn.modelData.count)
+                                    color: fmtOptionBtn.selectedOpt ? Theme.accent : Theme.faintInk
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unified single-pane right controls: View Switch + Sort + Inspector (+ contextual Gallery Compare CTA)
+        Row {
+            id: unifiedControlsRow
+            visible: root.unifiedHeaderMode
+            anchors.right: parent.right
+            anchors.rightMargin: 10 + root.captionButtonsWidth
+            anchors.verticalCenter: navigationButtons.verticalCenter
+            spacing: 5
+
+            Rectangle {
+                visible: formatFilterBar.visible
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 16
+                color: Theme.borderSubtle
+            }
+
+            Rectangle {
+                id: unifiedViewSeg
+                anchors.verticalCenter: parent.verticalCenter
+                width: unifiedViewRow.implicitWidth + 4
+                height: 26
+                radius: 7
+                color: Theme.softHover
+                border.width: 1
+                border.color: Theme.borderSubtle
+
+                Rectangle {
+                    readonly property Item targetButton:
+                        root.displayMode === 0 ? unifiedGridBtn
+                        : root.displayMode === 1 ? unifiedListBtn : unifiedGalleryBtn
+                    x: targetButton.x + 2
+                    y: 2
+                    width: targetButton.width
+                    height: parent.height - 4
+                    radius: 5
+                    color: Theme.raisedSurface
+                    border.width: 1
+                    border.color: Theme.borderSubtle
+                    visible: root.activeDirectoryAvailable
+                    Behavior on x { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+                }
+
+                Row {
+                    id: unifiedViewRow
+                    anchors.centerIn: parent
+                    spacing: 2
+                    AppIconButton {
+                        id: unifiedGridBtn
+                        objectName: "gridModeButton"
+                        controlSize: 22
+                        renderedIconSize: 14
+                        suppressCheckedBackground: true
+                        checkable: true
+                        checked: root.displayMode === 0
+                        enabled: root.activeDirectoryAvailable
+                        iconSource: root.iconPrefix + "grid.svg"
+                        toolTipText: qsTranslate("TopToolbar.ui", "Grid view")
+                        onClicked: root.workspaceController.setActiveDisplayMode(0)
+                    }
+                    AppIconButton {
+                        id: unifiedListBtn
+                        objectName: "listModeButton"
+                        controlSize: 22
+                        renderedIconSize: 14
+                        suppressCheckedBackground: true
+                        checkable: true
+                        checked: root.displayMode === 1
+                        enabled: root.activeDirectoryAvailable
+                        iconSource: root.iconPrefix + "list.svg"
+                        toolTipText: qsTranslate("TopToolbar.ui", "List view")
+                        onClicked: root.workspaceController.setActiveDisplayMode(1)
+                    }
+                    AppIconButton {
+                        id: unifiedGalleryBtn
+                        objectName: "galleryModeButton"
+                        controlSize: 22
+                        renderedIconSize: 14
+                        suppressCheckedBackground: true
+                        checkable: true
+                        checked: root.displayMode === 2
+                        enabled: root.activeDirectoryAvailable
+                        iconSource: root.iconPrefix + "gallery.svg"
+                        toolTipText: qsTranslate("TopToolbar.ui", "Gallery view")
+                        onClicked: root.workspaceController.setActiveDisplayMode(2)
+                    }
+                }
+            }
+
+            AppIconButton {
+                objectName: "sortButton"
+                anchors.verticalCenter: parent.verticalCenter
+                controlSize: 26
+                renderedIconSize: 15
+                enabled: root.activeDirectoryAvailable
+                iconSource: root.iconPrefix + "sort.svg"
+                toolTipText: [qsTranslate("TopToolbar.ui", "Sort by name"),
+                              qsTranslate("TopToolbar.ui", "Sort by modified time"),
+                              qsTranslate("TopToolbar.ui", "Sort by file size"),
+                              qsTranslate("TopToolbar.ui", "Sort by file type")][root.sortMode]
+                onClicked: root.sortMenuRequested()
+            }
+
+            Item {
+                anchors.verticalCenter: parent.verticalCenter
+                width: 26
+                height: 26
+
+                AppIconButton {
+                    objectName: "inspectorToggleButton"
+                    anchors.fill: parent
+                    controlSize: 26
+                    renderedIconSize: 15
+                    checkable: true
+                    checked: root.inspectorVisible
+                    enabled: root.activeDirectoryAvailable
+                    iconSource: root.iconPrefix + "info.svg"
+                    toolTipText: root.inspectorVisible
+                                 ? qsTranslate("TopToolbar.ui", "Hide inspector")
+                                 : qsTranslate("TopToolbar.ui", "Show inspector (Properties, Histogram & RAW/YUV)")
+                    shortcutText: Qt.platform.os === "osx" ? "⌘I" : "Alt+Enter"
+                    onClicked: root.inspectorToggleRequested()
+                }
+
+                Rectangle {
+                    visible: root.rawInspectorHint && !root.inspectorVisible
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 4
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: Theme.exposureAmber
+                }
+            }
+
+            // Contextual Compare CTA: shown ONLY in Gallery mode when 2-4 images are ready
+            // (Grid/List mode uses the bottom Floating Compare Dock so the header stays zero-clutter).
+            Button {
+                id: galleryCompareBtn
+                objectName: "compareButton"
+                visible: root.displayMode === 2 && !!root.workspaceController && root.workspaceController.canCompare
+                anchors.verticalCenter: parent.verticalCenter
+                height: 26
+                width: galleryCompareRow.implicitWidth + 16
+                padding: 0
+                hoverEnabled: true
+                onClicked: root.workspaceController.compareSelected()
+                background: Rectangle {
+                    radius: 6
+                    color: galleryCompareBtn.down || galleryCompareBtn.hovered
+                           ? Theme.primaryButtonHover : Theme.primaryButton
+                }
+                contentItem: Item {
+                    Row {
+                        id: galleryCompareRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 13
+                            height: 13
+                            source: "qrc:/icons/ui-dark/compare.svg"
+                            sourceSize: Qt.size(26, 26)
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTranslate("TopToolbar.ui", "Compare (%1)").arg(
+                                root.workspaceController ? root.workspaceController.workspaceSelectionCount : 2)
+                            color: Theme.primaryButtonText
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: Theme.emphasisFontWeight
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            id: selectionCount
+            visible: root.multiplePanes && root.width >= 260 && root.controller.selectionCount > 0
+            anchors.right: closeButton.visible ? closeButton.left : parent.right
+            anchors.rightMargin: closeButton.visible ? 6 : 8
+            anchors.verticalCenter: navigationButtons.verticalCenter
+            width: selectionCountLabel.implicitWidth + 12
+            height: 20
+            radius: 5
+            color: root.paneIndex === 1 ? Theme.paneSecondarySurface : Theme.accentSurface
+            Text {
+                id: selectionCountLabel
+                anchors.centerIn: parent
+                text: qsTranslate("BrowserPane", "%1 selected").arg(root.controller.selectionCount)
+                color: root.paneIndex === 1 ? Theme.paneSecondaryAccent : Theme.accent
+                font.family: Theme.monoFont
+                font.pixelSize: 11
+                font.weight: Font.Medium
+            }
         }
         AppIconButton {
             id: closeButton

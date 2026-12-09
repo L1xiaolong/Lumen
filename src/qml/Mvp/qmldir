@@ -9,6 +9,8 @@ AppMenuItem 1.0 AppMenuItem.qml
 AppMenuSeparator 1.0 AppMenuSeparator.qml
 AppTextInputDialog 1.0 AppTextInputDialog.qml
 BrowserPane 1.0 BrowserPane.qml
+PaneHeader 1.0 PaneHeader.qml
+CompareStagingDock 1.0 CompareStagingDock.qml
 CompareLumaHistogram 1.0 CompareLumaHistogram.qml
 FolderNavigator 1.0 FolderNavigator.qml
 ImagePropertiesContent 1.0 ImagePropertiesContent.qml

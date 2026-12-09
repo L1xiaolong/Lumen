@@ -2,6 +2,8 @@
 
 #include "browser/thumbnail_model.h"
 
+#include <QSet>
+
 namespace mvpview {
 
 ThumbnailFilterProxyModel::ThumbnailFilterProxyModel(QObject* parent)
@@ -27,6 +29,62 @@ void ThumbnailFilterProxyModel::setSorting(BrowserSortMode mode, Qt::SortOrder o
 void ThumbnailFilterProxyModel::setSourceModel(QAbstractItemModel* model) {
     thumbnailSource_ = qobject_cast<ThumbnailModel*>(model);
     QSortFilterProxyModel::setSourceModel(model);
+}
+
+void ThumbnailFilterProxyModel::setFormatFilter(const QString& filter) {
+    const QString normalized = filter.trimmed().toLower();
+    if (formatFilter_ == normalized) return;
+    beginFilterChange();
+    formatFilter_ = normalized;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+}
+
+void ThumbnailFilterProxyModel::setDirectoriesHidden(bool hidden) {
+    if (directoriesHidden_ == hidden) return;
+    beginFilterChange();
+    directoriesHidden_ = hidden;
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+}
+
+bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
+                                                 const QModelIndex& sourceParent) const {
+    if (!QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent)) return false;
+    const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
+    const bool isDirectory = idx.data(ThumbnailModel::DirectoryRole).toBool();
+    if (isDirectory) {
+        if (directoriesHidden_) return false;
+        if (!formatFilter_.isEmpty() && formatFilter_ != QStringLiteral("all")) return false;
+        return true;
+    }
+    if (formatFilter_.isEmpty() || formatFilter_ == QStringLiteral("all")) return true;
+    const QString type = idx.data(ThumbnailModel::TypeRole).toString().toUpper();
+    static const QSet<QString> rawTypes = {
+        QStringLiteral("RAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
+        QStringLiteral("NEF"), QStringLiteral("NRW"), QStringLiteral("ARW"), QStringLiteral("SR2"),
+        QStringLiteral("SRF"), QStringLiteral("RAF"), QStringLiteral("ORF"), QStringLiteral("ORW"),
+        QStringLiteral("RW2"), QStringLiteral("PEF"), QStringLiteral("IIQ"), QStringLiteral("3FR"),
+        QStringLiteral("ERF"), QStringLiteral("MEF"), QStringLiteral("MOS"), QStringLiteral("MRW"),
+        QStringLiteral("X3F")
+    };
+    const auto isHdrType = [](const QString& t) {
+        return t == QStringLiteral("EXR") || t == QStringLiteral("JXL") || t == QStringLiteral("HDR");
+    };
+    if (formatFilter_ == QStringLiteral("raw")) {
+        return rawTypes.contains(type);
+    }
+    if (formatFilter_ == QStringLiteral("yuv")) {
+        return type == QStringLiteral("YUV");
+    }
+    if (formatFilter_ == QStringLiteral("hdr")) {
+        return isHdrType(type);
+    }
+    if (formatFilter_ == QStringLiteral("pano")) {
+        return idx.data(ThumbnailModel::PanoramaCandidateRole).toBool();
+    }
+    if (formatFilter_ == QStringLiteral("std")) {
+        return !rawTypes.contains(type) && type != QStringLiteral("YUV") && !isHdrType(type);
+    }
+    return true;
 }
 
 bool ThumbnailFilterProxyModel::naturalNameLessThan(const QModelIndex& left,
