@@ -404,6 +404,26 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     refreshTimer_ = new QTimer(this);
     refreshDeadlineTimer_ = new QTimer(this);
     filterModel_->setSourceModel(thumbnailModel_);
+    filterModel_->setDirectoriesHidden(displayMode_ != 1);
+    connect(thumbnailModel_, &QAbstractItemModel::modelReset, this, [this] {
+        emit currentSubfoldersChanged();
+        emit availableFormatFiltersChanged();
+    });
+    connect(thumbnailModel_, &QAbstractItemModel::rowsInserted, this, [this] {
+        emit currentSubfoldersChanged();
+        emit availableFormatFiltersChanged();
+    });
+    connect(thumbnailModel_, &QAbstractItemModel::rowsRemoved, this, [this] {
+        emit currentSubfoldersChanged();
+        emit availableFormatFiltersChanged();
+    });
+    connect(thumbnailModel_, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+                if (roles.isEmpty() || roles.contains(ThumbnailModel::PanoramaCandidateRole) ||
+                    roles.contains(ThumbnailModel::TypeRole)) {
+                    emit availableFormatFiltersChanged();
+                }
+            });
     if (!fileSystemModel_->property("_mvpviewNavigationConfigured").toBool()) {
         fileSystemModel_->setProperty("_mvpviewNavigationConfigured", true);
         // The system navigation pane represents folders only, matching Explorer and Finder.
@@ -649,9 +669,12 @@ QModelIndex BrowseController::folderTreeIndex(const QString& path, const QString
 }
 
 QAbstractItemModel* BrowseController::folderTreeBranch(const QString& path) {
-    auto*& branch = folderTreeBranches_[path];
-    if (!branch) branch = new FolderTreeBranchModel(fileSystemModel_, folderTreeIndex(path), this);
-    else if (!branch->hasValidRoot()) branch->setRootIndex(folderTreeIndex(path));
+    const QString clean = QDir::cleanPath(path);
+    auto*& branch = folderTreeBranches_[clean];
+    const QModelIndex rootIdx = folderTreeIndex(clean);
+    if (!branch) branch = new FolderTreeBranchModel(fileSystemModel_, rootIdx, this);
+    else if (!branch->hasValidRoot()) branch->setRootIndex(rootIdx);
+    if (rootIdx.isValid()) loadFolderTreeChildren(clean);
     return branch;
 }
 
@@ -761,9 +784,18 @@ QSize BrowseController::selectedImageSize() const {
     return QImageReader(path).size();
 }
 
-void BrowseController::openDirectory(const QString& path) { openDirectoryInternal(path, true); }
+void BrowseController::openDirectory(const QString& path) {
+    suppressProjectAutoRegister_ = false;
+    openDirectoryInternal(path, true);
+}
+
+void BrowseController::navigateToDirectory(const QString& path) {
+    suppressProjectAutoRegister_ = true;
+    openDirectoryInternal(path, true);
+}
 
 void BrowseController::openRecentDirectory(const QString& path) {
+    suppressProjectAutoRegister_ = false;
     openDirectoryInternal(path, true, DirectorySource::Recent);
 }
 
@@ -780,7 +812,10 @@ void BrowseController::removeRecentDirectory(const QString& path) {
 }
 
 void BrowseController::openDirectoryUrl(const QUrl& url) {
-    if (url.isLocalFile()) openDirectoryInternal(url.toLocalFile(), true);
+    if (url.isLocalFile()) {
+        suppressProjectAutoRegister_ = false;
+        openDirectoryInternal(url.toLocalFile(), true);
+    }
 }
 
 QVariantList BrowseController::childFolders(const QString& path) const {
@@ -801,6 +836,146 @@ QVariantList BrowseController::childFolders(const QString& path) const {
         });
     }
     return folders;
+}
+
+QVariantList BrowseController::availableFormatFilters() const {
+    static const QSet<QString> rawTypes = {
+        QStringLiteral("RAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
+        QStringLiteral("NEF"), QStringLiteral("NRW"), QStringLiteral("ARW"), QStringLiteral("SR2"),
+        QStringLiteral("SRF"), QStringLiteral("RAF"), QStringLiteral("ORF"), QStringLiteral("ORW"),
+        QStringLiteral("RW2"), QStringLiteral("PEF"), QStringLiteral("IIQ"), QStringLiteral("3FR"),
+        QStringLiteral("ERF"), QStringLiteral("MEF"), QStringLiteral("MOS"), QStringLiteral("MRW"),
+        QStringLiteral("X3F")
+    };
+    int totalImages = 0;
+    int stdCount = 0;
+    int rawCount = 0;
+    int yuvCount = 0;
+    int hdrCount = 0;
+    int panoCount = 0;
+    const int rowCount = thumbnailModel_->rowCount();
+    for (int row = 0; row < rowCount; ++row) {
+        const QModelIndex idx = thumbnailModel_->index(row, 0);
+        if (idx.data(ThumbnailModel::DirectoryRole).toBool()) continue;
+        ++totalImages;
+        const QString type = idx.data(ThumbnailModel::TypeRole).toString().toUpper();
+        if (rawTypes.contains(type)) {
+            ++rawCount;
+        } else if (type == QStringLiteral("YUV")) {
+            ++yuvCount;
+        } else if (type == QStringLiteral("EXR") || type == QStringLiteral("JXL") ||
+                   type == QStringLiteral("HDR")) {
+            ++hdrCount;
+        } else {
+            ++stdCount;
+        }
+        if (idx.data(ThumbnailModel::PanoramaCandidateRole).toBool()) ++panoCount;
+    }
+
+    int primaryBuckets = 0;
+    if (stdCount > 0) ++primaryBuckets;
+    if (rawCount > 0) ++primaryBuckets;
+    if (yuvCount > 0) ++primaryBuckets;
+    if (hdrCount > 0) ++primaryBuckets;
+    const bool hasPanoSubset = panoCount > 0 && panoCount < totalImages;
+
+    // Only expose format filtering when the folder actually mixes 2+ format categories.
+    if (totalImages == 0 || (primaryBuckets < 2 && !hasPanoSubset)) return {};
+
+    QVariantList items;
+    items.append(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("all")},
+        {QStringLiteral("label"), QCoreApplication::translate("PaneHeader", "All formats")},
+        {QStringLiteral("count"), totalImages}
+    });
+    if (stdCount > 0) {
+        items.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("std")},
+            {QStringLiteral("label"), QCoreApplication::translate("PaneHeader", "Standard")},
+            {QStringLiteral("count"), stdCount}
+        });
+    }
+    if (rawCount > 0) {
+        items.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("raw")},
+            {QStringLiteral("label"), QStringLiteral("RAW")},
+            {QStringLiteral("count"), rawCount}
+        });
+    }
+    if (yuvCount > 0) {
+        items.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("yuv")},
+            {QStringLiteral("label"), QStringLiteral("YUV")},
+            {QStringLiteral("count"), yuvCount}
+        });
+    }
+    if (hdrCount > 0) {
+        items.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("hdr")},
+            {QStringLiteral("label"), QStringLiteral("EXR / JXL")},
+            {QStringLiteral("count"), hdrCount}
+        });
+    }
+    if (panoCount > 0) {
+        items.append(QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("pano")},
+            {QStringLiteral("label"), QCoreApplication::translate("PaneHeader", "360° Panorama")},
+            {QStringLiteral("count"), panoCount}
+        });
+    }
+    return items;
+}
+
+int BrowseController::imageCount() const {
+    int count = 0;
+    for (const auto& file : thumbnailModel_->files()) {
+        if (!file.isDirectory) ++count;
+    }
+    return count;
+}
+
+QVariantList BrowseController::currentSubfolders() const {
+    QVariantList result;
+    for (const auto& file : thumbnailModel_->files()) {
+        if (!file.isDirectory) continue;
+        result.append(QVariantMap{
+            {QStringLiteral("name"), file.fileName},
+            {QStringLiteral("path"), file.path}
+        });
+    }
+    return result;
+}
+
+QString BrowseController::parentDirectory() const {
+    if (currentDirectory_.isEmpty()) return {};
+    QDir dir(currentDirectory_);
+    if (!dir.cdUp()) return {};
+    return QDir::cleanPath(dir.absolutePath());
+}
+
+QVariantList BrowseController::siblingFolders() const {
+    const QString parent = parentDirectory();
+    if (parent.isEmpty()) return {};
+    return childFolders(parent);
+}
+
+QString BrowseController::findMatchingFileInDirectory(const QString& sourcePath) const {
+    if (sourcePath.isEmpty() || currentDirectory_.isEmpty()) return {};
+    const QFileInfo sourceInfo(sourcePath);
+    const QString exactName = sourceInfo.fileName();
+    const QString baseName = sourceInfo.completeBaseName();
+    QString stemMatch;
+    for (const auto& file : thumbnailModel_->files()) {
+        if (file.isDirectory || file.path == sourcePath) continue;
+        if (file.fileName.compare(exactName, Qt::CaseInsensitive) == 0)
+            return file.path;
+        if (stemMatch.isEmpty() && !baseName.isEmpty()) {
+            const QString candidateBase = QFileInfo(file.fileName).completeBaseName();
+            if (candidateBase.compare(baseName, Qt::CaseInsensitive) == 0)
+                stemMatch = file.path;
+        }
+    }
+    return stemMatch;
 }
 
 QVariantList BrowseController::nativeSidebarPlaces() const {
@@ -1006,6 +1181,7 @@ void BrowseController::navigateBack() {
         return;
     }
     --navigationHistoryIndex_;
+    suppressProjectAutoRegister_ = true;
     openDirectoryInternal(navigationHistory_.at(navigationHistoryIndex_), false);
 }
 
@@ -1014,17 +1190,20 @@ void BrowseController::navigateForward() {
         return;
     }
     ++navigationHistoryIndex_;
+    suppressProjectAutoRegister_ = true;
     openDirectoryInternal(navigationHistory_.at(navigationHistoryIndex_), false);
 }
 
 void BrowseController::navigateUp() {
     QDir directory(currentDirectory_);
     if (directory.cdUp()) {
+        suppressProjectAutoRegister_ = true;
         openDirectoryInternal(directory.absolutePath(), true);
     }
 }
 
 QString BrowseController::navigateToTypedPath(const QString& path) {
+    suppressProjectAutoRegister_ = false;
     QString candidate = path.trimmed();
     if (candidate.size() >= 2 &&
         ((candidate.startsWith(QLatin1Char('"')) && candidate.endsWith(QLatin1Char('"'))) ||
@@ -1157,6 +1336,13 @@ void BrowseController::selectPath(const QString& path, bool extend, bool toggle)
     updateSelection(selection);
 }
 
+void BrowseController::removeSelectedPath(const QString& path) {
+    if (path.isEmpty() || !selectedPaths_.contains(path)) return;
+    QStringList selection = selectedPaths_;
+    selection.removeAll(path);
+    updateSelection(selection);
+}
+
 void BrowseController::clearSelection() {
     selectionAnchorPath_.clear();
     updateSelection({});
@@ -1197,18 +1383,39 @@ void BrowseController::setFilterText(const QString& text) {
     setStatusText(selectionStatusText());
 }
 
+void BrowseController::setFormatFilter(const QString& filter) {
+    const QString normalized = filter.trimmed().isEmpty()
+        ? QStringLiteral("all") : filter.trimmed().toLower();
+    if (formatFilter_ == normalized) return;
+    formatFilter_ = normalized;
+    filterModel_->setFormatFilter(formatFilter_);
+    emit formatFilterChanged();
+    setStatusText(selectionStatusText());
+}
+
+void BrowseController::setDirectoriesHidden(bool hidden) {
+    filterModel_->setDirectoriesHidden(hidden);
+}
+
 void BrowseController::setDisplayMode(int mode) {
     const int bounded = std::clamp(mode, 0, 2);
     if (displayMode_ == bounded) {
         return;
     }
     displayMode_ = bounded;
+    filterModel_->setDirectoriesHidden(bounded != 1);
     emit displayModeChanged();
 }
 
 void BrowseController::setSortMode(int mode) {
     if (mode != sortMode()) {
         applySorting(mode, false);
+    }
+}
+
+void BrowseController::setSortOrder(int mode, bool descending) {
+    if (mode != sortMode() || descending != sortDescending()) {
+        applySorting(mode, descending);
     }
 }
 
@@ -2144,6 +2351,11 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     }
     emit currentDirectoryChanged();
     emit navigationStateChanged();
+    if (formatFilter_ != QStringLiteral("all")) {
+        formatFilter_ = QStringLiteral("all");
+        filterModel_->setFormatFilter(formatFilter_);
+        emit formatFilterChanged();
+    }
     clearSelection();
     if (!directoryWatcher_->directories().isEmpty()) {
         directoryWatcher_->removePaths(directoryWatcher_->directories());

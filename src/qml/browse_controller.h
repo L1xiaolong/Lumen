@@ -66,6 +66,10 @@ class BrowseController final : public QObject {
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY clipboardStateChanged)
     Q_PROPERTY(bool canCompare READ canCompare NOTIFY selectionChanged)
     Q_PROPERTY(QString filterText READ filterText NOTIFY filterTextChanged)
+    Q_PROPERTY(QString formatFilter READ formatFilter WRITE setFormatFilter NOTIFY formatFilterChanged)
+    Q_PROPERTY(QVariantList availableFormatFilters READ availableFormatFilters NOTIFY availableFormatFiltersChanged)
+    Q_PROPERTY(int imageCount READ imageCount NOTIFY availableFormatFiltersChanged)
+    Q_PROPERTY(QVariantList currentSubfolders READ currentSubfolders NOTIFY currentSubfoldersChanged)
     Q_PROPERTY(int sortMode READ sortMode NOTIFY sortModeChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortModeChanged)
     Q_PROPERTY(QVariantMap detailsColumnWidths READ detailsColumnWidths NOTIFY detailsColumnWidthsChanged)
@@ -116,6 +120,10 @@ class BrowseController final : public QObject {
     [[nodiscard]] bool canPaste() const;
     [[nodiscard]] bool canCompare() const;
     [[nodiscard]] QString filterText() const { return filterText_; }
+    [[nodiscard]] QString formatFilter() const { return formatFilter_; }
+    [[nodiscard]] QVariantList availableFormatFilters() const;
+    [[nodiscard]] int imageCount() const;
+    [[nodiscard]] QVariantList currentSubfolders() const;
     [[nodiscard]] int sortMode() const;
     [[nodiscard]] bool sortDescending() const;
     [[nodiscard]] QVariantMap detailsColumnWidths() const { return detailsColumnWidths_; }
@@ -148,11 +156,16 @@ class BrowseController final : public QObject {
     void setSharedRecentLocations(const QStringList& paths);
 
     Q_INVOKABLE void openDirectory(const QString& path);
+    Q_INVOKABLE void navigateToDirectory(const QString& path);
     Q_INVOKABLE void openRecentDirectory(const QString& path);
+    [[nodiscard]] bool lastNavigationWasExplicit() const { return !suppressProjectAutoRegister_; }
     Q_INVOKABLE void removeRecentDirectory(const QString& path);
     Q_INVOKABLE void openDirectoryUrl(const QUrl& url);
     Q_INVOKABLE void loadFolderTreeChildren(const QString& path);
     Q_INVOKABLE QVariantList childFolders(const QString& path) const;
+    Q_INVOKABLE QVariantList siblingFolders() const;
+    Q_INVOKABLE QString parentDirectory() const;
+    Q_INVOKABLE QString findMatchingFileInDirectory(const QString& sourcePath) const;
     Q_INVOKABLE bool isNetworkPath(const QString& path) const;
     Q_INVOKABLE QModelIndex folderTreeIndex(const QString& path, const QString& branchPath = {}) const;
     Q_INVOKABLE QAbstractItemModel* folderTreeBranch(const QString& path);
@@ -166,11 +179,14 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void activatePath(const QString& path);
     Q_INVOKABLE void activateTreeItem(const QString& path);
     Q_INVOKABLE void selectPath(const QString& path, bool extend = false, bool toggle = false);
+    Q_INVOKABLE void removeSelectedPath(const QString& path);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE QString registerThumbnailViewport();
     Q_INVOKABLE void setThumbnailViewport(const QString& owner, const QVariantList& entries, bool fast);
     Q_INVOKABLE int thumbnailIndexForPath(const QString& path) const;
     Q_INVOKABLE void setFilterText(const QString& text);
+    Q_INVOKABLE void setFormatFilter(const QString& filter);
+    Q_INVOKABLE void setDirectoriesHidden(bool hidden);
     // Remembers where the user is in the current folder so the next launch reopens that spot.
     // Called from the QML grid as the offset changes; only the in-memory entry updates, the
     // persisted map is rewritten on navigation and shutdown.
@@ -179,6 +195,7 @@ class BrowseController final : public QObject {
     // only), or -1 when nothing should be restored.
     Q_INVOKABLE qreal consumeSavedViewportScroll();
     Q_INVOKABLE void setSortMode(int mode);
+    Q_INVOKABLE void setSortOrder(int mode, bool descending);
     Q_INVOKABLE void sortByColumn(int mode);
     Q_INVOKABLE void setDetailsColumnWidth(int column, int width);
     Q_INVOKABLE void setDisplayMode(int mode);
@@ -231,6 +248,9 @@ class BrowseController final : public QObject {
     void sortModeChanged();
     void detailsColumnWidthsChanged();
     void filterTextChanged();
+    void formatFilterChanged();
+    void availableFormatFiltersChanged();
+    void currentSubfoldersChanged();
     void displayModeChanged();
     void gridCellWidthChanged();
     void galleryImageChanged();
@@ -328,6 +348,7 @@ class BrowseController final : public QObject {
     QString statusText_;
     bool showingSelectionStatus_ = false;
     QString filterText_;
+    QString formatFilter_ = QStringLiteral("all");
     int navigationHistoryIndex_ = -1;
     quint64 scanGeneration_ = 0;
     quint64 directoryRequestGeneration_ = 0;
@@ -360,6 +381,7 @@ class BrowseController final : public QObject {
     LoadHandle galleryFullHandle_;
     bool galleryFullRequested_ = false;
     bool galleryFullResolution_ = false;
+    bool suppressProjectAutoRegister_ = false;
 };
 
 } // namespace mvpview

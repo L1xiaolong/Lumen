@@ -2,967 +2,941 @@ pragma ComponentBehavior: Bound
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import "."
 
+// Codex-style minimalist sidebar:
+// Top quick-action command stack (Open Folder, Split Pane, Command Palette) +
+// curated "Projects" tree showing ONLY folders the user has opened, with expandable
+// sub-projects, safe manual removal (+ Undo), auto-pruning of deleted local folders,
+// and automatic temporary hiding of offline NAS/removable volumes.
 Rectangle {
     id: root
+    objectName: "folderNavigator"
     required property var controller
-    property var workspaceController: null
-    readonly property var favoritesModel: workspaceController ? workspaceController.favoriteFolderModel : null
+    required property var workspaceController
+    property var settingsController: null
     property bool browsingEnabled: true
-    property string contextPath: ""
-    property bool contextIsRecent: false
-    readonly property bool contextIsFavorite: !!workspaceController &&
-        !!workspaceController.favoriteFolders && workspaceController.favoriteFolders.length > 0 &&
-        workspaceController.isFavoriteFolder(contextPath)
     property string iconPrefix: Theme.iconPrefix
-    property string platformName: Qt.platform.os
+    property string openFolderShortcutText: Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"
+    property string navigatorShortcutText: Qt.platform.os === "osx" ? "⌥⌘S" : "Ctrl+B"
 
-    readonly property bool macStyle: platformName === "osx"
-    readonly property int indentWidth: 16
-    readonly property int itemHeight: 30
-    readonly property int iconSize_: 16
-    readonly property color selectionBg: Theme.explorerSelectionBg
-    readonly property color hoverBg: Theme.softHover
-    readonly property color sidebarText: Theme.graphiteInk
-    readonly property string nativeFont: Theme.uiFont
+    signal openFolderRequested()
+    signal addPaneRequested()
+    signal toggleSidebarRequested()
+    signal settingsRequested()
 
-    objectName: "folderNavigatorSurface"
-    color: Theme.sidebarSurface
-    enabled: browsingEnabled
-    opacity: browsingEnabled ? 1 : 0.45
+    color: Theme.shellSurface
     clip: true
 
-    function pathLabel(path) {
-        const parts = String(path).split(/[\\/]/)
-        return parts.length > 0 && parts[parts.length - 1].length > 0
-                ? parts[parts.length - 1] : path
+    readonly property bool macOS: Qt.platform.os === "osx"
+    readonly property string currentPath: controller ? controller.currentDirectory : ""
+    readonly property int paneCount: workspaceController && workspaceController.paneCount !== undefined
+        ? workspaceController.paneCount : 1
+    readonly property bool canAddPane: !workspaceController || workspaceController.canAddPane === undefined
+        ? true : workspaceController.canAddPane
+    readonly property var projectItems: workspaceController && workspaceController.projects !== undefined
+        ? workspaceController.projects : []
+    readonly property var openPaneDirs: workspaceController && workspaceController.paneDirectories !== undefined
+        ? workspaceController.paneDirectories : []
+    readonly property string lastRemovedName: workspaceController && workspaceController.lastRemovedProjectName !== undefined
+        ? workspaceController.lastRemovedProjectName : ""
+
+    property var expandedPaths: ({})
+    property var childrenCache: ({})
+    property int treeRevision: 0
+
+    property string contextPath: ""
+    property bool contextIsRoot: false
+    property bool contextPinned: false
+
+    function normalizePath(path) {
+        let s = String(path || "").replace(/\\/g, "/")
+        while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1)
+        return Qt.platform.os === "windows" ? s.toLowerCase() : s
     }
 
-    function favoriteEntry(path) {
-        return { label: root.pathLabel(path), path: path, kind: "favorite",
-                 remote: root.controller.isNetworkPath(path) }
+    function pathsMatch(a, b) {
+        const na = normalizePath(a)
+        const nb = normalizePath(b)
+        return na.length > 0 && na === nb
     }
 
-    function folderIcon(expanded) {
-        return root.iconPrefix + (expanded ? "folder-open.svg" : "folder.svg")
-    }
-    function placeIcon(entry) {
-        if (entry.remote) return root.iconPrefix + "nav-network.svg"
-        const icons = {home:"nav-home", desktop:"nav-desktop", documents:"nav-documents",
-                       downloads:"nav-downloads", pictures:"nav-pictures", drive:"nav-drive"}
-        return root.iconPrefix + (icons[entry.kind] || "folder") + ".svg"
-    }
-    function samePath(left, right) {
-        let a = String(left).replace(/[\\/]+$/, "")
-        let b = String(right).replace(/[\\/]+$/, "")
-        if (root.platformName === "windows") { a = a.toLowerCase(); b = b.toLowerCase() }
-        return a === b
+    function isPathInside(candidate, ancestor) {
+        const nc = normalizePath(candidate)
+        const na = normalizePath(ancestor)
+        if (nc.length === 0 || na.length === 0) return false
+        if (nc === na) return true
+        return nc.indexOf(na + "/") === 0
     }
 
-    function openInNewPane(path) {
-        if (!root.workspaceController || !root.workspaceController.canAddPane)
-            return
-        root.workspaceController.addFileManagerPane()
-        const pane = root.workspaceController.activePane
-        if (pane)
-            pane.openDirectory(path)
+    function paneNumberForPath(path) {
+        if (!openPaneDirs || openPaneDirs.length === 0) return 0
+        for (let i = 0; i < openPaneDirs.length; ++i) {
+            if (pathsMatch(openPaneDirs[i].path, path)) return i + 1
+        }
+        return 0
     }
 
-    function quickAccessEntries() {
-        const entries = []
-        const seen = ({})
-        const places = root.controller.nativeSidebarPlaces || []
-        for (let index = 0; index < places.length; ++index) {
-            const place = places[index]
-            const key = root.platformName === "windows"
-                    ? String(place.path).toLowerCase() : String(place.path)
-            if (!seen[key]) {
-                entries.push(place)
-                seen[key] = true
+    function isExpanded(path) {
+        const rev = treeRevision
+        return !!expandedPaths[normalizePath(path)]
+    }
+
+    function setExpanded(path, expand) {
+        const key = normalizePath(path)
+        if (key.length === 0) return
+        const next = Object.assign({}, expandedPaths)
+        if (expand) {
+            next[key] = true
+            if (workspaceController && workspaceController.loadProjectChildren !== undefined) {
+                workspaceController.loadProjectChildren(path)
             }
+        } else {
+            delete next[key]
         }
-        return entries
+        expandedPaths = next
+        treeRevision += 1
     }
 
-    function recentEntries() {
-        const entries = []
-        const seen = ({})
-        const recent = root.controller.recentFolders || []
-        for (let index = 0; index < recent.length && index < 4; ++index) {
-            const path = String(recent[index])
-            const key = root.platformName === "windows" ? path.toLowerCase() : path
-            if (!seen[key]) {
-                entries.push({ label: root.pathLabel(path), path: path, kind: "recent",
-                               remote: root.controller.isNetworkPath !== undefined &&
-                                       root.controller.isNetworkPath(path) })
-                seen[key] = true
-            }
-        }
-        return entries
+    function toggleExpanded(path) {
+        setExpanded(path, !isExpanded(path))
     }
 
-    property var expandedDrives: ({})
-    property bool recentExpanded: true
-    property bool quickAccessExpanded: true
-    property bool locationsExpanded: macStyle || platformName === "windows"
-
-    ListModel {
-        id: drivePlaces
-        dynamicRoles: true
+    function refreshNodeChildren(path) {
+        if (workspaceController && workspaceController.loadProjectChildren !== undefined) {
+            workspaceController.loadProjectChildren(path)
+        }
     }
 
-    function syncDrivePlaces() {
-        if (!controller || !drivePlaces)
-            return
-        const places = platformName === "windows" && browsingEnabled
-                ? controller.nativeDrivePlaces || [] : []
-        // Update by path so adding/removing a drive does not recreate other expanded trees.
-        for (let row = drivePlaces.count - 1; row >= 0; --row) {
-            const path = drivePlaces.get(row).place.path
-            if (!places.some(function (place) { return place.path === path }))
-                drivePlaces.remove(row)
-        }
-        for (let row = 0; row < places.length; ++row) {
-            let existing = -1
-            for (let index = row; index < drivePlaces.count; ++index) {
-                if (drivePlaces.get(index).place.path === places[row].path) {
-                    existing = index
-                    break
+    function revealCurrentPathInProjects() {
+        const cur = currentPath
+        if (cur.length === 0 || !projectItems || projectItems.length === 0) return
+        for (let i = 0; i < projectItems.length; ++i) {
+            const proj = projectItems[i]
+            if (!pathsMatch(cur, proj.path) && isPathInside(cur, proj.path)) {
+                // Expand each ancestor segment from proj.path down to cur's parent.
+                const next = Object.assign({}, expandedPaths)
+                const rel = cur.slice(proj.path.length).replace(/^\/+/, "")
+                const parts = rel.split("/").filter(function(p) { return p.length > 0 })
+                let walk = proj.path
+                const rootKey = normalizePath(walk)
+                if (!next[rootKey]) {
+                    next[rootKey] = true
+                    refreshNodeChildren(walk)
                 }
-            }
-            if (existing < 0)
-                drivePlaces.insert(row, { place: places[row] })
-            else {
-                if (existing !== row)
-                    drivePlaces.move(existing, row, 1)
-                drivePlaces.setProperty(row, "place", places[row])
+                for (let j = 0; j < parts.length - 1; ++j) {
+                    walk = walk + "/" + parts[j]
+                    const wk = normalizePath(walk)
+                    if (!next[wk]) {
+                        next[wk] = true
+                        refreshNodeChildren(walk)
+                    }
+                }
+                expandedPaths = next
+                treeRevision += 1
+                break
             }
         }
     }
 
-    Component.onCompleted: syncDrivePlaces()
-    onPlatformNameChanged: syncDrivePlaces()
-    onBrowsingEnabledChanged: syncDrivePlaces()
-    onControllerChanged: {
-        syncDrivePlaces()
-        Qt.callLater(revealActivePath)
+    function openFolder(path, inNewPane) {
+        if (!path || path.length === 0) return
+        if (inNewPane && workspaceController && workspaceController.openDirectoryInNewPane !== undefined) {
+            workspaceController.openDirectoryInNewPane(path)
+        } else if (controller) {
+            if (controller.navigateToDirectory !== undefined)
+                controller.navigateToDirectory(path)
+            else
+                controller.openDirectory(path)
+        }
     }
+
+    readonly property var flattenedNodes: {
+        const rev = treeRevision
+        const roots = projectItems || []
+        const result = []
+
+        function appendChildren(parentPath, depth) {
+            if (depth > 8) return
+            const key = normalizePath(parentPath)
+            const kids = childrenCache[key] || []
+            for (let i = 0; i < kids.length; ++i) {
+                const kid = kids[i]
+                const kKey = normalizePath(kid.path)
+                const exp = !!expandedPaths[kKey]
+                const cachedKids = childrenCache[kKey]
+                const hasKids = cachedKids !== undefined ? cachedKids.length > 0 : !!kid.hasChildren
+                result.push({
+                    path: kid.path,
+                    name: kid.name,
+                    depth: depth,
+                    isRoot: false,
+                    pinned: false,
+                    hasChildren: hasKids,
+                    expanded: exp
+                })
+                if (exp && hasKids) appendChildren(kid.path, depth + 1)
+            }
+        }
+
+        for (let r = 0; r < roots.length; ++r) {
+            const p = roots[r]
+            const rKey = normalizePath(p.path)
+            const exp = !!expandedPaths[rKey]
+            const cachedKids = childrenCache[rKey]
+            const hasKids = cachedKids !== undefined ? cachedKids.length > 0 : !!p.hasSubfolders
+            result.push({
+                path: p.path,
+                name: p.name,
+                depth: 0,
+                isRoot: true,
+                pinned: !!p.pinned,
+                hasChildren: hasKids,
+                expanded: exp
+            })
+            if (exp && hasKids) appendChildren(p.path, 1)
+        }
+        return result
+    }
+
+    onCurrentPathChanged: revealCurrentPathInProjects()
+    onProjectItemsChanged: revealCurrentPathInProjects()
 
     Connections {
-        target: root.controller
-        function onNativeDrivePlacesChanged() { root.syncDrivePlaces() }
+        target: root.workspaceController
+        ignoreUnknownSignals: true
+        function onProjectChildrenLoaded(path, children, available) {
+            const key = root.normalizePath(path)
+            const next = Object.assign({}, root.childrenCache)
+            if (available) {
+                next[key] = children || []
+            } else {
+                delete next[key]
+            }
+            root.childrenCache = next
+            root.treeRevision += 1
+        }
     }
 
-    function belongsTo(path, parentPath) {
-        const candidate = String(path).replace(/\\/g, "/")
-        const parent = String(parentPath).replace(/\\/g, "/")
-        const key = platformName === "windows" ? candidate.toLowerCase() : candidate
-        const parentKey = platformName === "windows" ? parent.toLowerCase() : parent
-        return key === parentKey || key.startsWith(parentKey.endsWith("/")
-                                                   ? parentKey : parentKey + "/")
-    }
-
-    function setDriveExpanded(path, expanded) {
-        const state = Object.assign({}, expandedDrives)
-        state[path] = expanded
-        expandedDrives = state
-    }
-
-    signal activePathChanged()
-    function revealActivePath() {
-        if (macStyle && controller.currentDirectory.length > 0)
-            locationsExpanded = true
-        const state = ({})
-        const places = root.controller.nativeDrivePlaces || []
-        for (const place of places)
-            state[place.path] = root.belongsTo(root.controller.currentDirectory, place.path)
-        expandedDrives = state
-        activePathChanged()
-    }
-
-    Connections {
-        target: root.controller
-        function onCurrentDirectoryChanged() { root.revealActivePath() }
-    }
-
-    component SidebarPlace: Rectangle {
-        id: place
-        required property var entry
-        property int iconX: entry.kind === "drive" ? 32 : 16
-
-        Layout.fillWidth: true
-        implicitHeight: root.itemHeight
-        color: "transparent"
-        readonly property bool isCurrentDir: root.samePath(entry.path, root.controller.currentDirectory)
-        readonly property bool selected: entry.kind !== "recent" && entry.kind !== "favorite" && isCurrentDir
-        readonly property bool rowHovered: sidebarPlaceMouse.containsMouse || openPaneMouse.containsMouse
-
-        ToolTip.visible: (entry.kind === "recent" || entry.kind === "favorite") &&
-                         sidebarPlaceMouse.containsMouse
-        ToolTip.delay: 500
-        ToolTip.text: String(entry.path)
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            anchors.topMargin: 1
-            anchors.bottomMargin: 1
+    // Reusable Codex-style top action row button
+    component SidebarActionButton: Button {
+        id: actionBtn
+        property string iconName: ""
+        property string badgeText: ""
+        property bool badgeAccent: false
+        property string shortcutHint: ""
+        width: parent ? parent.width : 208
+        height: 29
+        padding: 0
+        hoverEnabled: true
+        opacity: enabled ? 1.0 : Theme.disabledOpacity
+        background: Rectangle {
             radius: 6
-            color: parent.selected ? Theme.accentSurface : root.hoverBg
-            opacity: parent.selected ? (Theme.darkMode ? 0.55 : 0.65)
-                     : parent.rowHovered ? 1.0 : 0.0
-            Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-            Rectangle {
-                visible: place.selected
-                anchors.left: parent.left
-                anchors.leftMargin: 3
+            color: actionBtn.down ? Theme.pressedSurface
+                 : actionBtn.hovered ? Theme.softHover : "transparent"
+            border.width: actionBtn.visualFocus ? 1 : 0
+            border.color: Theme.keyboardFocus
+        }
+        contentItem: Item {
+            Image {
+                id: actIcon
+                x: 8
                 anchors.verticalCenter: parent.verticalCenter
-                width: 3
+                width: 14
                 height: 14
-                radius: 1.5
-                color: Theme.accent
+                source: actionBtn.iconName.length > 0 ? root.iconPrefix + actionBtn.iconName : ""
+                sourceSize: Qt.size(28, 28)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+                opacity: actionBtn.badgeAccent || actionBtn.hovered ? 0.92 : 0.68
             }
-        }
+            Text {
+                anchors.left: actIcon.right
+                anchors.leftMargin: 8
+                anchors.right: rightIndicator.left
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: actionBtn.text
+                color: actionBtn.hovered ? Theme.graphiteInk : Theme.sidebarActionInk
+                font.family: Theme.uiFont
+                font.pixelSize: 12
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+            Item {
+                id: rightIndicator
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: actionBtn.badgeText.length > 0
+                       ? actBadge.width
+                       : (actionBtn.shortcutHint.length > 0 ? actShortcut.width : 0)
+                height: 18
 
-        Image {
-            x: place.iconX
-            anchors.verticalCenter: parent.verticalCenter
-            width: root.iconSize_
-            height: root.iconSize_
-            source: root.placeIcon(parent.entry)
-            sourceSize: Qt.size(32, 32)
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-            opacity: parent.selected ? 0.98 : 0.86
-        }
-
-        Text {
-            objectName: "sidebarPlaceLabel-" + parent.entry.path
-            x: place.iconX + 24
-            width: Math.max(0, parent.width - x - (openNewPaneBtn.visible ? 36 : 14))
-            anchors.verticalCenter: parent.verticalCenter
-            text: parent.entry.label
-            elide: Text.ElideMiddle
-            color: parent.selected ? Theme.accent : root.sidebarText
-            font.family: root.nativeFont
-            font.pixelSize: 13
-            font.weight: parent.isCurrentDir ? Theme.emphasisFontWeight : Theme.bodyFontWeight
-        }
-
-        MouseArea {
-            id: sidebarPlaceMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onClicked: function(mouse) {
-                const entry = parent.entry
-                if (mouse.button === Qt.RightButton) {
-                    root.contextPath = String(entry.path)
-                    root.contextIsRecent = entry.kind === "recent"
-                    sidebarMenu.popup()
-                    return
+                Rectangle {
+                    id: actBadge
+                    visible: actionBtn.badgeText.length > 0
+                    anchors.centerIn: parent
+                    width: actBadgeLbl.implicitWidth + 10
+                    height: 17
+                    radius: 5
+                    color: actionBtn.badgeAccent ? Theme.accentSurface : Theme.softHover
+                    Text {
+                        id: actBadgeLbl
+                        anchors.centerIn: parent
+                        text: actionBtn.badgeText
+                        color: actionBtn.badgeAccent ? Theme.accent : Theme.mutedInk
+                        font.family: Theme.monoFont
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
                 }
-                if (entry.kind === "recent")
-                    root.controller.openRecentDirectory(entry.path)
-                else
-                    root.controller.openDirectory(entry.path)
+                Text {
+                    id: actShortcut
+                    visible: actionBtn.badgeText.length === 0 && actionBtn.shortcutHint.length > 0
+                    anchors.centerIn: parent
+                    text: actionBtn.shortcutHint
+                    color: Theme.faintInk
+                    font.family: Theme.monoFont
+                    font.pixelSize: 10
+                }
             }
         }
+    }
 
-        Rectangle {
-            id: openNewPaneBtn
-            visible: place.rowHovered && !!root.workspaceController && root.workspaceController.canAddPane
-            anchors.right: parent.right
-            anchors.rightMargin: 12
+    // 0. Compact Sidebar Utility Bar (collapse toggle on left; theme & settings on right — zero brand clutter)
+    Item {
+        id: sidebarBrandRow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: 8
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        height: 30
+
+        AppIconButton {
+            id: sidebarCollapseButton
+            objectName: "sidebarCollapseButton"
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            width: 20
-            height: 20
-            radius: 4
-            color: openPaneMouse.pressed ? Theme.pressedSurface
-                 : openPaneMouse.containsMouse ? Theme.raisedSurface : "transparent"
-            border.width: openPaneMouse.containsMouse ? 1 : 0
-            border.color: Theme.borderSubtle
+            controlSize: 26
+            renderedIconSize: 15
+            iconSource: root.iconPrefix + "sidebar.svg"
+            toolTipText: qsTranslate("TopToolbar.ui", "Hide sidebar")
+            shortcutText: root.navigatorShortcutText
+            onClicked: root.toggleSidebarRequested()
+        }
+
+        Row {
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            AppIconButton {
+                id: themeToggleButton
+                objectName: "themeToggleButton"
+                visible: !!root.settingsController
+                controlSize: 26
+                renderedIconSize: 15
+                iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
+                toolTipText: Theme.darkMode ? qsTranslate("BrowsePage", "Switch to light theme")
+                                            : qsTranslate("BrowsePage", "Switch to dark theme")
+                onClicked: {
+                    if (root.settingsController)
+                        root.settingsController.theme = Theme.darkMode ? "light" : "dark"
+                }
+            }
+
+            AppIconButton {
+                id: sidebarSettingsButton
+                objectName: "settingsButton"
+                controlSize: 26
+                renderedIconSize: 15
+                iconSource: root.iconPrefix + "settings.svg"
+                toolTipText: qsTranslate("TopToolbar.ui", "Settings")
+                onClicked: root.settingsRequested()
+            }
+        }
+    }
+
+    // 1. Codex Top Quick-Action Stack (ONLY the 2 high-frequency folder/split actions)
+    Column {
+        id: actionStack
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: sidebarBrandRow.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 8
+        spacing: 2
+
+        SidebarActionButton {
+            id: sidebarOpenFolderButton
+            objectName: "sidebarOpenFolderButton"
+            iconName: "folder-open.svg"
+            text: qsTr("Open folder")
+            shortcutHint: root.openFolderShortcutText
+            enabled: root.browsingEnabled
+            onClicked: root.openFolderRequested()
+        }
+
+        SidebarActionButton {
+            id: sidebarSplitPaneButton
+            objectName: "sidebarSplitPaneButton"
+            iconName: "folder-pane-plus.svg"
+            text: qsTr("Add split pane")
+            badgeText: root.paneCount > 1 ? qsTr("%1 Panes").arg(root.paneCount) : ""
+            badgeAccent: root.paneCount > 1
+            enabled: root.canAddPane
+            onClicked: root.addPaneRequested()
+        }
+    }
+
+    Rectangle {
+        id: stackDivider
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: actionStack.bottom
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        anchors.topMargin: 8
+        height: 1
+        color: Theme.borderSubtle
+    }
+
+    // 2. Projects Section Header
+    Item {
+        id: projectsHeader
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: stackDivider.bottom
+        anchors.topMargin: 6
+        height: 26
+
+        Row {
+            anchors.left: parent.left
+            anchors.leftMargin: 14
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
 
             Text {
-                anchors.centerIn: parent
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Projects")
+                color: Theme.faintInk
+                font.family: Theme.uiFont
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
+
+            Text {
+                visible: root.projectItems.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                text: String(root.projectItems.length)
+                color: Theme.faintInk
+                font.family: Theme.monoFont
+                font.pixelSize: 10
+            }
+        }
+
+        Button {
+            id: addProjectInlineBtn
+            objectName: "sidebarAddProjectButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: 22
+            height: 22
+            padding: 0
+            hoverEnabled: true
+            enabled: root.browsingEnabled
+            onClicked: root.openFolderRequested()
+            ToolTip.visible: hovered
+            ToolTip.delay: 450
+            ToolTip.text: qsTr("Add project folder…")
+            background: Rectangle {
+                radius: 5
+                color: addProjectInlineBtn.down ? Theme.pressedSurface
+                     : addProjectInlineBtn.hovered ? Theme.softHover : "transparent"
+            }
+            contentItem: Text {
                 text: "+"
-                color: openPaneMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
-                font.family: root.nativeFont
-                font.pixelSize: 13
+                color: addProjectInlineBtn.hovered ? Theme.graphiteInk : Theme.mutedInk
+                font.family: Theme.uiFont
+                font.pixelSize: 14
                 font.weight: Font.Medium
-            }
-
-            ToolTip.visible: openPaneMouse.containsMouse
-            ToolTip.text: qsTr("Open in new pane")
-            ToolTip.delay: 500
-
-            MouseArea {
-                id: openPaneMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.openInNewPane(place.entry.path)
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
             }
         }
     }
 
-    ScrollView {
-        id: navigationScroll
-        objectName: "navigationScroll"
-        anchors.fill: parent
+    // 3. Curated Projects & Sub-Projects Tree
+    ListView {
+        id: projectListView
+        objectName: "projectsListView"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: projectsHeader.bottom
+        anchors.bottom: undoBanner.visible ? undoBanner.top : parent.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 2
+        anchors.bottomMargin: undoBanner.visible ? 6 : 4
         clip: true
-        contentWidth: availableWidth
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-
-        ColumnLayout {
-            id: navigationColumn
-            width: navigationScroll.availableWidth
-            spacing: 0
-
-            readonly property var recentItems: root.browsingEnabled ? root.recentEntries() : []
-
-            Item {
-                Layout.fillWidth: true
-                implicitHeight: 8
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                visible: navigationColumn.recentItems.length > 0
-                implicitHeight: visible ? 26 : 0
-                color: "transparent"
-
-                Text {
-                    id: recentHeading
-                    objectName: "nativeRecentHeading"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Recent")
-                    color: recentHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
-                    font.family: root.nativeFont
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                    font.letterSpacing: 0.6
-                }
-                Image {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 11
-                    height: 11
-                    source: root.iconPrefix + "chevron-down.svg"
-                    rotation: root.recentExpanded ? 0 : -90
-                    opacity: recentHeaderMouse.containsMouse ? 0.75 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                }
-                MouseArea {
-                    id: recentHeaderMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.recentExpanded = !root.recentExpanded
-                }
-            }
-
-            Repeater {
-                model: root.recentExpanded ? navigationColumn.recentItems : []
-                delegate: SidebarPlace {
-                    required property var modelData
-                    entry: modelData
-                }
-            }
-
-            Item {
-                Layout.fillWidth: true
-                visible: navigationColumn.recentItems.length > 0
-                implicitHeight: visible ? (root.recentExpanded ? 14 : 6) : 0
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 26
-                color: "transparent"
-
-                Text {
-                    id: quickAccessHeading
-                    objectName: "nativeQuickAccessHeading"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Quick Access")
-                    color: quickHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
-                    font.family: root.nativeFont
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                    font.letterSpacing: 0.6
-                }
-                Image {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 11
-                    height: 11
-                    source: root.iconPrefix + "chevron-down.svg"
-                    rotation: root.quickAccessExpanded ? 0 : -90
-                    opacity: quickHeaderMouse.containsMouse ? 0.75 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                }
-                MouseArea {
-                    id: quickHeaderMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.quickAccessExpanded = !root.quickAccessExpanded
-                }
-            }
-
-            Repeater {
-                model: (root.browsingEnabled && root.quickAccessExpanded) ? root.quickAccessEntries() : []
-                delegate: SidebarPlace {
-                    required property var modelData
-                    entry: modelData
-                }
-            }
-
-            Item {
-                Layout.fillWidth: true
-                implicitHeight: root.quickAccessExpanded ? 14 : 6
-            }
-
-            AbstractButton {
-                id: favoritesHeader
-                objectName: "favoritesHeading"
-                Layout.fillWidth: true
-                visible: !!root.favoritesModel && favoriteRoots.count > 0
-                implicitHeight: visible ? 26 : 0
-                checkable: true
-                checked: true
-                hoverEnabled: true
-                focusPolicy: Qt.StrongFocus
-                text: qsTr("Favorites")
-                Accessible.name: text
-                background: Rectangle {
-                    color: favoritesHeader.visualFocus ? root.hoverBg : "transparent"
-                    radius: 5
-                }
-                contentItem: Item {
-                    Text {
-                        x: 16
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: favoritesHeader.text
-                        color: favoritesHeader.hovered ? Theme.graphiteInk : Theme.faintInk
-                        font.family: root.nativeFont
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                        font.letterSpacing: 0.6
-                    }
-                    Image {
-                        anchors.right: parent.right
-                        anchors.rightMargin: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 11
-                        height: 11
-                        source: root.iconPrefix + "chevron-down.svg"
-                        rotation: favoritesHeader.checked ? 0 : -90
-                        opacity: favoritesHeader.hovered ? 0.75 : 0
-                        Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-                        Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                    }
-                }
-            }
-
-            Repeater {
-                id: favoriteRoots
-                model: root.favoritesModel
-                delegate: ColumnLayout {
-                    id: favoriteBranch
-                    required property string display
-                    readonly property string path: display
-                    objectName: "favoriteBranch-" + path
-                    property var childrenPaths: []
-                    property bool loading: false
-                    property bool available: true
-                    Layout.fillWidth: true
-                    spacing: 0
-                    visible: favoritesHeader.checked
-
-                    Connections {
-                        target: root.workspaceController
-                        function onFavoriteChildrenLoaded(path, children, available) {
-                            if (path !== favoriteBranch.path || !favoriteDisclosure.checked)
-                                return
-                            favoriteBranch.childrenPaths = children
-                            favoriteBranch.available = available
-                            favoriteBranch.loading = false
-                        }
-                    }
-
-                    SidebarPlace {
-                        entry: root.favoriteEntry(favoriteBranch.path)
-                        iconX: 32
-                        AppIconButton {
-                            id: favoriteDisclosure
-                            objectName: "favoriteDisclosure-" + favoriteBranch.path
-                            x: 6
-                            anchors.verticalCenter: parent.verticalCenter
-                            controlSize: 24
-                            checkable: true
-                            suppressCheckedBackground: true
-                            focusPolicy: Qt.StrongFocus
-                            toolTipText: checked ? qsTr("Collapse subfolders") : qsTr("Expand subfolders")
-                            onToggled: {
-                                if (!checked)
-                                    return
-                                favoriteBranch.loading = true
-                                favoriteBranch.childrenPaths = []
-                                root.workspaceController.loadFavoriteChildren(favoriteBranch.path)
-                            }
-                            contentItem: Item {
-                                Image {
-                                    anchors.centerIn: parent
-                                    width: 12
-                                    height: 12
-                                    source: root.iconPrefix + "chevron-down.svg"
-                                    rotation: favoriteDisclosure.checked ? 0 : -90
-                                    opacity: 0.65
-                                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                                }
-                            }
-                        }
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.leftMargin: 48
-                        Layout.rightMargin: 12
-                        Layout.topMargin: 3
-                        Layout.bottomMargin: 4
-                        visible: favoriteDisclosure.checked && favoriteBranch.childrenPaths.length === 0
-                        text: favoriteBranch.loading ? qsTr("Loading subfolders…")
-                            : favoriteBranch.available ? qsTr("No subfolders") : qsTr("Folder unavailable")
-                        color: Theme.mutedInk
-                        font.family: root.nativeFont
-                        font.pixelSize: Theme.metadataFontSize
-                        wrapMode: Text.Wrap
-                    }
-                    Repeater {
-                        model: favoriteDisclosure.checked ? favoriteBranch.childrenPaths : []
-                        delegate: SidebarPlace {
-                            required property string modelData
-                            objectName: "favoriteChild-" + modelData
-                            entry: root.favoriteEntry(modelData)
-                            iconX: 48
-                        }
-                    }
-                }
-            }
-
-            Item {
-                Layout.fillWidth: true
-                implicitHeight: favoritesHeader.visible ? 8 : 0
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 26
-                color: "transparent"
-
-                Text {
-                    id: locationsHeading
-                    objectName: "nativeLocationsHeading"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Locations")
-                    color: locationsHeaderMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
-                    font.family: root.nativeFont
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                    font.letterSpacing: 0.6
-                }
-                Image {
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 11
-                    height: 11
-                    source: root.iconPrefix + "chevron-down.svg"
-                    rotation: root.locationsExpanded ? 0 : -90
-                    opacity: locationsHeaderMouse.containsMouse ? 0.75 : 0
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                }
-                MouseArea {
-                    id: locationsHeaderMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.locationsExpanded = !root.locationsExpanded
-                }
-            }
-
-            Repeater {
-                model: root.locationsExpanded ? drivePlaces : []
-                delegate: ColumnLayout {
-                    id: driveBranch
-                    required property var place
-                    readonly property string drivePath: String(place.path)
-                    readonly property bool expanded: root.expandedDrives[drivePath] === true
-                    Layout.fillWidth: true
-                    spacing: 0
-
-                    function revealDrive() {
-                        if (root.belongsTo(root.controller.currentDirectory, drivePath))
-                            root.setDriveExpanded(drivePath, true)
-                    }
-
-                    Component.onCompleted: {
-                        if (root.expandedDrives[drivePath] === undefined)
-                            revealDrive()
-                    }
-                    Connections {
-                        target: root
-                        function onActivePathChanged() { driveBranch.revealDrive() }
-                    }
-
-                    SidebarPlace {
-                        entry: driveBranch.place
-                        Image {
-                            x: 14
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 12
-                            height: 12
-                            source: root.iconPrefix + "chevron-down.svg"
-                            rotation: driveBranch.expanded ? 0 : -90
-                            opacity: 0.65
-                        }
-                        MouseArea {
-                            objectName: "driveDisclosure-" + driveBranch.drivePath
-                            width: root.indentWidth + 6
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: root.setDriveExpanded(driveBranch.drivePath,
-                                                           !driveBranch.expanded)
-                        }
-                    }
-
-                    Loader {
-                        objectName: "driveTreeLoader-" + driveBranch.drivePath
-                        Layout.fillWidth: true
-                        visible: driveBranch.expanded
-                        // Keep loaded branches alive so collapsing a drive preserves its children.
-                        active: driveBranch.expanded || item !== null
-                        sourceComponent: NavigationTree {
-                            drivePath: driveBranch.drivePath
-                        }
-                        readonly property NavigationTree branchTree: item as NavigationTree
-                        Layout.preferredHeight: visible && branchTree ? branchTree.implicitHeight : 0
-                    }
-                }
-            }
-
-            NavigationTree {
-                visible: root.platformName !== "windows" && root.locationsExpanded
-                // Effective visibility also follows the browse page during full-screen viewing.
-                // Keep the model attached while hidden so TreeView retains expanded folders.
-                model: root.platformName !== "windows" ? root.controller.folderTree : null
-            }
-
-        }
-    }
-    component NavigationTree: TreeView {
-        id: folderTree
-        objectName: "nativeFolderTree"
-        Layout.fillWidth: true
-        property string drivePath: ""
-        property bool pendingReveal: true
-        property bool collapseBeforeReveal: true
-        implicitHeight: rows * root.itemHeight
-        interactive: false
-        model: drivePath.length > 0
-               ? root.controller.folderTreeBranch(drivePath) : root.controller.folderTree
-        rootIndex: drivePath.length > 0
-                   ? undefined : root.controller.folderRootIndex
-
-        function requestReveal() {
-            pendingReveal = true
-            Qt.callLater(revealCurrentFolder)
-        }
-
-        function resetToCurrentPath() {
-            collapseBeforeReveal = true
-            requestReveal()
-        }
-
-        function revealCurrentFolder() {
-            if (!pendingReveal || !visible
-                    || root.controller.currentDirectory.length === 0
-                    || (drivePath.length > 0
-                        && !root.belongsTo(root.controller.currentDirectory, drivePath)))
-                return
-            const currentIndex = drivePath.length > 0
-                    ? root.controller.folderTreeIndex(root.controller.currentDirectory, drivePath)
-                    : root.controller.currentFolderTreeIndex
-            if (collapseBeforeReveal) {
-                collapseRecursively()
-                collapseBeforeReveal = false
-            }
-            expandToIndex(currentIndex)
-            if ((drivePath.length > 0
-                 && root.belongsTo(drivePath, root.controller.currentDirectory))
-                    || rowAtIndex(currentIndex) >= 0)
-                pendingReveal = false
-        }
-
-        Connections {
-            target: root.controller
-            function onCurrentDirectoryChanged() { folderTree.resetToCurrentPath() }
-        }
-        Connections {
-            target: root
-            function onActivePathChanged() { folderTree.resetToCurrentPath() }
-        }
-        // Each pane owns a branch proxy. Swapping it resets TreeView's expanded
-        // rows even when both panes share the same underlying filesystem model.
-        onModelChanged: requestReveal()
-        onRootIndexChanged: requestReveal()
-        Connections {
-            target: folderTree.model
-            function onModelReset() { folderTree.requestReveal() }
-        }
-        Connections {
-            target: root.controller.folderTree
-            function onDirectoryLoaded(path) {
-                if (root.belongsTo(root.controller.currentDirectory, path))
-                    Qt.callLater(folderTree.revealCurrentFolder)
-            }
-        }
-        onVisibleChanged: if (visible) Qt.callLater(revealCurrentFolder)
-        Component.onCompleted: {
-            if (drivePath.length > 0)
-                root.controller.loadFolderTreeChildren(drivePath)
-            Qt.callLater(revealCurrentFolder)
-        }
-
-        columnWidthProvider: function (column) { return width }
+        spacing: 1
         boundsBehavior: Flickable.StopAtBounds
-        clip: true
+        model: root.flattenedNodes
+        visible: root.projectItems.length > 0
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         delegate: Item {
-            id: treeDelegate
-            required property TreeView treeView
-            required property bool isTreeNode
-            required property bool expanded
-            required property bool hasChildren
-            required property int depth
-            required property int row
-            required property int column
-            required property string display
-            required property string filePath
+            id: nodeItem
+            required property var modelData
+            required property int index
 
-            implicitWidth: folderTree.width
-            implicitHeight: root.itemHeight
-            readonly property bool isDirectory: hasChildren || isTreeNode
-            readonly property bool isCurrentFolder:
-                filePath === root.controller.currentDirectory
-            readonly property bool rowHovered:
-                disclosureMouse.containsMouse || directoryMouse.containsMouse || treeOpenPaneMouse.containsMouse
-            function toggleDirectoryExpansion() {
-                if (!treeDelegate.isDirectory)
-                    return
-                folderTree.pendingReveal = false
-                if (treeDelegate.expanded)
-                    treeDelegate.treeView.collapse(treeDelegate.row)
-                else {
-                    treeDelegate.treeView.expand(treeDelegate.row)
-                    root.controller.loadFolderTreeChildren(treeDelegate.filePath)
-                }
-            }
+            readonly property int openPaneNum: root.paneNumberForPath(modelData.path)
+            readonly property bool isCurrentActive: root.pathsMatch(root.currentPath, modelData.path)
+            readonly property bool isMultiPaneOpen: root.paneCount > 1 && openPaneNum > 0
+            readonly property bool rowHovered: nodeHover.hovered
+            readonly property bool isRootProject: modelData.isRoot
 
-            Rectangle {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.topMargin: 1
-                anchors.bottomMargin: 1
-                radius: 6
-                color: treeDelegate.isCurrentFolder ? Theme.accentSurface : root.hoverBg
-                opacity: treeDelegate.isCurrentFolder ? (Theme.darkMode ? 0.55 : 0.65)
-                         : treeDelegate.rowHovered ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                Rectangle {
-                    visible: treeDelegate.isCurrentFolder
-                    anchors.left: parent.left
-                    anchors.leftMargin: 3
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 3
-                    height: 14
-                    radius: 1.5
-                    color: Theme.accent
-                }
-            }
+            width: projectListView.width
+            height: isRootProject ? 28 : 26
 
+            // Subtle vertical indent guides for nested sub-projects
             Repeater {
-                model: Math.max(0, treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0))
+                model: nodeItem.modelData.depth
                 delegate: Rectangle {
                     required property int index
-                    x: index * root.indentWidth + 14
+                    x: 13 + index * 16
                     y: 0
                     width: 1
-                    height: treeDelegate.height
-                    color: Theme.borderSubtle
-                }
-            }
-
-            Image {
-                x: (treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0)) * root.indentWidth + 8
-                anchors.verticalCenter: parent.verticalCenter
-                width: 12
-                height: 12
-                source: root.iconPrefix + "chevron-down.svg"
-                visible: treeDelegate.isDirectory
-                rotation: treeDelegate.expanded ? 0 : -90
-                opacity: 0.65
-                Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-            }
-
-            Image {
-                x: (treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0)) * root.indentWidth + root.indentWidth +
-                   (root.macStyle ? 9 : 8)
-                anchors.verticalCenter: parent.verticalCenter
-                width: root.iconSize_
-                height: root.iconSize_
-                source: root.folderIcon(treeDelegate.expanded)
-                sourceSize: Qt.size(32, 32)
-                opacity: 0.72
-            }
-
-            Text {
-                x: (treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0)) * root.indentWidth + root.indentWidth +
-                   root.iconSize_ + (root.macStyle ? 14 : 15)
-                width: Math.max(0, parent.width - x - (treeOpenNewPaneBtn.visible ? 36 : 12))
-                anchors.verticalCenter: parent.verticalCenter
-                text: treeDelegate.display
-                elide: Text.ElideMiddle
-                color: treeDelegate.isCurrentFolder ? Theme.accent : root.sidebarText
-                font.family: root.nativeFont
-                font.pixelSize: 13
-                font.weight: treeDelegate.isCurrentFolder ? Theme.emphasisFontWeight : Theme.bodyFontWeight
-            }
-
-            MouseArea {
-                id: disclosureMouse
-                objectName: "folderDisclosure-" + treeDelegate.row
-                x: (treeDelegate.depth + (folderTree.drivePath.length > 0 ? 1 : 0)) * root.indentWidth
-                width: root.indentWidth + 6
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                enabled: treeDelegate.isDirectory
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton
-                cursorShape: Qt.PointingHandCursor
-                onClicked: treeDelegate.toggleDirectoryExpansion()
-            }
-
-            MouseArea {
-                id: directoryMouse
-                objectName: "folderDirectory-" + treeDelegate.row
-                x: disclosureMouse.x + disclosureMouse.width
-                width: Math.max(0, parent.width - x)
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: function(mouse) {
-                    if (mouse.button === Qt.RightButton) {
-                        root.contextPath = treeDelegate.filePath
-                        root.contextIsRecent = false
-                        sidebarMenu.popup()
-                        return
-                    }
-                    root.controller.openDirectory(treeDelegate.filePath)
+                    height: nodeItem.height
+                    color: Theme.explorerIndentGuide
                 }
             }
 
             Rectangle {
-                id: treeOpenNewPaneBtn
-                visible: treeDelegate.rowHovered && !!root.workspaceController && root.workspaceController.canAddPane
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                width: 20
-                height: 20
-                radius: 4
-                color: treeOpenPaneMouse.pressed ? Theme.pressedSurface
-                     : treeOpenPaneMouse.containsMouse ? Theme.raisedSurface : "transparent"
-                border.width: treeOpenPaneMouse.containsMouse ? 1 : 0
-                border.color: Theme.borderSubtle
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "+"
-                    color: treeOpenPaneMouse.containsMouse ? Theme.graphiteInk : Theme.mutedInk
-                    font.family: root.nativeFont
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
+                id: rowBg
+                anchors.fill: parent
+                radius: 6
+                color: {
+                    if (nodeItem.isMultiPaneOpen)
+                        return nodeItem.openPaneNum === 2 ? Theme.paneSecondarySurface : Theme.accentSurface
+                    if (nodeItem.isCurrentActive)
+                        return Theme.explorerSelectionBg
+                    if (nodeItem.rowHovered)
+                        return Theme.explorerHoverBg
+                    return "transparent"
                 }
 
-                ToolTip.visible: treeOpenPaneMouse.containsMouse
-                ToolTip.text: qsTr("Open in new pane")
-                ToolTip.delay: 500
+                // Expand/Collapse Chevron (hidden cleanly on leaf projects)
+                Item {
+                    id: chevronHit
+                    x: 4 + nodeItem.modelData.depth * 16
+                    width: 16
+                    height: parent.height
+                    visible: nodeItem.modelData.hasChildren
+                    z: 3
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: nodeItem.modelData.expanded ? "▾" : "▸"
+                        color: chevronMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 10
+                    }
+
+                    MouseArea {
+                        id: chevronMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: function(mouse) {
+                            mouse.accepted = true
+                            root.toggleExpanded(nodeItem.modelData.path)
+                        }
+                    }
+                }
+
+                // Folder icon
+                Image {
+                    id: folderIcon
+                    x: (nodeItem.isRootProject && !nodeItem.modelData.hasChildren
+                        ? 8 : 21) + nodeItem.modelData.depth * 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    source: root.iconPrefix + ((nodeItem.isCurrentActive || nodeItem.modelData.expanded)
+                                               ? "folder-open.svg" : "folder.svg")
+                    sourceSize: Qt.size(28, 28)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    opacity: nodeItem.isCurrentActive || nodeItem.isMultiPaneOpen ? 0.9 : (nodeItem.isRootProject ? 0.72 : 0.62)
+                }
+
+                // Folder name
+                Text {
+                    id: folderLabel
+                    anchors.left: folderIcon.right
+                    anchors.leftMargin: 7
+                    anchors.right: rightSlot.left
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: nodeItem.modelData.name
+                    elide: Text.ElideMiddle
+                    color: {
+                        if (nodeItem.isMultiPaneOpen)
+                            return nodeItem.openPaneNum === 2 ? Theme.paneSecondaryAccent : Theme.accent
+                        if (nodeItem.isCurrentActive)
+                            return Theme.graphiteInk
+                        if (nodeItem.isRootProject)
+                            return Theme.sidebarActionInk
+                        return Theme.mutedInk
+                    }
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                    font.weight: (nodeItem.isCurrentActive || nodeItem.isMultiPaneOpen)
+                                 ? Font.DemiBold : (nodeItem.isRootProject ? Font.Medium : Font.Normal)
+                }
+
+                // Right slot: Hover quick actions (Split / Remove) OR steady-state badges (Pin / P1-P4)
+                Item {
+                    id: rightSlot
+                    anchors.right: parent.right
+                    anchors.rightMargin: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: hoverActionsRow.visible ? hoverActionsRow.implicitWidth : steadyRow.implicitWidth
+                    height: 22
+                    z: 4
+
+                    Row {
+                        id: steadyRow
+                        visible: !nodeItem.rowHovered
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+
+                        Rectangle {
+                            visible: nodeItem.modelData.pinned && !paneBadge.visible
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 5
+                            height: 5
+                            radius: 3
+                            color: Theme.accent
+                        }
+
+                        Rectangle {
+                            id: paneBadge
+                            visible: nodeItem.isMultiPaneOpen
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: paneBadgeText.implicitWidth + 8
+                            height: 16
+                            radius: 4
+                            color: nodeItem.openPaneNum === 2 ? Theme.paneSecondaryAccent : Theme.accent
+                            Text {
+                                id: paneBadgeText
+                                anchors.centerIn: parent
+                                text: "P" + nodeItem.openPaneNum
+                                color: "#FFFFFF"
+                                font.family: Theme.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                    }
+
+                    Row {
+                        id: hoverActionsRow
+                        visible: nodeItem.rowHovered
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 3
+
+                        // Quick Split-Open icon button
+                        Rectangle {
+                            visible: root.canAddPane || root.paneCount > 1
+                            width: 20
+                            height: 20
+                            radius: 5
+                            color: splitHoverMouse.containsMouse ? Theme.accentSurface : Theme.canvasSurface
+                            border.width: 1
+                            border.color: splitHoverMouse.containsMouse ? Theme.accent : Theme.borderSubtle
+                            Image {
+                                anchors.centerIn: parent
+                                width: 12
+                                height: 12
+                                source: root.iconPrefix + "folder-pane-plus.svg"
+                                sourceSize: Qt.size(24, 24)
+                            }
+                            MouseArea {
+                                id: splitHoverMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    mouse.accepted = true
+                                    root.openFolder(nodeItem.modelData.path, true)
+                                }
+                            }
+                            ToolTip.visible: splitHoverMouse.containsMouse
+                            ToolTip.delay: 400
+                            ToolTip.text: qsTr("Open in split pane (⌥+Click)")
+                        }
+
+                        // Manual Remove from Projects (root projects only; never deletes disk files)
+                        Rectangle {
+                            visible: nodeItem.isRootProject
+                            width: 20
+                            height: 20
+                            radius: 5
+                            color: removeHoverMouse.containsMouse ? Theme.dangerSurface : Theme.canvasSurface
+                            border.width: 1
+                            border.color: removeHoverMouse.containsMouse ? Theme.dangerBorder : Theme.borderSubtle
+                            Image {
+                                anchors.centerIn: parent
+                                width: 11
+                                height: 11
+                                source: root.iconPrefix + "close.svg"
+                                sourceSize: Qt.size(22, 22)
+                                opacity: removeHoverMouse.containsMouse ? 1.0 : 0.72
+                            }
+                            MouseArea {
+                                id: removeHoverMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    mouse.accepted = true
+                                    if (root.workspaceController && root.workspaceController.removeProject !== undefined)
+                                        root.workspaceController.removeProject(nodeItem.modelData.path)
+                                }
+                            }
+                            ToolTip.visible: removeHoverMouse.containsMouse
+                            ToolTip.delay: 400
+                            ToolTip.text: qsTr("Remove from Projects (keeps files on disk)")
+                        }
+                    }
+                }
 
                 MouseArea {
-                    id: treeOpenPaneMouse
+                    id: rowClickArea
                     anchors.fill: parent
-                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.openInNewPane(treeDelegate.filePath)
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            root.contextPath = nodeItem.modelData.path
+                            root.contextIsRoot = nodeItem.isRootProject
+                            root.contextPinned = nodeItem.modelData.pinned
+                            const pt = mapToItem(root, mouse.x, mouse.y)
+                            projectContextMenu.popup(pt.x, pt.y)
+                            return
+                        }
+                        const splitMod = Boolean(mouse.modifiers & Qt.AltModifier)
+                        root.openFolder(nodeItem.modelData.path, splitMod)
+                        if (!splitMod && nodeItem.modelData.hasChildren && !nodeItem.modelData.expanded) {
+                            root.setExpanded(nodeItem.modelData.path, true)
+                        }
+                    }
+                    onDoubleClicked: {
+                        if (nodeItem.modelData.hasChildren) {
+                            root.toggleExpanded(nodeItem.modelData.path)
+                        }
+                    }
+                }
+
+                HoverHandler { id: nodeHover }
+
+                ToolTip.visible: nodeHover.hovered && !splitHoverMouse.containsMouse && !removeHoverMouse.containsMouse
+                ToolTip.delay: 700
+                ToolTip.text: nodeItem.modelData.path
+            }
+        }
+    }
+
+    // 4. Clean Empty State when user has 0 opened projects
+    Item {
+        visible: root.projectItems.length === 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: projectsHeader.bottom
+        anchors.bottom: undoBanner.visible ? undoBanner.top : parent.bottom
+        anchors.margins: 10
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: 8
+            height: emptyCol.implicitHeight + 28
+            radius: 9
+            color: Theme.subtleSurface
+            border.width: 1
+            border.color: Theme.borderSubtle
+
+            Column {
+                id: emptyCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 6
+
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("No opened projects")
+                    color: Theme.graphiteInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                    font.weight: Theme.emphasisFontWeight
+                }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Drop folders here or click Open folder above")
+                    color: Theme.mutedInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    lineHeight: 1.35
                 }
             }
         }
-
     }
 
+    // 5. Undo Manual Project Removal Toast inside Sidebar
+    Rectangle {
+        id: undoBanner
+        visible: root.lastRemovedName.length > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.bottomMargin: 6
+        height: 32
+        radius: 7
+        color: Theme.raisedSurface
+        border.width: 1
+        border.color: Theme.borderStrong
+
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.right: undoBtn.left
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            text: qsTr("Removed %1").arg(root.lastRemovedName)
+            elide: Text.ElideRight
+            color: Theme.mutedInk
+            font.family: Theme.uiFont
+            font.pixelSize: 11
+        }
+        Button {
+            id: undoBtn
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            height: 24
+            leftPadding: 8
+            rightPadding: 8
+            hoverEnabled: true
+            onClicked: {
+                if (root.workspaceController && root.workspaceController.undoRemoveProject !== undefined)
+                    root.workspaceController.undoRemoveProject()
+            }
+            background: Rectangle {
+                radius: 5
+                color: undoBtn.hovered ? Theme.accentSurface : "transparent"
+            }
+            contentItem: Text {
+                text: qsTr("Undo")
+                color: Theme.accent
+                font.family: Theme.uiFont
+                font.pixelSize: 11
+                font.weight: Theme.emphasisFontWeight
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+    }
+
+    // 6. Right-click Context Menu for Projects & Sub-projects
     AppMenu {
-        id: sidebarMenu
-        objectName: "sidebarContextMenu"
+        id: projectContextMenu
         AppMenuItem {
-            text: qsTr("Open folder")
+            text: qsTr("Open in split pane")
+            shortcutText: root.macOS ? "⌥+Click" : "Alt+Click"
+            enabled: root.canAddPane || root.paneCount > 1
+            onTriggered: root.openFolder(root.contextPath, true)
+        }
+        AppMenuItem {
+            visible: root.contextIsRoot
+            height: visible ? implicitHeight : 0
+            text: root.contextPinned ? qsTr("Unpin project") : qsTr("Pin project to top")
             onTriggered: {
-                if (root.contextIsRecent)
-                    root.controller.openRecentDirectory(root.contextPath)
-                else
-                    root.controller.openDirectory(root.contextPath)
+                if (root.workspaceController && root.workspaceController.setProjectPinned !== undefined)
+                    root.workspaceController.setProjectPinned(root.contextPath, !root.contextPinned)
             }
         }
         AppMenuItem {
-            text: qsTr("Open in new pane")
-            visible: !!root.workspaceController
-            enabled: !!root.workspaceController && root.workspaceController.canAddPane
-            onTriggered: root.openInNewPane(root.contextPath)
+            text: qsTr("Refresh subfolders")
+            onTriggered: root.refreshNodeChildren(root.contextPath)
         }
         AppMenuItem {
-            objectName: "sidebarPinFolderAction"
-            visible: !!root.favoritesModel
-            text: root.contextIsFavorite ? qsTr("Unpin from Favorites") : qsTr("Pin to Favorites")
-            onTriggered: root.workspaceController.setFolderFavorite(root.contextPath, !root.contextIsFavorite)
+            text: root.macOS ? qsTr("Reveal in Finder") : qsTr("Reveal in File Explorer")
+            onTriggered: {
+                if (root.workspaceController && root.workspaceController.revealProjectInFileManager !== undefined)
+                    root.workspaceController.revealProjectInFileManager(root.contextPath)
+            }
         }
         AppMenuSeparator {
-            visible: root.samePath(root.contextPath, root.controller.currentDirectory)
+            visible: root.contextIsRoot
+            height: visible ? implicitHeight : 0
         }
         AppMenuItem {
-            visible: root.samePath(root.contextPath, root.controller.currentDirectory)
-            text: Qt.platform.os === "osx" ? qsTr("Open in Finder") : qsTr("Open in File Explorer")
-            onTriggered: root.controller.openCurrentDirectoryInFileManager()
+            visible: root.contextIsRoot
+            height: visible ? implicitHeight : 0
+            text: qsTr("Remove from Projects")
+            onTriggered: {
+                if (root.workspaceController && root.workspaceController.removeProject !== undefined)
+                    root.workspaceController.removeProject(root.contextPath)
+            }
+        }
+    }
+
+    // 7. Drag-and-drop external folders directly onto sidebar to add as Projects
+    DropArea {
+        id: sidebarDropArea
+        anchors.fill: parent
+        property bool dragHovering: false
+        onEntered: function(drag) {
+            dragHovering = drag.source === null && drag.hasUrls
+            if (dragHovering) drag.acceptProposedAction()
+        }
+        onExited: dragHovering = false
+        onDropped: function(drop) {
+            if (drop.source === null && drop.hasUrls && root.workspaceController &&
+                    root.workspaceController.openDroppedUrls !== undefined) {
+                root.workspaceController.openDroppedUrls(drop.urls, -1)
+                drop.acceptProposedAction()
+            }
+            dragHovering = false
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 6
+            visible: sidebarDropArea.dragHovering
+            radius: 9
+            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.08)
+            border.width: 2
+            border.color: Theme.accent
+            z: 30
         }
     }
 }

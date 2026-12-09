@@ -588,6 +588,18 @@ Returned to the previous folder.</source>
         <source>No image selected</source>
         <translation>未选择图片</translation>
     </message>
+    <message>
+        <source>Properties</source>
+        <translation>属性</translation>
+    </message>
+    <message>
+        <source>RAW / YUV</source>
+        <translation>RAW / YUV</translation>
+    </message>
+    <message>
+        <source>Close inspector</source>
+        <translation>关闭检查器</translation>
+    </message>
 </context>
 <context>
     <name>BrowseWorkspaceController</name>
@@ -766,6 +778,90 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/BrowserPane.qml" line="111"/>
         <source>This pane keeps its own folder and view settings</source>
         <translation>此窗格独立保留文件夹和视图设置</translation>
+    </message>
+    <message>
+        <source>No matching images for this format filter</source>
+        <translation>当前格式筛选下没有匹配的图片</translation>
+    </message>
+    <message>
+        <source>Show all formats</source>
+        <translation>显示全部格式</translation>
+    </message>
+    <message>
+        <source>Open folder…</source>
+        <translation>打开文件夹…</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>子文件夹</translation>
+    </message>
+    <message>
+        <source>Click to open · ⌥+Click for split pane</source>
+        <translation>点击打开 · ⌥+点击分屏打开</translation>
+    </message>
+    <message>
+        <source>Resolution</source>
+        <translation>分辨率</translation>
+    </message>
+    <message>
+        <source>Format</source>
+        <translation>格式</translation>
+    </message>
+    <message>
+        <source>Choose a folder for Pane %1</source>
+        <translation>为窗格 %1 选择文件夹</translation>
+    </message>
+    <message>
+        <source>Open a folder to browse or compare</source>
+        <translation>打开文件夹以浏览或对比图像</translation>
+    </message>
+    <message>
+        <source>Pick a sibling folder, paste a path, or drop a folder here</source>
+        <translation>选择同级文件夹、粘贴路径，或拖入文件夹到此处</translation>
+    </message>
+    <message>
+        <source>Paste a path, drop 1–4 folders to split-compare, or pick a recent workspace</source>
+        <translation>粘贴路径、拖入 1–4 个文件夹自动分屏对比，或选择最近工作区</translation>
+    </message>
+    <message>
+        <source>Paste a folder path and press Enter…</source>
+        <translation>粘贴文件夹路径并按回车…</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>打开</translation>
+    </message>
+    <message>
+        <source>Sibling folders</source>
+        <translation>同级文件夹</translation>
+    </message>
+    <message>
+        <source>Open →</source>
+        <translation>打开 →</translation>
+    </message>
+    <message>
+        <source>Recent compare pairs</source>
+        <translation>最近对比组</translation>
+    </message>
+    <message>
+        <source>Split →</source>
+        <translation>分屏 →</translation>
+    </message>
+    <message>
+        <source>Choose folder…</source>
+        <translation>选择文件夹…</translation>
+    </message>
+    <message>
+        <source>Pick a project, paste a path, or drop a folder here</source>
+        <translation>选择已有项目、粘贴路径，或将文件夹拖入此处</translation>
+    </message>
+    <message>
+        <source>Paste a path, drop 1–4 folders to split-compare, or pick a project</source>
+        <translation>粘贴路径、拖入 1–4 个文件夹自动分屏对比，或选择已有项目</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>项目</translation>
     </message>
 </context>
 <context>
@@ -964,6 +1060,22 @@ Choose another folder or drop images here</source>
         <source>No matching commands or folders</source>
         <translation>没有匹配的命令或文件夹</translation>
     </message>
+    <message>
+        <source>Compare Pair</source>
+        <translation>对比组</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>已固定</translation>
+    </message>
+    <message>
+        <source>Split</source>
+        <translation>分屏</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>项目</translation>
+    </message>
 </context>
 <context>
     <name>ComparePage</name>
@@ -1117,6 +1229,54 @@ Choose another folder or drop images here</source>
         <location filename="../Pages/ComparePage.qml" line="93"/>
         <source>Unable to capture comparison. Wait for the images to load and try again.</source>
         <translation>无法截取对比画面，请等待图片加载完成后重试。</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>%1 images · Split</source>
+        <translation>%1 张图 · 分屏拉帘</translation>
+    </message>
+    <message>
+        <source>%1 images · Synced</source>
+        <translation>%1 张图 · 同步缩放</translation>
+    </message>
+    <message>
+        <source>%1 images · Free pan</source>
+        <translation>%1 张图 · 自由平移</translation>
+    </message>
+    <message>
+        <source>Side by side</source>
+        <translation>并排对比</translation>
+    </message>
+    <message>
+        <source>Split</source>
+        <translation>拉帘对比</translation>
+    </message>
+    <message>
+        <source>Hold B</source>
+        <translation>按住 B</translation>
+    </message>
+    <message>
+        <source>Sync</source>
+        <translation>同步</translation>
+    </message>
+    <message>
+        <source>HUD overlays, smooth display &amp; rotate tools</source>
+        <translation>HUD 信息层、平滑显示与旋转工具</translation>
+    </message>
+    <message>
+        <source>HUD</source>
+        <translation>信息层</translation>
+    </message>
+    <message>
+        <source>OVERLAYS</source>
+        <translation>叠加信息层</translation>
+    </message>
+    <message>
+        <source>Rotate slot %1</source>
+        <translation>旋转槽位 %1</translation>
     </message>
 </context>
 <context>
@@ -1625,6 +1785,130 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/ItemContextMenu.qml" line="78"/>
         <source>Pin to Favorites</source>
         <translation>固定到收藏夹</translation>
+    </message>
+    <message>
+        <source>Open in split pane (⌥+Click)</source>
+        <translation>在分屏中打开 (⌥+点击)</translation>
+    </message>
+    <message>
+        <source>Choose workspace…</source>
+        <translation>选择工作区…</translation>
+    </message>
+    <message>
+        <source>Open local folder…</source>
+        <translation>打开本地文件夹…</translation>
+    </message>
+    <message>
+        <source>↑ Move workspace root up</source>
+        <translation>↑ 上移工作区根目录</translation>
+    </message>
+    <message>
+        <source>Quick Start / Pick folders</source>
+        <translation>快速开始 / 选择文件夹</translation>
+    </message>
+    <message>
+        <source>Compare Pairs</source>
+        <translation>对比组</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>常用固定</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>工作区目录</translation>
+    </message>
+    <message>
+        <source>↑ Up</source>
+        <translation>↑ 上一级</translation>
+    </message>
+    <message>
+        <source>Show parent folder in sidebar</source>
+        <translation>在侧边栏中显示上一级文件夹</translation>
+    </message>
+    <message>
+        <source>Locations &amp; Disks</source>
+        <translation>系统位置与磁盘</translation>
+    </message>
+    <message>
+        <source>Open in split pane</source>
+        <translation>在分屏中打开</translation>
+    </message>
+    <message>
+        <source>Set as workspace root</source>
+        <translation>设为工作区根目录</translation>
+    </message>
+    <message>
+        <source>Unpin from Pinned</source>
+        <translation>取消固定</translation>
+    </message>
+    <message>
+        <source>Pin to sidebar</source>
+        <translation>固定到侧边栏</translation>
+    </message>
+    <message>
+        <source>Add split pane</source>
+        <translation>新增分屏</translation>
+    </message>
+    <message>
+        <source>%1 Panes</source>
+        <translation>%1 分屏</translation>
+    </message>
+    <message>
+        <source>Command palette</source>
+        <translation>指令面板</translation>
+    </message>
+    <message>
+        <source>Projects</source>
+        <translation>项目</translation>
+    </message>
+    <message>
+        <source>Add project folder…</source>
+        <translation>添加项目文件夹…</translation>
+    </message>
+    <message>
+        <source>Remove from Projects (keeps files on disk)</source>
+        <translation>从项目列表移除（不删除磁盘文件）</translation>
+    </message>
+    <message>
+        <source>No opened projects</source>
+        <translation>暂无打开的项目</translation>
+    </message>
+    <message>
+        <source>Drop folders here or click Open folder above</source>
+        <translation>将文件夹拖到此处，或点击上方「打开文件夹」</translation>
+    </message>
+    <message>
+        <source>Removed %1</source>
+        <translation>已移出 %1</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Unpin project</source>
+        <translation>取消置顶</translation>
+    </message>
+    <message>
+        <source>Pin project to top</source>
+        <translation>置顶项目</translation>
+    </message>
+    <message>
+        <source>Refresh subfolders</source>
+        <translation>刷新子文件夹</translation>
+    </message>
+    <message>
+        <source>Reveal in Finder</source>
+        <translation>在 Finder 中显示</translation>
+    </message>
+    <message>
+        <source>Reveal in File Explorer</source>
+        <translation>在文件资源管理器中显示</translation>
+    </message>
+    <message>
+        <source>Remove from Projects</source>
+        <translation>从项目列表移除</translation>
     </message>
 </context>
 <context>
@@ -2821,6 +3105,30 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/PaneHeader.qml" line="704"/>
         <source>Close search</source>
         <translation>关闭搜索</translation>
+    </message>
+    <message>
+        <source>All</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>All formats</source>
+        <translation>全部格式</translation>
+    </message>
+    <message>
+        <source>Standard</source>
+        <translation>常规图片</translation>
+    </message>
+    <message>
+        <source>360° Panorama</source>
+        <translation>360° 全景</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>筛选</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 项</translation>
     </message>
 </context>
 <context>
@@ -4201,6 +4509,18 @@ Choose another folder or drop images here</source>
         <source>Folder</source>
         <translation>文件夹</translation>
     </message>
+    <message>
+        <source>Configure RAW ↗</source>
+        <translation>配置 RAW 参数 ↗</translation>
+    </message>
+    <message>
+        <source>Remove from compare queue</source>
+        <translation>从对比队列移除</translation>
+    </message>
+    <message>
+        <source>Add to compare queue</source>
+        <translation>加入对比队列</translation>
+    </message>
 </context>
 <context>
     <name>TopToolbar.ui</name>
@@ -4320,6 +4640,30 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/TopToolbar.ui.qml" line="306"/>
         <source>Compare (%1)</source>
         <translation>对比 (%1)</translation>
+    </message>
+    <message>
+        <source>Add browser pane for cross-folder comparison</source>
+        <translation>添加分屏窗格以跨文件夹对比</translation>
+    </message>
+    <message>
+        <source>%1 Panes</source>
+        <translation>%1 分屏</translation>
+    </message>
+    <message>
+        <source>Split</source>
+        <translation>分屏</translation>
+    </message>
+    <message>
+        <source>Jump to folder or command…</source>
+        <translation>跳转到文件夹或命令…</translation>
+    </message>
+    <message>
+        <source>Hide inspector</source>
+        <translation>隐藏检查器</translation>
+    </message>
+    <message>
+        <source>Show inspector (Properties, Histogram &amp; RAW/YUV)</source>
+        <translation>显示检查器（属性、直方图与 RAW/YUV）</translation>
     </message>
 </context>
 <context>
@@ -4551,5 +4895,40 @@ Choose another folder or drop images here</source>
     <message><source>Could not read the RAW/YUV frames.</source><translation>无法读取 RAW/YUV 帧。</translation></message>
     <message><source>Could not copy a complete RAW/YUV frame.</source><translation>无法复制完整的 RAW/YUV 帧。</translation></message>
     <message><source>Could not decode the requested image frame.</source><translation>无法解码指定图像帧。</translation></message>
+</context>
+<context>
+    <name>CompareStagingDock</name>
+    <message>
+        <source>Click to remove</source>
+        <translation>点击移出对比队列</translation>
+    </message>
+    <message>
+        <source>+ Match P%1</source>
+        <translation>+ 匹配 P%1</translation>
+    </message>
+    <message>
+        <source>Add matching file from %1: %2</source>
+        <translation>添加 %1 中的同名文件：%2</translation>
+    </message>
+    <message>
+        <source>Swap reference (A) and candidate (B) order</source>
+        <translation>交换参考图 (A) 与对比图 (B) 顺序</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清空</translation>
+    </message>
+    <message>
+        <source>Compare (%1)</source>
+        <translation>对比 (%1)</translation>
+    </message>
+    <message>
+        <source>Max 4 images</source>
+        <translation>最多对比 4 张</translation>
+    </message>
+    <message>
+        <source>Select 1 more</source>
+        <translation>再选 1 张即可对比</translation>
+    </message>
 </context>
 </TS>

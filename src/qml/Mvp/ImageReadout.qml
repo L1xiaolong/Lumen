@@ -21,5 +21,7 @@ Text {
         visible: readout.text.length > 0
         radius: Theme.radius
         color: Theme.inspectionOverlay
+        border.width: 1
+        border.color: Theme.inspectionOverlayBorder
     }
 }

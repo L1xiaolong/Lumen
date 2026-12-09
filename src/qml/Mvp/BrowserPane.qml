@@ -18,14 +18,25 @@ Rectangle {
     property int displayMode: controller.displayMode
     readonly property bool detailsMode: displayMode === 1
     property bool smoothDisplay: true
+    property bool sidebarVisible: true
+    property bool inspectorVisible: false
+    property bool rawInspectorHint: false
+    property real captionButtonsWidth: 0
+    property string openFolderShortcutText: ""
+    property string navigatorShortcutText: ""
+    property string compareShortcutText: "C"
     signal smoothDisplayToggled(bool enabled)
     signal newFolderRequested
     signal imageResizeRequested()
     signal imageExportRequested()
+    signal toggleSidebarRequested()
+    signal openFolderRequested()
+    signal addPaneRequested()
+    signal sortMenuRequested()
+    signal inspectorToggleRequested()
 
-    color: Theme.sensorWhite
-    border.width: multiplePanes ? 1 : 0
-    border.color: Theme.opticalGray
+    color: Theme.canvasSurface
+    border.width: 0
     clip: true
 
     function activate() { workspaceController.activatePane(paneIndex) }
@@ -51,28 +62,29 @@ Rectangle {
 
     Timer { id: thumbnailSizeFeedback; interval: 1200 }
 
-    Rectangle {
-        id: focusRail
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: root.multiplePanes ? 2 : 0
-        color: Theme.activePaneAccent
-        opacity: root.active ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-    }
-
     PaneHeader {
         id: paneHeader
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: focusRail.bottom
+        anchors.top: parent.top
         controller: root.controller
         workspaceController: root.workspaceController
         paneIndex: root.paneIndex
         settingsController: root.settingsController
         searchReturnTarget: contactSheet
         iconPrefix: root.iconPrefix
+        sidebarVisible: root.sidebarVisible
+        inspectorVisible: root.inspectorVisible
+        rawInspectorHint: root.rawInspectorHint
+        captionButtonsWidth: root.captionButtonsWidth
+        openFolderShortcutText: root.openFolderShortcutText
+        navigatorShortcutText: root.navigatorShortcutText
+        compareShortcutText: root.compareShortcutText
+        onToggleSidebarRequested: root.toggleSidebarRequested()
+        onOpenFolderRequested: root.openFolderRequested()
+        onAddPaneRequested: root.addPaneRequested()
+        onSortMenuRequested: root.sortMenuRequested()
+        onInspectorToggleRequested: root.inspectorToggleRequested()
     }
 
     Item {
@@ -83,45 +95,311 @@ Rectangle {
         anchors.top: paneHeader.bottom
         anchors.bottom: parent.bottom
 
-        Column {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 32, 300)
-            spacing: 10
-            Image {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 34
-                height: 34
-                source: root.iconPrefix + "folder-pane-plus.svg"
-                sourceSize: Qt.size(68, 68)
-                opacity: 0.58
+        readonly property var openPaneDirs: root.workspaceController && root.workspaceController.paneDirectories !== undefined
+            ? root.workspaceController.paneDirectories : []
+        readonly property var projectSuggestions: {
+            const list = root.workspaceController && root.workspaceController.projects !== undefined
+                ? root.workspaceController.projects : []
+            const openSet = ({})
+            for (let j = 0; j < openPaneDirs.length; ++j) {
+                const p = String(openPaneDirs[j].path || "")
+                if (p.length > 0) openSet[Qt.platform.os === "windows" ? p.toLowerCase() : p] = true
             }
-            Text {
-                width: parent.width
-                text: blankDropArea.containsDrag ? qsTr("Drop to open here")
-                      : root.active ? qsTr("Choose a folder from the sidebar")
-                                    : qsTr("Select this area to choose a folder")
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                color: Theme.graphiteInk
-                font.family: Theme.uiFont
-                font.pixelSize: 13
-                font.weight: Font.Medium
+            const out = []
+            for (let i = 0; i < list.length && out.length < 6; ++i) {
+                const sp = String(list[i].path || "")
+                const key = Qt.platform.os === "windows" ? sp.toLowerCase() : sp
+                if (!openSet[key]) out.push(list[i])
             }
-            Text {
-                width: parent.width
-                text: root.active ? qsTr("The file tree and toolbar now control this pane")
-                                  : qsTr("This pane keeps its own folder and view settings")
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                color: Theme.mutedInk
-                font.family: Theme.uiFont
-                font.pixelSize: 11
-            }
+            return out
         }
+        readonly property var recentList: {
+            const raw = root.controller.recentFolders || []
+            const openSet = ({})
+            for (let j = 0; j < openPaneDirs.length; ++j) {
+                const p = String(openPaneDirs[j].path || "")
+                if (p.length > 0) openSet[Qt.platform.os === "windows" ? p.toLowerCase() : p] = true
+            }
+            const out = []
+            for (let i = 0; i < raw.length && out.length < 5; ++i) {
+                const sp = String(raw[i] || "")
+                const key = Qt.platform.os === "windows" ? sp.toLowerCase() : sp
+                if (sp.length > 0 && !openSet[key]) out.push(sp)
+            }
+            return out
+        }
+
+        function folderBaseName(path) {
+            const parts = String(path).split(/[\\/]/)
+            for (let i = parts.length - 1; i >= 0; --i) {
+                if (parts[i].length > 0) return parts[i]
+            }
+            return String(path)
+        }
+
+        function submitBlankPath() {
+            const raw = blankPathField.text.trim()
+            if (raw.length === 0) return
+            root.activate()
+            const err = root.controller.navigateToTypedPath(raw)
+            blankPathError.text = err
+            if (err.length === 0) blankPathField.text = ""
+        }
+
         MouseArea {
             anchors.fill: parent
             onClicked: root.activate()
         }
+
+        Flickable {
+            anchors.fill: parent
+            contentWidth: width
+            contentHeight: Math.max(height, quickLaunchColumn.implicitHeight + 48)
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+                id: quickLaunchColumn
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 40, root.multiplePanes ? 380 : 540)
+                spacing: 14
+
+                // Header
+                Column {
+                    width: parent.width
+                    spacing: 4
+                    Text {
+                        width: parent.width
+                        text: blankDropArea.containsDrag
+                              ? qsTr("Drop to open here")
+                              : root.multiplePanes
+                                ? qsTr("Choose a folder for Pane %1").arg(root.paneIndex + 1)
+                                : qsTr("Open a folder to browse or compare")
+                        horizontalAlignment: root.multiplePanes ? Text.AlignHCenter : Text.AlignLeft
+                        wrapMode: Text.Wrap
+                        color: Theme.graphiteInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: root.multiplePanes ? 14 : 16
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        width: parent.width
+                        text: root.multiplePanes
+                              ? qsTr("Pick a project, paste a path, or drop a folder here")
+                              : qsTr("Paste a path, drop 1–4 folders to split-compare, or pick a project")
+                        horizontalAlignment: root.multiplePanes ? Text.AlignHCenter : Text.AlignLeft
+                        wrapMode: Text.Wrap
+                        color: Theme.mutedInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                    }
+                }
+
+                // Direct Path Paste Input
+                Column {
+                    width: parent.width
+                    spacing: 4
+                    Rectangle {
+                        width: parent.width
+                        height: 36
+                        radius: 8
+                        color: Theme.subtleSurface
+                        border.width: 1
+                        border.color: blankPathField.activeFocus ? Theme.accent : Theme.borderStrong
+
+                        TextField {
+                            id: blankPathField
+                            objectName: "blankPanePathField-" + root.paneIndex
+                            anchors.left: parent.left
+                            anchors.right: blankPathGoBtn.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 6
+                            placeholderText: qsTr("Paste a folder path and press Enter…")
+                            color: Theme.graphiteInk
+                            placeholderTextColor: Theme.faintInk
+                            font.family: Theme.monoFont
+                            font.pixelSize: 12
+                            verticalAlignment: TextInput.AlignVCenter
+                            background: Item {}
+                            onTextEdited: blankPathError.text = ""
+                            onAccepted: blankState.submitBlankPath()
+                        }
+
+                        Button {
+                            id: blankPathGoBtn
+                            anchors.right: parent.right
+                            anchors.rightMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: 26
+                            leftPadding: 10
+                            rightPadding: 10
+                            hoverEnabled: true
+                            onClicked: blankState.submitBlankPath()
+                            background: Rectangle {
+                                radius: 5
+                                color: blankPathGoBtn.hovered ? Theme.pressedSurface : Theme.softHover
+                            }
+                            contentItem: Text {
+                                text: qsTr("Open")
+                                color: Theme.graphiteInk
+                                font.family: Theme.uiFont
+                                font.pixelSize: 12
+                                font.weight: Theme.emphasisFontWeight
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                        }
+                    }
+                    Text {
+                        id: blankPathError
+                        visible: text.length > 0
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        color: Theme.danger
+                        font.family: Theme.uiFont
+                        font.pixelSize: 11
+                    }
+                }
+
+                // Opened Projects Quick-Pick (clean curated projects, zero sibling repo clutter)
+                Column {
+                    visible: blankState.projectSuggestions.length > 0
+                    width: parent.width
+                    spacing: 6
+                    Text {
+                        text: qsTr("Projects")
+                        color: Theme.faintInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                    Repeater {
+                        model: blankState.projectSuggestions
+                        delegate: Button {
+                            id: projPickBtn
+                            required property var modelData
+                            width: parent.width
+                            height: 36
+                            padding: 0
+                            hoverEnabled: true
+                            onClicked: {
+                                root.activate()
+                                root.controller.openDirectory(projPickBtn.modelData.path)
+                            }
+                            background: Rectangle {
+                                radius: 8
+                                color: projPickBtn.hovered ? Theme.softHover : Theme.subtleSurface
+                                border.width: 1
+                                border.color: projPickBtn.hovered ? Theme.borderStrong : Theme.borderSubtle
+                            }
+                            contentItem: Item {
+                                Image {
+                                    x: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 15; height: 15
+                                    source: root.iconPrefix + "folder.svg"
+                                    opacity: 0.78
+                                }
+                                Text {
+                                    x: 32
+                                    width: parent.width - 78
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: projPickBtn.modelData.name
+                                    elide: Text.ElideRight
+                                    color: Theme.graphiteInk
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 13
+                                    font.weight: Theme.emphasisFontWeight
+                                }
+                                Text {
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 10
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: qsTr("Open →")
+                                    color: root.multiplePanes ? Theme.paneSecondaryAccent : Theme.accent
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Recent Folders Quick Chips
+                Column {
+                    visible: blankState.recentList.length > 0
+                    width: parent.width
+                    spacing: 6
+                    Text {
+                        text: qsTr("Recent folders")
+                        color: Theme.faintInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                    Flow {
+                        width: parent.width
+                        spacing: 6
+                        Repeater {
+                            model: blankState.recentList
+                            delegate: Button {
+                                id: recChip
+                                required property string modelData
+                                height: 30
+                                leftPadding: 10
+                                rightPadding: 10
+                                hoverEnabled: true
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 450
+                                ToolTip.text: modelData
+                                onClicked: {
+                                    root.activate()
+                                    root.controller.openRecentDirectory(recChip.modelData)
+                                }
+                                background: Rectangle {
+                                    radius: 7
+                                    color: recChip.hovered ? Theme.softHover : Theme.subtleSurface
+                                    border.width: 1
+                                    border.color: recChip.hovered ? Theme.borderStrong : Theme.borderSubtle
+                                }
+                                contentItem: Row {
+                                    spacing: 6
+                                    Image {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 13; height: 13
+                                        source: root.iconPrefix + "folder.svg"
+                                        opacity: 0.72
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: blankState.folderBaseName(recChip.modelData)
+                                        color: Theme.graphiteInk
+                                        font.family: Theme.uiFont
+                                        font.pixelSize: 12
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Browse local folder button
+                Row {
+                    spacing: 8
+                    SettingsButton {
+                        text: qsTr("Choose folder…")
+                        primary: true
+                        onClicked: {
+                            root.activate()
+                            root.controller.chooseDirectory()
+                        }
+                    }
+                }
+            }
+        }
+
         DropArea {
             id: blankDropArea
             anchors.fill: parent
@@ -133,18 +411,22 @@ Rectangle {
             }
             onDropped: function(drop) {
                 if (drop.hasUrls) {
-                    root.controller.openDroppedUrls(drop.urls)
+                    if (root.workspaceController && root.workspaceController.openDroppedUrls !== undefined)
+                        root.workspaceController.openDroppedUrls(drop.urls, root.paneIndex)
+                    else
+                        root.controller.openDroppedUrls(drop.urls)
                     drop.acceptProposedAction()
                 }
             }
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 7
+                anchors.margins: 10
                 visible: blankDropArea.containsDrag
-                radius: 6
-                color: "#127893A6"
-                border.color: Theme.primaryButton
-                border.width: 1
+                radius: 8
+                color: Theme.accentSurface
+                opacity: 0.45
+                border.color: Theme.accent
+                border.width: 2
             }
         }
     }
@@ -229,9 +511,12 @@ Rectangle {
         Text {
             objectName: "paneEmptyMessage"
             width: parent.width
+            readonly property bool formatFiltered: (root.controller.formatFilter || "all") !== "all"
             text: root.controller.filterText.length > 0
                   ? qsTr("No files match “%1”").arg(root.controller.filterText)
-                  : qsTr("No supported images in this folder\nChoose another folder or drop images here")
+                  : formatFiltered
+                    ? qsTr("No matching images for this format filter")
+                    : qsTr("No supported images in this folder\nChoose another folder or drop images here")
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WrapAnywhere
             color: Theme.mutedInk
@@ -242,17 +527,19 @@ Rectangle {
         AppIconButton {
             objectName: "clearEmptySearchButton"
             anchors.horizontalCenter: parent.horizontalCenter
-            visible: root.controller.filterText.length > 0
-            text: qsTr("Clear search")
+            visible: root.controller.filterText.length > 0 || (root.controller.formatFilter || "all") !== "all"
+            text: root.controller.filterText.length > 0 ? qsTr("Clear search") : qsTr("Show all formats")
             onClicked: {
                 root.activate()
                 root.controller.setFilterText("")
+                if (root.controller.setFormatFilter !== undefined)
+                    root.controller.setFormatFilter("all")
             }
         }
         SettingsButton {
             objectName: "emptyOpenFolderButton"
             anchors.horizontalCenter: parent.horizontalCenter
-            visible: root.controller.filterText.length === 0
+            visible: root.controller.filterText.length === 0 && (root.controller.formatFilter || "all") === "all"
             text: qsTr("Open folder…")
             onClicked: {
                 root.activate()
@@ -261,21 +548,136 @@ Rectangle {
         }
     }
 
+    // Compact Subfolder Chip Strip in Grid Mode (replaces giant gray folder tiles!)
+    Rectangle {
+        id: subfolderStrip
+        objectName: "paneSubfolderStrip-" + root.paneIndex
+        readonly property var subfolders: root.controller && root.controller.currentSubfolders !== undefined
+            ? root.controller.currentSubfolders : []
+        visible: !root.detailsMode && root.controller.currentDirectory.length > 0
+                 && subfolders.length > 0
+                 && (root.controller.formatFilter || "all") === "all"
+                 && root.controller.filterText.length === 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: paneHeader.bottom
+        height: visible ? 40 : 0
+        color: Theme.canvasSurface
+        z: 2
+
+        Flickable {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            contentWidth: subfolderRow.implicitWidth
+            contentHeight: height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.HorizontalFlick
+
+            Row {
+                id: subfolderRow
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Folders")
+                    color: Theme.faintInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    rightPadding: 2
+                }
+
+                Repeater {
+                    model: subfolderStrip.subfolders
+                    delegate: Rectangle {
+                        id: subChip
+                        required property var modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: subChipRow.implicitWidth + 18
+                        height: 28
+                        radius: 7
+                        color: subDrop.containsDrag ? Theme.accentSurface
+                             : subMouse.pressed ? Theme.pressedSurface
+                             : subMouse.containsMouse ? Theme.softHover : Theme.subtleSurface
+                        border.width: 1
+                        border.color: subDrop.containsDrag ? Theme.accent
+                                    : subMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+
+                        Row {
+                            id: subChipRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Image {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 13; height: 13
+                                source: root.iconPrefix + "folder.svg"
+                                opacity: 0.72
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: subChip.modelData.name
+                                color: Theme.graphiteInk
+                                font.family: Theme.uiFont
+                                font.pixelSize: 12
+                                font.weight: Theme.emphasisFontWeight
+                            }
+                        }
+
+                        ToolTip.visible: subMouse.containsMouse
+                        ToolTip.delay: 500
+                        ToolTip.text: subChip.modelData.name + " · " + qsTr("Click to open · ⌥+Click for split pane")
+
+                        MouseArea {
+                            id: subMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: function(mouse) {
+                                root.activate()
+                                if ((mouse.modifiers & Qt.AltModifier) && root.workspaceController &&
+                                        root.workspaceController.openDirectoryInNewPane !== undefined) {
+                                    root.workspaceController.openDirectoryInNewPane(subChip.modelData.path)
+                                } else {
+                                    root.controller.openDirectory(subChip.modelData.path)
+                                }
+                            }
+                        }
+
+                        DropArea {
+                            id: subDrop
+                            anchors.fill: parent
+                            onEntered: function(drag) { if (drag.hasUrls) drag.acceptProposedAction() }
+                            onDropped: function(drop) {
+                                if (!drop.hasUrls) return
+                                root.controller.copyDroppedUrlsInto(drop.urls, subChip.modelData.path)
+                                drop.acceptProposedAction()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 
     QtObject {
         id: browserDetailsColumns
-        readonly property int rowHeight: Qt.platform.os === "osx" ? 26 : 28
+        readonly property int rowHeight: Qt.platform.os === "osx" ? 30 : 32
         readonly property int scrollbarGutter: 12
         readonly property int availableWidth: Math.max(0, contactSheet.width - scrollbarGutter)
-        readonly property int defaultDateWidth: availableWidth >= 250 ? 144 : 0
-        readonly property int defaultTypeWidth: availableWidth >= 420 ? 76 : 0
-        readonly property int defaultSizeWidth: availableWidth >= 340 ? 84 : 0
-        readonly property int defaultNameWidth: availableWidth - defaultDateWidth - defaultTypeWidth - defaultSizeWidth
+        readonly property int defaultResolutionWidth: availableWidth >= 460 ? 104 : 0
+        readonly property int defaultDateWidth: availableWidth >= 340 ? 132 : 0
+        readonly property int defaultTypeWidth: availableWidth >= 260 ? 72 : 0
+        readonly property int defaultSizeWidth: availableWidth >= 300 ? 82 : 0
+        readonly property int defaultNameWidth: Math.max(140, availableWidth - defaultResolutionWidth - defaultDateWidth - defaultTypeWidth - defaultSizeWidth)
         readonly property int nameWidth: preferredWidth(0, defaultNameWidth)
+        readonly property int resolutionWidth: defaultResolutionWidth
         readonly property int dateWidth: defaultDateWidth > 0 ? preferredWidth(1, defaultDateWidth) : 0
         readonly property int typeWidth: defaultTypeWidth > 0 ? preferredWidth(3, defaultTypeWidth) : 0
         readonly property int sizeWidth: defaultSizeWidth > 0 ? preferredWidth(2, defaultSizeWidth) : 0
-        readonly property int width: Math.max(availableWidth, nameWidth + dateWidth + typeWidth + sizeWidth)
+        readonly property int width: Math.max(availableWidth, nameWidth + resolutionWidth + dateWidth + typeWidth + sizeWidth)
         readonly property bool overflowing: width > availableWidth
         property int resizingColumn: -1
         property int resizingWidth: 0
@@ -294,7 +696,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: paneHeader.bottom
         height: 28
-        color: Theme.sensorWhite
+        color: Theme.canvasSurface
 
         Item {
             x: contactSheet.x
@@ -309,14 +711,30 @@ Rectangle {
                 Row {
                     height: parent.height
                     DetailsColumnHeader { id: nameHeader; width: browserDetailsColumns.nameWidth; sortMode: 0; text: qsTr("Name") }
-                    DetailsColumnHeader { id: dateHeader; width: browserDetailsColumns.dateWidth; sortMode: 1; text: qsTr("Date modified") }
-                    DetailsColumnHeader { id: typeHeader; width: browserDetailsColumns.typeWidth; sortMode: 3; text: qsTr("Type") }
+                    Item {
+                        visible: browserDetailsColumns.resolutionWidth > 0
+                        width: browserDetailsColumns.resolutionWidth
+                        height: parent.height
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            text: qsTr("Resolution")
+                            color: Theme.mutedInk
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: Theme.emphasisFontWeight
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    DetailsColumnHeader { id: typeHeader; width: browserDetailsColumns.typeWidth; sortMode: 3; text: qsTr("Format") }
                     DetailsColumnHeader { id: sizeHeader; width: browserDetailsColumns.sizeWidth; sortMode: 2; text: qsTr("Size"); alignRight: true }
+                    DetailsColumnHeader { id: dateHeader; width: browserDetailsColumns.dateWidth; sortMode: 1; text: qsTr("Date modified") }
                 }
                 DetailsColumnGrip { column: nameHeader; minimumWidth: 100 }
-                DetailsColumnGrip { column: dateHeader; minimumWidth: 104 }
                 DetailsColumnGrip { column: typeHeader; minimumWidth: 56 }
                 DetailsColumnGrip { column: sizeHeader; minimumWidth: 64 }
+                DetailsColumnGrip { column: dateHeader; minimumWidth: 104 }
             }
         }
 
@@ -325,7 +743,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 1
-            color: Theme.opticalGray
+            color: Theme.borderSubtle
         }
     }
 
@@ -431,13 +849,14 @@ Rectangle {
         z: 1
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: root.detailsMode ? detailsHeader.bottom : paneHeader.bottom
+        anchors.top: root.detailsMode ? detailsHeader.bottom
+                   : subfolderStrip.visible ? subfolderStrip.bottom : paneHeader.bottom
         anchors.bottom: parent.bottom
-        anchors.margins: 16
-        anchors.leftMargin: root.detailsMode ? 8 : 16
-        anchors.rightMargin: root.detailsMode ? 4 : 16
-        anchors.topMargin: root.detailsMode ? 0 : 16
-        anchors.bottomMargin: root.detailsMode ? (browserDetailsColumns.overflowing ? detailsScrollBar.height : 0) : 16
+        anchors.margins: 14
+        anchors.leftMargin: root.detailsMode ? 8 : 14
+        anchors.rightMargin: root.detailsMode ? 4 : 14
+        anchors.topMargin: root.detailsMode ? 0 : (subfolderStrip.visible ? 4 : 12)
+        anchors.bottomMargin: root.detailsMode ? (browserDetailsColumns.overflowing ? detailsScrollBar.height : 0) : 56
         clip: true
         model: root.controller.thumbnails
         // Choose the closest density instead of always stretching fewer, larger cards.
@@ -736,6 +1155,7 @@ Rectangle {
         AppMenuSeparator {}
         SortMenu {
             controller: root.controller
+            workspaceController: root.workspaceController
         }
         AppMenuSeparator {}
         AppMenuItem {

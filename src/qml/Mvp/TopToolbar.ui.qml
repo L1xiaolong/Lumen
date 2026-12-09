@@ -3,72 +3,75 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "."
 
+// Minimal top control strip shown ONLY in multi-pane (2-4 pane) split mode above the
+// workspace card (single-pane mode merges these controls directly into PaneHeader for
+// zero double-bar chrome).
 Rectangle {
     id: root
-    width: 1440
+    width: 1180
     height: Theme.toolbarHeight
-    color: Theme.raisedSurface
+    color: Theme.shellSurface
 
-    readonly property int toolbarButtonSize: 28
-    readonly property int toolbarIconSize: 16
+    readonly property int toolbarButtonSize: 26
+    readonly property int toolbarIconSize: 15
 
     property string iconPrefix: Theme.iconPrefix
     property int displayMode: 0
     property int sortMode: 0
     property string currentFolderName: ""
+    property int paneCount: 2
     property int compareSelectionCount: 0
-    property string commandPaletteShortcutText: Qt.platform.os === "osx" ? "⌘K" : "Ctrl+K"
-    property string searchShortcutText: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
     property string openFolderShortcutText: ""
     property string compareShortcutText: ""
     property string navigatorShortcutText: ""
     property bool navigatorVisible: true
+    property bool inspectorVisible: false
+    property bool rawInspectorHint: false
     property bool compareEnabled: false
     property bool activePaneAvailable: true
     property bool activeDirectoryAvailable: true
     property bool canAddPane: true
     property bool gridEnabled: true
-    property bool galleryEnabled: true
+    property bool galleryEnabled: false
     property real navigationWidth: Theme.sidebarWidth
     property real captionButtonsWidth: 0
-    readonly property rect leftControlsBounds: Qt.rect(0, 0, leftGroup.x + leftGroup.width + 8, height)
-    readonly property rect centerControlsBounds: commandPaletteCapsule.visible
-        ? Qt.rect(commandPaletteCapsule.x, 0, commandPaletteCapsule.width, height)
-        : Qt.rect(0, 0, 0, 0)
+    readonly property rect leftControlsBounds: Qt.rect(leftGroup.x, 0, leftGroup.width + 8, height)
+    readonly property rect centerControlsBounds: Qt.rect(0, 0, 0, 0)
     readonly property rect rightControlsBounds: Qt.rect(rightGroup.x - 8, 0, rightGroup.width + 16, height)
 
     property alias navigatorControl: navigatorToggleButton
     property alias openFolderControl: openFolderButton
     property alias folderCompareControl: folderCompareButton
-    property alias commandPaletteControl: commandPaletteCapsule
     property alias gridControl: gridModeButton
     property alias listControl: listModeButton
     property alias galleryControl: galleryModeButton
     property alias sortControl: sortButton
-    property alias compareControl: compareButton
+    property alias inspectorControl: inspectorToggleButton
 
-    // Left: Structure & Navigation
+    // Left: Shown compactly when sidebar is collapsed; quiet split label when sidebar is open.
     RowLayout {
         id: leftGroup
         anchors.left: parent.left
-        anchors.leftMargin: 16
+        anchors.leftMargin: 4
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 2
+        spacing: 4
 
         AppIconButton {
             id: navigatorToggleButton
             objectName: "navigatorToggleButton"
+            visible: !root.navigatorVisible
             controlSize: root.toolbarButtonSize
             renderedIconSize: root.toolbarIconSize
             checkable: true
             checked: root.navigatorVisible
             iconSource: root.iconPrefix + "sidebar.svg"
-            toolTipText: root.navigatorVisible ? qsTr("Hide sidebar") : qsTr("Show sidebar")
+            toolTipText: qsTr("Show sidebar")
             shortcutText: root.navigatorShortcutText
         }
         AppIconButton {
             id: openFolderButton
             objectName: "openFolderButton"
+            visible: !root.navigatorVisible
             controlSize: root.toolbarButtonSize
             renderedIconSize: root.toolbarIconSize
             enabled: root.activePaneAvailable
@@ -76,120 +79,79 @@ Rectangle {
             toolTipText: qsTr("Open folder")
             shortcutText: root.openFolderShortcutText
         }
-        AppIconButton {
+        Button {
             id: folderCompareButton
             objectName: "folderCompareButton"
-            controlSize: root.toolbarButtonSize
-            renderedIconSize: root.toolbarIconSize
+            visible: !root.navigatorVisible
+            Layout.preferredHeight: root.toolbarButtonSize
+            Layout.preferredWidth: splitBtnRow.implicitWidth + 12
+            padding: 0
             enabled: root.canAddPane
-            iconSource: root.iconPrefix + "folder-pane-plus.svg"
-            toolTipText: enabled ? qsTr("Add browser pane") : qsTr("Maximum 4 browser panes")
-        }
-    }
-
-    // Center: Linear / VS Code style Command & Quick-Jump Capsule
-    Button {
-        id: commandPaletteCapsule
-        objectName: "commandPaletteCapsule"
-        readonly property real minX: leftGroup.x + leftGroup.width + 16
-        readonly property real maxX: rightGroup.x - 16
-        readonly property real availableSpan: Math.max(0, maxX - minX)
-        visible: availableSpan >= 180
-        width: Math.min(340, availableSpan)
-        height: 26
-        x: Math.max(minX, Math.min(maxX - width, (root.width - width) / 2))
-        anchors.verticalCenter: parent.verticalCenter
-        padding: 0
-        hoverEnabled: true
-        Accessible.name: qsTr("Command palette")
-        ToolTip.visible: hovered || visualFocus
-        ToolTip.text: qsTr("Command palette") + " · " + root.commandPaletteShortcutText
-        ToolTip.delay: 500
-
-        background: Rectangle {
-            radius: 7
-            color: commandPaletteCapsule.down ? Theme.pressedSurface
-                 : commandPaletteCapsule.hovered ? Theme.softHover : Theme.paperWhite
-            border.width: 1
-            border.color: commandPaletteCapsule.visualFocus ? Theme.accent
-                        : commandPaletteCapsule.hovered ? Theme.borderStrong : Theme.borderSubtle
-            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
-            Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -2
-                z: -1
-                radius: 9
-                color: "transparent"
-                border.width: 2
-                border.color: Theme.elevationHalo
+            hoverEnabled: true
+            opacity: enabled ? 1.0 : Theme.disabledOpacity
+            Accessible.name: qsTr("Add browser pane")
+            ToolTip.visible: hovered || visualFocus
+            ToolTip.text: enabled ? qsTr("Add browser pane for cross-folder comparison")
+                                  : qsTr("Maximum 4 browser panes")
+            ToolTip.delay: 500
+            background: Rectangle {
+                radius: 6
+                color: folderCompareButton.hovered ? Theme.accentHoverSurface : Theme.accentSurface
+                border.width: folderCompareButton.visualFocus ? 1 : 0
+                border.color: Theme.keyboardFocus
             }
-        }
-
-        contentItem: Item {
-            Image {
-                id: capsuleSearchIcon
-                anchors.left: parent.left
-                anchors.leftMargin: 9
-                anchors.verticalCenter: parent.verticalCenter
-                width: 13
-                height: 13
-                source: root.iconPrefix + "search.svg"
-                sourceSize: Qt.size(26, 26)
-                opacity: 0.65
-            }
-            Text {
-                anchors.left: capsuleSearchIcon.right
-                anchors.leftMargin: 7
-                anchors.right: shortcutBadge.left
-                anchors.rightMargin: 8
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.currentFolderName.length > 0
-                      ? root.currentFolderName + "  ·  " + qsTr("Search commands…")
-                      : qsTr("Search commands or jump to folder…")
-                elide: Text.ElideRight
-                color: Theme.mutedInk
-                font.family: Theme.uiFont
-                font.pixelSize: 12
-            }
-            Rectangle {
-                id: shortcutBadge
-                anchors.right: parent.right
-                anchors.rightMargin: 5
-                anchors.verticalCenter: parent.verticalCenter
-                width: shortcutBadgeText.implicitWidth + 10
-                height: 18
-                radius: 4
-                color: Theme.raisedSurface
-                border.width: 1
-                border.color: Theme.borderSubtle
-
-                Text {
-                    id: shortcutBadgeText
+            contentItem: Item {
+                Row {
+                    id: splitBtnRow
                     anchors.centerIn: parent
-                    text: root.commandPaletteShortcutText
-                    color: Theme.faintInk
-                    font.family: Theme.monoFont
-                    font.pixelSize: 10
+                    spacing: 4
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 14
+                        height: 14
+                        source: root.iconPrefix + "folder-pane-plus.svg"
+                        sourceSize: Qt.size(28, 28)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("%1 Panes").arg(root.paneCount)
+                        color: Theme.accent
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Theme.emphasisFontWeight
+                    }
                 }
             }
         }
+        Text {
+            visible: root.navigatorVisible
+            Layout.leftMargin: 4
+            text: qsTr("%1 Panes").arg(root.paneCount)
+            color: Theme.faintInk
+            font.family: Theme.uiFont
+            font.pixelSize: 12
+            font.weight: Font.Medium
+        }
     }
 
-    // Right: View Mode, Sort & Primary Compare CTA
+    // Right: Focused View Mode, Sort & Inspector controls (no disabled grey Compare button;
+    // the Floating Compare Staging Dock handles comparison seamlessly).
     RowLayout {
         id: rightGroup
         anchors.right: parent.right
-        anchors.rightMargin: 16 + root.captionButtonsWidth
+        anchors.rightMargin: 10 + root.captionButtonsWidth
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
+        spacing: 5
 
         Rectangle {
             id: viewModeSegmented
             Layout.preferredWidth: viewModeRow.implicitWidth + 4
-            Layout.preferredHeight: root.toolbarButtonSize + 2
+            Layout.preferredHeight: root.toolbarButtonSize
             radius: 7
-            color: Theme.paperWhite
+            color: Theme.softHover
             border.width: 1
             border.color: Theme.borderSubtle
 
@@ -205,27 +167,8 @@ Rectangle {
                 radius: 5
                 color: Theme.raisedSurface
                 border.width: 1
-                border.color: Theme.borderStrong
+                border.color: Theme.borderSubtle
                 visible: root.activePaneAvailable && root.activeDirectoryAvailable
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: -1
-                    z: -1
-                    radius: 6
-                    color: "transparent"
-                    border.width: 1
-                    border.color: Theme.elevationHalo
-                }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 1
-                    anchors.rightMargin: 1
-                    height: 1
-                    radius: 1
-                    color: Theme.darkMode ? "#1AFFFFFF" : "#80FFFFFF"
-                }
                 Behavior on x { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
                 Behavior on width { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
             }
@@ -237,8 +180,8 @@ Rectangle {
                 AppIconButton {
                     id: gridModeButton
                     objectName: "gridModeButton"
-                    controlSize: root.toolbarButtonSize - 2
-                    renderedIconSize: root.toolbarIconSize
+                    controlSize: root.toolbarButtonSize - 4
+                    renderedIconSize: 14
                     suppressCheckedBackground: true
                     checkable: true
                     checked: root.displayMode === 0
@@ -249,8 +192,8 @@ Rectangle {
                 AppIconButton {
                     id: listModeButton
                     objectName: "listModeButton"
-                    controlSize: root.toolbarButtonSize - 2
-                    renderedIconSize: root.toolbarIconSize
+                    controlSize: root.toolbarButtonSize - 4
+                    renderedIconSize: 14
                     suppressCheckedBackground: true
                     checkable: true
                     checked: root.displayMode === 1
@@ -261,14 +204,15 @@ Rectangle {
                 AppIconButton {
                     id: galleryModeButton
                     objectName: "galleryModeButton"
-                    controlSize: root.toolbarButtonSize - 2
-                    renderedIconSize: root.toolbarIconSize
+                    visible: root.galleryEnabled
+                    controlSize: root.toolbarButtonSize - 4
+                    renderedIconSize: 14
                     suppressCheckedBackground: true
                     checkable: true
                     checked: root.displayMode === 2
                     enabled: root.activePaneAvailable && root.activeDirectoryAvailable && root.galleryEnabled
                     iconSource: root.iconPrefix + "gallery.svg"
-                    toolTipText: root.galleryEnabled ? qsTr("Gallery view") : qsTr("Gallery view is available with 1 browser pane")
+                    toolTipText: qsTr("Gallery view")
                 }
             }
         }
@@ -284,81 +228,34 @@ Rectangle {
                           qsTr("Sort by file size"), qsTr("Sort by file type")][root.sortMode]
         }
 
-        Button {
-            id: compareButton
-            objectName: "compareButton"
-            Layout.preferredWidth: compareRow.implicitWidth + 20
+        Item {
+            Layout.preferredWidth: root.toolbarButtonSize
             Layout.preferredHeight: root.toolbarButtonSize
-            padding: 0
-            enabled: root.compareEnabled
-            hoverEnabled: true
-            opacity: root.compareEnabled ? 1.0 : 0.72
-            scale: compareButton.down ? 0.96 : 1.0
-            Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
-            Accessible.name: qsTr("Compare")
-            ToolTip.visible: hovered || visualFocus
-            ToolTip.text: (enabled ? qsTr("Compare selected images") : qsTr("Select 2–4 images to compare"))
-                          + (root.compareShortcutText.length > 0 ? " · " + root.compareShortcutText : "")
-            ToolTip.delay: 500
 
-            background: Rectangle {
-                radius: 7
-                color: root.compareEnabled
-                       ? (compareButton.down || compareButton.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
-                       : Theme.paperWhite
-                border.width: compareButton.visualFocus ? 1 : (root.compareEnabled ? 0 : 1)
-                border.color: compareButton.visualFocus ? Theme.probeBlue : Theme.borderSubtle
-                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
-                Rectangle {
-                    visible: root.compareEnabled
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: 1
-                    anchors.rightMargin: 1
-                    height: 1
-                    radius: 1
-                    color: "#26FFFFFF"
-                }
+            AppIconButton {
+                id: inspectorToggleButton
+                objectName: "inspectorToggleButton"
+                anchors.fill: parent
+                controlSize: root.toolbarButtonSize
+                renderedIconSize: root.toolbarIconSize
+                checkable: true
+                checked: root.inspectorVisible
+                enabled: root.activePaneAvailable && root.activeDirectoryAvailable
+                iconSource: root.iconPrefix + "info.svg"
+                toolTipText: root.inspectorVisible ? qsTr("Hide inspector") : qsTr("Show inspector (Properties, Histogram & RAW/YUV)")
+                shortcutText: Qt.platform.os === "osx" ? "⌘I" : "Alt+Enter"
             }
 
-            contentItem: Item {
-                Row {
-                    id: compareRow
-                    anchors.centerIn: parent
-                    spacing: 5
-                    Image {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 14
-                        height: 14
-                        source: root.compareEnabled
-                                ? (Theme.darkMode ? "qrc:/icons/ui/compare.svg" : "qrc:/icons/ui-dark/compare.svg")
-                                : root.iconPrefix + "compare.svg"
-                        sourceSize: Qt.size(28, 28)
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                        mipmap: true
-                    }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: root.compareEnabled && root.compareSelectionCount >= 2
-                              ? qsTr("Compare (%1)").arg(root.compareSelectionCount)
-                              : qsTr("Compare")
-                        color: root.compareEnabled ? Theme.primaryButtonText : Theme.faintInk
-                        font.family: Theme.uiFont
-                        font.pixelSize: 12
-                        font.weight: Theme.emphasisFontWeight
-                    }
-                }
+            Rectangle {
+                visible: root.rawInspectorHint && !root.inspectorVisible
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 4
+                width: 6
+                height: 6
+                radius: 3
+                color: Theme.exposureAmber
             }
         }
-    }
-
-    Rectangle {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 1
-        color: Theme.borderSubtle
     }
 }

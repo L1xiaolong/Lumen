@@ -138,7 +138,7 @@ Item {
                            : metadataStrip.dimensionText + " · " + compactSize)
                 elide: Text.ElideRight
                 color: root.selected ? Theme.selectionMutedInk : Theme.mutedInk
-                font.family: Theme.uiFont
+                font.family: Theme.monoFont
                 font.pixelSize: Theme.metadataFontSize
             }
         }
@@ -195,33 +195,20 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.topMargin: 6
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                anchors.topMargin: 5
                 height: Math.round(width * 0.75)
-                radius: 5
+                radius: 6
                 color: Theme.thumbnailWell
                 border.color: root.selected ? Theme.accent
                             : tileMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
-                border.width: root.selected ? 1.5 : 1
+                border.width: root.selected ? 2 : 1
                 clip: true
-                Rectangle {
-                    visible: tileMouse.containsMouse || root.selected
-                    anchors.fill: parent
-                    anchors.margins: -2
-                    z: -1
-                    radius: 7
-                    color: "transparent"
-                    border.width: 2
-                    border.color: Theme.elevationHalo
-                }
                 Image {
                     id: gridPreview
                     objectName: "gridImagePreview"
                     anchors.fill: parent
-                    // Keep both URL and requested size stable while the GridView moves. Changing
-                    // either one cancels the current async response and briefly clears the texture,
-                    // which appears as periodic flashing during a long scroll.
                     source: root.requestThumbnail && !root.directory
                             ? root.thumbnailUrl.toString() + "&shape=grid"
                               + (root.thumbnailFillMode === Image.PreserveAspectCrop ? "-fill" : "") : ""
@@ -255,7 +242,7 @@ Item {
                 Row {
                     anchors.left: parent.left
                     anchors.top: parent.top
-                    anchors.margins: 4
+                    anchors.margins: 5
                     spacing: 4
                     visible: !root.directory
 
@@ -264,11 +251,40 @@ Item {
                         visible: root.isProfessionalFormat &&
                                  (!root.settingsController || root.settingsController.showThumbnailFormatBadges)
                         text: root.normalizedFileType
-                        color: root.formatBadgeSurface
-                        textColor: root.formatBadgeText
+                        color: "#BF121216"
+                        textColor: "#F4F4F6"
                     }
                     PanoramaBadge {
                         visible: root.panoramaCandidate
+                    }
+                }
+                // Clickable amber CTA pill when RAW/YUV needs parameters
+                Rectangle {
+                    visible: !root.directory && root.rawParametersRequired
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 5
+                    width: rawWarnLabel.implicitWidth + 12
+                    height: 18
+                    radius: 4
+                    color: "#EBDF9F42"
+                    z: 3
+                    Text {
+                        id: rawWarnLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Configure RAW ↗")
+                        color: "#1F1304"
+                        font.family: Theme.uiFont
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.selectionRequested(false, false)
+                            root.controller.editSelectedRawParameters()
+                        }
                     }
                 }
             }
@@ -324,17 +340,47 @@ Item {
                     height: parent.height
                     clip: true
 
+                    // Compare ordinal badge or subtle checkbox in List View (fixes hidden ordinal bug!)
+                    Rectangle {
+                        id: listOrdinalDot
+                        visible: !root.directory && (root.selected || tileMouse.containsMouse)
+                        anchors.left: parent.left
+                        anchors.leftMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+                        radius: 9
+                        color: root.selected ? Theme.fileSelectionBadge : "transparent"
+                        border.width: root.selected ? 0 : 1
+                        border.color: Theme.borderStrong
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.selected
+                                  ? (root.selectionOrdinal > 0 ? String(root.selectionOrdinal) : "✓")
+                                  : "+"
+                            color: root.selected ? Theme.primaryButtonText : Theme.faintInk
+                            font.family: Theme.monoFont
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.selectionRequested(false, true)
+                        }
+                    }
+
                     Image {
                         id: listFileIcon
                         objectName: root.directory ? "listFolderIcon" : "listFileIcon"
                         anchors.left: parent.left
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: 28
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 18
+                        width: 22
                         height: 18
                         visible: listPreview.status !== Image.Ready
                         source: root.directory ? root.thumbnailUrl : Theme.iconPrefix + "thumbnail-preview.svg"
-                        sourceSize: Qt.size(36, 36)
+                        sourceSize: Qt.size(44, 36)
                         fillMode: Image.PreserveAspectFit
                     }
                     Image {
@@ -353,7 +399,7 @@ Item {
                         id: listName
                         objectName: "listFileName"
                         anchors.fill: parent
-                        anchors.leftMargin: 34
+                        anchors.leftMargin: 56
                         anchors.rightMargin: 8
                         text: root.fileName
                         textFormat: Text.PlainText
@@ -361,21 +407,64 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                         color: Theme.graphiteInk
                         font.family: Theme.uiFont
-                        font.pixelSize: Theme.bodyFontSize
+                        font.pixelSize: 13
+                        font.weight: root.selected ? Theme.emphasisFontWeight : Font.Normal
                     }
                 }
                 DetailsCell {
-                    width: root.detailsColumns.dateWidth
-                    text: root.modifiedText || "—"
+                    width: root.detailsColumns.resolutionWidth || 0
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                    text: root.directory ? "—"
+                        : (root.dimensions && root.dimensions.width > 0 && root.dimensions.height > 0
+                           ? root.dimensions.width + "×" + root.dimensions.height : "—")
                 }
-                DetailsCell {
+                Item {
                     width: root.detailsColumns.typeWidth
-                    text: root.directory ? qsTr("Folder") : root.fileType.toUpperCase()
+                    height: parent.height
+                    visible: width > 0
+                    Rectangle {
+                        visible: !root.directory
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: listFmtText.implicitWidth + 10
+                        height: 18
+                        radius: 4
+                        color: root.formatBadgeSurface
+                        Text {
+                            id: listFmtText
+                            anchors.centerIn: parent
+                            text: root.normalizedFileType
+                            color: root.formatBadgeText
+                            font.family: Theme.monoFont
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Text {
+                        visible: root.directory
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("Folder")
+                        color: Theme.mutedInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                    }
                 }
                 DetailsCell {
                     width: root.detailsColumns.sizeWidth
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
                     text: root.fileSizeText || "—"
                     horizontalAlignment: Text.AlignRight
+                }
+                DetailsCell {
+                    width: root.detailsColumns.dateWidth
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                    text: root.modifiedText || "—"
                 }
             }
         }
@@ -404,23 +493,39 @@ Item {
         border.color: Theme.keyboardFocus
     }
 
+    // One-hand Compare Queue Toggle / Selection Ordinal Badge (top-right in Grid mode)
     Rectangle {
-        visible: root.selected && !root.detailsMode
+        visible: !root.detailsMode && !root.directory && (root.selected || tileMouse.containsMouse || quickCheckMouse.containsMouse)
         x: root.width - 30
-        y: 12
-        width: 18
-        height: 18
-        radius: 9
-        color: Theme.fileSelectionBadge
-        scale: root.selected ? 1.0 : 0.75
+        y: 10
+        width: 20
+        height: 20
+        radius: 10
+        z: 5
+        color: root.selected ? Theme.fileSelectionBadge : "#B8121216"
+        border.width: root.selected ? 0 : 1
+        border.color: "#70FFFFFF"
+        scale: root.selected ? 1.0 : 0.92
         Behavior on scale { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutBack } }
         Text {
             anchors.centerIn: parent
-            text: root.selectionOrdinal > 0 ? root.selectionOrdinal : "✓"
-            color: Theme.primaryButtonText
+            text: root.selected
+                  ? (root.selectionOrdinal > 0 ? String(root.selectionOrdinal) : "✓")
+                  : "+"
+            color: "#FFFFFF"
             font.family: Theme.monoFont
-            font.pixelSize: 10
-            font.weight: Font.Medium
+            font.pixelSize: 11
+            font.weight: Font.DemiBold
+        }
+        ToolTip.visible: quickCheckMouse.containsMouse
+        ToolTip.delay: 450
+        ToolTip.text: root.selected ? qsTr("Remove from compare queue") : qsTr("Add to compare queue")
+        MouseArea {
+            id: quickCheckMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.selectionRequested(false, true)
         }
     }
 

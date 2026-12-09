@@ -9,7 +9,7 @@ import "../Mvp"
 Rectangle {
     id: root
     objectName: "browsePage"
-    color: Theme.sensorWhite
+    color: Theme.shellSurface
     property var controller: null
     property var workspaceController: controller
     property var propertiesController: null
@@ -66,9 +66,24 @@ Rectangle {
     property string iconPrefix: Theme.iconPrefix
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
-    readonly property rect titleBarLeftControls: toolbar.leftControlsBounds
-    readonly property rect titleBarCenterControls: toolbar.centerControlsBounds
-    readonly property rect titleBarRightControls: toolbar.rightControlsBounds
+    readonly property bool multiPaneMode: root.workspaceController.paneCount !== undefined &&
+                                          root.workspaceController.paneCount > 1
+    readonly property rect titleBarLeftControls: multiPaneMode
+        ? Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height)
+        : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 50)
+    readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
+    readonly property rect titleBarRightControls: multiPaneMode
+        ? Qt.rect(toolbar.x + toolbar.rightControlsBounds.x, 0, toolbar.rightControlsBounds.width, toolbar.height)
+        : Qt.rect(Math.max(0, width - 480 - captionButtonsWidth), 0, 480 + captionButtonsWidth, 50)
+    function toggleInspectorPanel() {
+        if (root.inspectorVisible) {
+            root.closeInspector()
+        } else if (root.controller && root.controller.canEditRaw) {
+            root.showRawParameters()
+        } else {
+            root.showProperties()
+        }
+    }
     signal fullScreenRequested(var paths, int initialIndex)
     signal settingsRequested()
     // Use visible, not opened: block input throughout popup enter/exit transitions.
@@ -85,8 +100,7 @@ Rectangle {
                                                        !directoryErrorDialog.visible &&
                                                        !directoryAccessDialog.visible &&
                                                        !missingRecentDirectoryDialog.visible &&
-                                                       !folderPicker.visible &&
-                                                       !commandPalette.visible
+                                                       !folderPicker.visible
     readonly property bool fileShortcutsEnabled: (workspaceController.hasActivePane === undefined ||
                                                   workspaceController.hasActivePane) &&
                                                   !shortcutContext.textInputFocused &&
@@ -151,27 +165,40 @@ Rectangle {
     TopToolbar {
         id: toolbar
         objectName: "topToolbar"
-        anchors.left: parent.left
+        visible: root.multiPaneMode
+        anchors.left: gutter.right
+        anchors.leftMargin: root.navigatorVisible ? 0 : 8
         anchors.right: parent.right
         anchors.top: parent.top
-        height: root.titleBarHeight
+        height: visible ? root.titleBarHeight : 0
         captionButtonsWidth: root.captionButtonsWidth
         iconPrefix: root.iconPrefix
         displayMode: root.displayMode
         sortMode: root.controller.sortMode
         currentFolderName: root.controller ? root.controller.currentFolderName : ""
+        paneCount: root.workspaceController.paneCount !== undefined
+                   ? root.workspaceController.paneCount : 1
         compareSelectionCount: root.workspaceController.workspaceSelectionCount !== undefined
                                ? root.workspaceController.workspaceSelectionCount : 0
         openFolderShortcutText: root.openShortcutUsesSelection ? ""
             : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
         compareShortcutText: root.configuredShortcutLabel("compare", "C")
         navigatorVisible: root.navigatorVisible
+        inspectorVisible: root.inspectorVisible
+        rawInspectorHint: !!root.controller && !!root.controller.canEditRaw
         navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
-        searchShortcutText: root.configuredShortcutLabel("find", Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F")
         compareEnabled: root.workspaceController.canCompare
         activePaneAvailable: root.workspaceController.hasActivePane === undefined
                              ? true : root.workspaceController.hasActivePane
-        activeDirectoryAvailable: root.controller.currentDirectory.length > 0
+        activeDirectoryAvailable: {
+            if (root.controller && root.controller.currentDirectory.length > 0) return true
+            const dirs = root.workspaceController && root.workspaceController.paneDirectories !== undefined
+                ? root.workspaceController.paneDirectories : []
+            for (let i = 0; i < dirs.length; ++i) {
+                if (String(dirs[i].path || "").length > 0) return true
+            }
+            return false
+        }
         canAddPane: root.workspaceController.canAddPane === undefined
                     ? true : root.workspaceController.canAddPane
         gridEnabled: root.workspaceController.paneCount === undefined ||
@@ -204,20 +231,16 @@ Rectangle {
         function onClicked() { root.controller.chooseDirectory(); }
     }
     Connections {
-        target: toolbar.commandPaletteControl
-        function onClicked() { commandPalette.open(); }
-    }
-    Connections {
         target: toolbar.folderCompareControl
         function onClicked() { root.workspaceController.addFileManagerPane(); }
     }
     Connections {
-        target: toolbar.compareControl
-        function onClicked() { root.workspaceController.compareSelected(); }
-    }
-    Connections {
         target: toolbar.navigatorControl
         function onClicked() { root.navigatorVisible = !root.navigatorVisible; }
+    }
+    Connections {
+        target: toolbar.inspectorControl
+        function onClicked() { root.toggleInspectorPanel(); }
     }
     Connections {
         target: root.controller
@@ -235,27 +258,15 @@ Rectangle {
             // Clear the retained URL now so the previous folder cannot keep owning the preview.
             galleryWorkspace.resetPreview()
         }
+        function onSelectionChanged() {
+            if (galleryWorkspace.visible)
+                Qt.callLater(galleryStrip.syncSelectionToCurrent)
+        }
     }
     SortMenu {
         id: sortMenu
         controller: root.controller
-    }
-
-    CommandPalette {
-        id: commandPalette
-        modalParent: Overlay.overlay
-        controller: root.controller
         workspaceController: root.workspaceController
-        settingsController: root.settingsController
-        navigatorVisible: root.navigatorVisible
-        smoothDisplay: root.smoothDisplay
-        iconPrefix: root.iconPrefix
-        onToggleNavigatorRequested: root.navigatorVisible = !root.navigatorVisible
-        onToggleSmoothDisplayRequested: root.setSmoothDisplay(!root.smoothDisplay)
-        onNewFolderRequested: newFolderDialog.open()
-        onImageResizeRequested: imageResizeDialog.openForSelection(root.controller)
-        onImageExportRequested: imageExportDialog.openForSelection(root.controller)
-        onSettingsRequested: root.settingsRequested()
     }
 
     ImageResizeDialog {
@@ -271,88 +282,44 @@ Rectangle {
     component WorkspaceBrowserPane: BrowserPane {
         id: pane
         smoothDisplay: root.smoothDisplay
+        sidebarVisible: root.navigatorVisible
+        inspectorVisible: root.inspectorVisible
+        rawInspectorHint: !!root.controller && !!root.controller.canEditRaw
+        captionButtonsWidth: root.captionButtonsWidth
+        openFolderShortcutText: root.openShortcutUsesSelection ? ""
+            : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
+        navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
+        compareShortcutText: root.configuredShortcutLabel("compare", "C")
         onSmoothDisplayToggled: function(enabled) { root.setSmoothDisplay(enabled) }
         onImageResizeRequested: imageResizeDialog.openForSelection(pane.controller)
         onImageExportRequested: imageExportDialog.openForSelection(pane.controller)
+        onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
+        onOpenFolderRequested: root.controller.chooseDirectory()
+        onAddPaneRequested: root.workspaceController.addFileManagerPane()
+        onSortMenuRequested: sortMenu.popup()
+        onInspectorToggleRequested: root.toggleInspectorPanel()
     }
 
-    Rectangle {
-        id: sidebarFooter
-        anchors.left: parent.left
-        anchors.bottom: statusRail.top
-        width: navigator.width
-        height: root.navigatorVisible ? 44 : 0
-        visible: root.navigatorVisible
-        color: Theme.sidebarSurface
-        Button {
-            id: sidebarSettings
-            objectName: "settingsButton"
-            anchors.left: parent.left
-            anchors.right: themeToggleButton.visible ? themeToggleButton.left : parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.leftMargin: 6
-            anchors.rightMargin: themeToggleButton.visible ? 4 : 6
-            anchors.topMargin: 6
-            anchors.bottomMargin: 6
-            text: qsTranslate("TopToolbar.ui", "Settings")
-            Accessible.name: text
-            hoverEnabled: true
-            onClicked: root.settingsRequested()
-            background: Rectangle {
-                radius: 5
-                color: sidebarSettings.down ? Theme.pressedSurface
-                    : sidebarSettings.hovered ? Theme.softHover : "transparent"
-                border.width: sidebarSettings.visualFocus ? 1 : 0
-                border.color: Theme.keyboardFocus
-            }
-            contentItem: Item {
-                Image {
-                    x: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 16; height: 16
-                    source: root.iconPrefix + "settings.svg"
-                }
-                Text {
-                    x: 34
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: sidebarSettings.text
-                    color: Theme.graphiteInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                }
-            }
-        }
-        AppIconButton {
-            id: themeToggleButton
-            objectName: "themeToggleButton"
-            visible: !!root.settingsController
-            anchors.right: parent.right
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
-            controlSize: 32
-            renderedIconSize: 16
-            iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
-            toolTipText: Theme.darkMode ? qsTr("Switch to light theme") : qsTr("Switch to dark theme")
-            onClicked: {
-                if (root.settingsController)
-                    root.settingsController.theme = Theme.darkMode ? "light" : "dark"
-            }
-        }
-    }
-
-    // Design reference: Quick Folder Navigator, collapsible with Cmd/Ctrl+B.
+    // Codex full-height Project Navigator (reaches top edge; collapses with Cmd/Ctrl+B).
     FolderNavigator {
         id: navigator
         objectName: "folderNavigator"
         controller: root.controller
         workspaceController: root.workspaceController
+        settingsController: root.settingsController
         browsingEnabled: root.workspaceController.hasActivePane === undefined ||
                          root.workspaceController.hasActivePane
         iconPrefix: root.iconPrefix
+        openFolderShortcutText: root.openShortcutUsesSelection ? ""
+            : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
+        navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
+        onOpenFolderRequested: root.controller.chooseDirectory()
+        onAddPaneRequested: root.workspaceController.addFileManagerPane()
+        onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
+        onSettingsRequested: root.settingsRequested()
         anchors.left: parent.left
-        anchors.top: toolbar.bottom
-        anchors.bottom: sidebarFooter.top
+        anchors.top: parent.top
+        anchors.bottom: statusRail.top
         width: root.navigatorVisible ? Math.min(root.navigatorWidth,
             Math.max(200, root.width - root.effectiveInspectorWidth - 418)) : 0
         opacity: root.navigatorVisible ? 1 : 0
@@ -370,19 +337,27 @@ Rectangle {
         }
     }
 
-    Rectangle {
+    Item {
         id: gutter
         anchors.left: navigator.right
-        anchors.top: toolbar.bottom
+        anchors.top: parent.top
         anchors.bottom: statusRail.top
-        width: root.navigatorVisible ? 1 : 0
-        color: resizeMouse.containsMouse || resizeMouse.pressed ? Theme.primaryButton : Theme.opticalGray
+        width: root.navigatorVisible ? 8 : 0
         z: 20
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 2
+            height: Math.max(0, parent.height - 24)
+            radius: 1
+            color: resizeMouse.containsMouse || resizeMouse.pressed ? Theme.accent : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+        }
 
         MouseArea {
             id: resizeMouse
             anchors.centerIn: parent
-            width: 11
+            width: 10
             height: parent.height
             enabled: root.navigatorVisible
             hoverEnabled: true
@@ -404,468 +379,229 @@ Rectangle {
         }
     }
 
-    // The production workspace keeps every folder session in the main window.
-    // SplitView is recreated when the pane count changes, which intentionally
-    // restores equal proportions after add/close operations.
-    Item {
-        id: paneWorkspace
-        objectName: "paneWorkspace"
-        enabled: root.contentInteractionEnabled
-        visible: root.displayMode !== 2 || root.workspaceController.paneCount !== 1
+    // Flat inset rounded workspace card (single-pane starts cleanly at topMargin: 8 with ONE unified header).
+    Rectangle {
+        id: workspaceCard
+        objectName: "workspaceCard"
         anchors.left: gutter.right
+        anchors.leftMargin: root.navigatorVisible ? 0 : 8
         anchors.right: inspectorResizeHandle.left
-        anchors.top: toolbar.bottom
+        anchors.rightMargin: root.inspectorVisible ? 0 : 8
+        anchors.top: toolbar.visible ? toolbar.bottom : parent.top
+        anchors.topMargin: toolbar.visible ? 0 : 8
         anchors.bottom: statusRail.top
-        anchors.margins: root.workspaceController.paneCount === 1 ? 0 : 8
+        radius: Theme.workspaceRadius
+        color: Theme.canvasSurface
+        border.width: 1
+        border.color: Theme.borderSubtle
+        clip: true
 
-        Loader {
-            id: paneLayoutLoader
+        // The production workspace keeps every folder session in the main window.
+        // SplitView is recreated when the pane count changes, which intentionally
+        // restores equal proportions after add/close operations.
+        Item {
+            id: paneWorkspace
+            objectName: "paneWorkspace"
+            enabled: root.contentInteractionEnabled
+            visible: root.displayMode !== 2 || root.workspaceController.paneCount !== 1
             anchors.fill: parent
-            sourceComponent: {
-                const count = root.workspaceController.paneCount
-                if (count <= 1) return singlePaneComponent
-                if (count === 4) return fourPaneComponent
-                return horizontalPanesComponent
-            }
-        }
-    }
 
-    Component {
-        id: singlePaneComponent
-        WorkspaceBrowserPane {
-            controller: root.paneController(0)
-            workspaceController: root.workspaceController
-            settingsController: root.settingsController
-            paneIndex: 0
-            iconPrefix: root.iconPrefix
-            contentInteractionEnabled: root.contentInteractionEnabled
-            onNewFolderRequested: newFolderDialog.open()
-        }
-    }
-
-    Component {
-        id: horizontalPanesComponent
-        SplitView {
-            id: horizontalSplit
-            orientation: Qt.Horizontal
-            function resetEqual() {
-                const equalWidth = (width - Math.max(0, paneRepeater.count - 1) * 7) /
-                                   Math.max(1, paneRepeater.count)
-                for (let index = 0; index < paneRepeater.count; ++index) {
-                    const pane = paneRepeater.itemAt(index)
-                    if (pane)
-                        pane.SplitView.preferredWidth = equalWidth
+            Loader {
+                id: paneLayoutLoader
+                anchors.fill: parent
+                sourceComponent: {
+                    const count = root.workspaceController.paneCount
+                    if (count <= 1) return singlePaneComponent
+                    if (count === 2) return twoPaneComponent
+                    if (count === 3) return threePaneComponent
+                    return fourPaneComponent
                 }
             }
-            handle: Rectangle {
-                objectName: "horizontalPaneHandle"
-                implicitWidth: 7
-                color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accentBorder : "transparent"
-                property bool handlePressed: SplitHandle.pressed
-                property real pressCoordinate: 0
-                property double lastClickAt: 0
-                onHandlePressedChanged: {
-                    if (handlePressed) {
-                        pressCoordinate = x
-                        return
-                    }
-                    if (Math.abs(x - pressCoordinate) > 1) {
-                        lastClickAt = 0
-                        return
-                    }
-                    const now = Date.now()
-                    if (now - lastClickAt <= 500) {
-                        horizontalSplit.resetEqual()
-                        lastClickAt = 0
-                    } else {
-                        lastClickAt = now
-                    }
-                }
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 1
-                    height: parent.height
-                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.primaryButton : Theme.opticalGray
-                }
-            }
-            Repeater {
-                id: paneRepeater
-                model: root.workspaceController.panes
-                delegate: WorkspaceBrowserPane {
-                    required property var modelData
-                    required property int index
-                    controller: modelData || root.controller
-                    workspaceController: root.workspaceController
-                    settingsController: root.settingsController
-                    paneIndex: index
-                    iconPrefix: root.iconPrefix
-                    contentInteractionEnabled: root.contentInteractionEnabled
-                    SplitView.fillWidth: index === paneRepeater.count - 1
-                    SplitView.minimumWidth: 190
-                    SplitView.preferredWidth: (horizontalSplit.width -
-                                               Math.max(0, paneRepeater.count - 1) * 7) /
-                                              Math.max(1, paneRepeater.count)
-                    onNewFolderRequested: newFolderDialog.open()
-                }
-            }
-        }
-    }
-
-    Component {
-        id: fourPaneComponent
-        SplitView {
-            id: verticalSplit
-            orientation: Qt.Vertical
-            function resetEqual() {
-                const equalHeight = (verticalSplit.height - 7) / 2
-                topRow.SplitView.preferredHeight = equalHeight
-                bottomRow.SplitView.preferredHeight = equalHeight
-            }
-            handle: Rectangle {
-                objectName: "verticalPaneHandle"
-                implicitHeight: 7
-                color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accentBorder : "transparent"
-                property bool handlePressed: SplitHandle.pressed
-                property real pressCoordinate: 0
-                property double lastClickAt: 0
-                onHandlePressedChanged: {
-                    if (handlePressed) {
-                        pressCoordinate = y
-                        return
-                    }
-                    if (Math.abs(y - pressCoordinate) > 1) {
-                        lastClickAt = 0
-                        return
-                    }
-                    const now = Date.now()
-                    if (now - lastClickAt <= 500) {
-                        verticalSplit.resetEqual()
-                        lastClickAt = 0
-                    } else {
-                        lastClickAt = now
-                    }
-                }
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: parent.width
-                    height: 1
-                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.primaryButton : Theme.opticalGray
-                }
-            }
-            SplitView {
-                id: topRow
-                orientation: Qt.Horizontal
-                SplitView.fillHeight: false
-                SplitView.minimumHeight: 190
-                SplitView.preferredHeight: (verticalSplit.height - 7) / 2
-                function resetEqual() {
-                    const equalWidth = (topRow.width - 7) / 2
-                    topLeft.SplitView.preferredWidth = equalWidth
-                    topRight.SplitView.preferredWidth = equalWidth
-                }
-                handle: Rectangle {
-                    objectName: "topRowPaneHandle"
-                    implicitWidth: 7
-                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accentBorder : "transparent"
-                    property bool handlePressed: SplitHandle.pressed
-                    property real pressCoordinate: 0
-                    property double lastClickAt: 0
-                    onHandlePressedChanged: {
-                        if (handlePressed) {
-                            pressCoordinate = x
-                            return
-                        }
-                        if (Math.abs(x - pressCoordinate) > 1) {
-                            lastClickAt = 0
-                            return
-                        }
-                        const now = Date.now()
-                        if (now - lastClickAt <= 500) {
-                            topRow.resetEqual()
-                            lastClickAt = 0
-                        } else {
-                            lastClickAt = now
-                        }
-                    }
-                    Rectangle { anchors.centerIn: parent; width: 1; height: parent.height; color: SplitHandle.pressed || SplitHandle.hovered ? Theme.primaryButton : Theme.opticalGray }
-                }
-                WorkspaceBrowserPane {
-                    id: topLeft
-                    controller: root.paneController(0)
-                    workspaceController: root.workspaceController
-                    settingsController: root.settingsController
-                    paneIndex: 0
-                    iconPrefix: root.iconPrefix
-                    contentInteractionEnabled: root.contentInteractionEnabled
-                    SplitView.fillWidth: false
-                    SplitView.minimumWidth: 190
-                    SplitView.preferredWidth: (topRow.width - 7) / 2
-                    onNewFolderRequested: newFolderDialog.open()
-                }
-                WorkspaceBrowserPane {
-                    id: topRight
-                    controller: root.paneController(1)
-                    workspaceController: root.workspaceController
-                    settingsController: root.settingsController
-                    paneIndex: 1
-                    iconPrefix: root.iconPrefix
-                    contentInteractionEnabled: root.contentInteractionEnabled
-                    SplitView.fillWidth: true
-                    SplitView.minimumWidth: 190
-                    SplitView.preferredWidth: (topRow.width - 7) / 2
-                    onNewFolderRequested: newFolderDialog.open()
-                }
-            }
-            SplitView {
-                id: bottomRow
-                orientation: Qt.Horizontal
-                SplitView.fillHeight: true
-                SplitView.minimumHeight: 190
-                SplitView.preferredHeight: (verticalSplit.height - 7) / 2
-                function resetEqual() {
-                    const equalWidth = (bottomRow.width - 7) / 2
-                    bottomLeft.SplitView.preferredWidth = equalWidth
-                    bottomRight.SplitView.preferredWidth = equalWidth
-                }
-                handle: Rectangle {
-                    objectName: "bottomRowPaneHandle"
-                    implicitWidth: 7
-                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accentBorder : "transparent"
-                    property bool handlePressed: SplitHandle.pressed
-                    property real pressCoordinate: 0
-                    property double lastClickAt: 0
-                    onHandlePressedChanged: {
-                        if (handlePressed) {
-                            pressCoordinate = x
-                            return
-                        }
-                        if (Math.abs(x - pressCoordinate) > 1) {
-                            lastClickAt = 0
-                            return
-                        }
-                        const now = Date.now()
-                        if (now - lastClickAt <= 500) {
-                            bottomRow.resetEqual()
-                            lastClickAt = 0
-                        } else {
-                            lastClickAt = now
-                        }
-                    }
-                    Rectangle { anchors.centerIn: parent; width: 1; height: parent.height; color: SplitHandle.pressed || SplitHandle.hovered ? Theme.primaryButton : Theme.opticalGray }
-                }
-                WorkspaceBrowserPane {
-                    id: bottomLeft
-                    controller: root.paneController(2)
-                    workspaceController: root.workspaceController
-                    settingsController: root.settingsController
-                    paneIndex: 2
-                    iconPrefix: root.iconPrefix
-                    contentInteractionEnabled: root.contentInteractionEnabled
-                    SplitView.fillWidth: false
-                    SplitView.minimumWidth: 190
-                    SplitView.preferredWidth: (bottomRow.width - 7) / 2
-                    onNewFolderRequested: newFolderDialog.open()
-                }
-                WorkspaceBrowserPane {
-                    id: bottomRight
-                    controller: root.paneController(3)
-                    workspaceController: root.workspaceController
-                    settingsController: root.settingsController
-                    paneIndex: 3
-                    iconPrefix: root.iconPrefix
-                    contentInteractionEnabled: root.contentInteractionEnabled
-                    SplitView.fillWidth: true
-                    SplitView.minimumWidth: 190
-                    SplitView.preferredWidth: (bottomRow.width - 7) / 2
-                    onNewFolderRequested: newFolderDialog.open()
-                }
-            }
-        }
-    }
-
-    // Gallery view: a quiet inspection surface with a large fitted preview and
-    // a compact contact strip. It uses the same production thumbnail model.
-    PaneHeader {
-        id: galleryPaneHeader
-        searchReturnTarget: galleryStrip
-        enabled: root.contentInteractionEnabled
-        visible: galleryWorkspace.visible
-        anchors.left: gutter.right
-        anchors.right: inspectorResizeHandle.left
-        anchors.top: toolbar.bottom
-        controller: root.controller
-        workspaceController: root.workspaceController
-        paneIndex: 0
-        settingsController: root.settingsController
-        iconPrefix: root.iconPrefix
-    }
-
-    Item {
-        id: galleryWorkspace
-        objectName: "galleryWorkspace"
-        enabled: root.contentInteractionEnabled
-        property url currentPreviewUrl: ""
-        property string currentPreviewPath: ""
-        property string currentPreviewName: ""
-        property string currentPreviewTechnicalLabel: ""
-        property string contextPath: ""
-        property bool contextIsDirectory: false
-        property string pixelProbeText: ""
-        property bool actualPixels: false
-        property real manualZoom: 1.0
-        readonly property bool fullResolutionAvailable:
-            root.controller.galleryFullResolution === undefined
-                ? false : root.controller.galleryFullResolution
-        readonly property bool useFullResolutionTexture:
-            fullResolutionAvailable && actualPixels && manualZoom >= 1.0 &&
-            !root.smoothDisplay
-        function fitImage() {
-            actualPixels = false
-            manualZoom = 1.0
-            galleryFlick.contentX = 0
-            galleryFlick.contentY = 0
-        }
-        function showActualPixels() {
-            actualPixels = true
-            manualZoom = 1.0
-            Qt.callLater(function() {
-                galleryFlick.contentX = Math.max(0, (galleryFlick.contentWidth - galleryFlick.width) / 2)
-                galleryFlick.contentY = Math.max(0, (galleryFlick.contentHeight - galleryFlick.height) / 2)
-            })
-        }
-        function zoomBy(factor) {
-            if (!root.controller.galleryImageReady)
-                return;
-            const sourceSize = root.controller.galleryImageSize;
-            if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
-                    galleryImage.paintedWidth <= 0 || galleryImage.paintedHeight <= 0)
-                return;
-            const centerX = galleryFlick.width / 2;
-            const centerY = galleryFlick.height / 2;
-            const imagePoint = galleryFlick.mapToItem(galleryImage, centerX, centerY);
-            const imageLeft = (galleryImage.width - galleryImage.paintedWidth) / 2;
-            const imageTop = (galleryImage.height - galleryImage.paintedHeight) / 2;
-            const sourceX = Math.max(0, Math.min(sourceSize.width,
-                (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.paintedWidth));
-            const sourceY = Math.max(0, Math.min(sourceSize.height,
-                (imagePoint.y - imageTop) * sourceSize.height / galleryImage.paintedHeight));
-            const oldScale = galleryImage.paintedWidth / sourceSize.width;
-            const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor));
-            actualPixels = true;
-            manualZoom = newScale;
-            Qt.callLater(function () {
-                galleryFlick.contentX = Math.max(0, Math.min(galleryFlick.contentWidth - galleryFlick.width,
-                    galleryImage.x + sourceX * newScale - centerX));
-                galleryFlick.contentY = Math.max(0, Math.min(galleryFlick.contentHeight - galleryFlick.height,
-                    galleryImage.y + sourceY * newScale - centerY));
-                refreshPixelProbe();
-            });
         }
 
-        function updatePixelProbe(viewportX, viewportY) {
-            if (!root.controller.galleryImageReady || galleryImage.paintedWidth <= 0 ||
-                    galleryImage.paintedHeight <= 0 ||
-                    (useFullResolutionTexture && galleryImage.status !== Image.Ready)) {
-                pixelProbeText = qsTr("Loading pixel data…")
-                return
-            }
-            const point = galleryFlick.mapToItem(galleryImage, viewportX, viewportY)
-            const left = (galleryImage.width - galleryImage.paintedWidth) / 2
-            const top = (galleryImage.height - galleryImage.paintedHeight) / 2
-            const sourceSize = root.controller.galleryImageSize
-            const px = Math.floor((point.x - left) * sourceSize.width /
-                                  galleryImage.paintedWidth)
-            const py = Math.floor((point.y - top) * sourceSize.height /
-                                  galleryImage.paintedHeight)
-            const value = root.controller.probeGalleryPixel(px, py)
-            pixelProbeText = value.length > 0 ? value : qsTr("Outside image")
-        }
-        function refreshPixelProbe() {
-            if (!galleryProbeArea.containsMouse)
-                return
-            const point = galleryProbeArea.mapToItem(galleryFlick,
-                                                     galleryProbeArea.mouseX,
-                                                     galleryProbeArea.mouseY)
-            updatePixelProbe(point.x, point.y)
-        }
-        function showPreview(path, previewUrl, fileName, technicalLabel, directory) {
-            if (directory)
-                return;
-            currentPreviewPath = path;
-            currentPreviewUrl = previewUrl;
-            currentPreviewName = fileName;
-            currentPreviewTechnicalLabel = technicalLabel;
-            pixelProbeText = "";
-            actualPixels = false;
-            manualZoom = 1.0;
-            if (visible) root.controller.setGalleryPath(path);
-        }
-        function resetPreview() {
-            itemContextMenu.close()
-            currentPreviewPath = "";
-            currentPreviewUrl = "";
-            currentPreviewName = "";
-            currentPreviewTechnicalLabel = "";
-            contextPath = "";
-            contextIsDirectory = false;
-            pixelProbeText = "";
-            actualPixels = false;
-            manualZoom = 1.0;
-            root.controller.setGalleryPath("");
-        }
-        function showImageMenu(x, y) {
-            if (root.controller.selectionCount === 0)
-                return;
-            itemContextMenu.popup(x, y)
-        }
-        visible: root.displayMode === 2 && root.workspaceController.paneCount === 1
-        onVisibleChanged: {
-            root.controller.setGalleryPath(visible ? currentPreviewPath : "")
-            if (visible)
-                Qt.callLater(galleryStrip.syncSelectionToCurrent)
-            else
-                itemContextMenu.close()
-        }
-        anchors.left: gutter.right
-        anchors.right: inspectorResizeHandle.left
-        anchors.top: galleryPaneHeader.bottom
-        anchors.bottom: statusRail.top
-        anchors.margins: root.inspectorVisible ? 8 : 16
-
-        Rectangle {
+        // Gallery view: full-width dark optical canvas with bottom horizontal filmstrip.
+        PaneHeader {
+            id: galleryPaneHeader
+            searchReturnTarget: galleryStrip
+            enabled: root.contentInteractionEnabled
+            visible: galleryWorkspace.visible
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.right: galleryResizeHandle.left
-            anchors.rightMargin: 4
-            color: Theme.softHover
-            radius: 8
-            clip: true
+            controller: root.controller
+            workspaceController: root.workspaceController
+            paneIndex: 0
+            settingsController: root.settingsController
+            iconPrefix: root.iconPrefix
+            sidebarVisible: root.navigatorVisible
+            inspectorVisible: root.inspectorVisible
+            rawInspectorHint: !!root.controller && !!root.controller.canEditRaw
+            captionButtonsWidth: root.captionButtonsWidth
+            openFolderShortcutText: root.openShortcutUsesSelection ? ""
+                : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
+            navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
+            compareShortcutText: root.configuredShortcutLabel("compare", "C")
+            onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
+            onOpenFolderRequested: root.controller.chooseDirectory()
+            onAddPaneRequested: root.workspaceController.addFileManagerPane()
+            onSortMenuRequested: sortMenu.popup()
+            onInspectorToggleRequested: root.toggleInspectorPanel()
+        }
 
+        Item {
+            id: galleryWorkspace
+            objectName: "galleryWorkspace"
+            enabled: root.contentInteractionEnabled
+            property url currentPreviewUrl: ""
+            property string currentPreviewPath: ""
+            property string currentPreviewName: ""
+            property string currentPreviewTechnicalLabel: ""
+            property string contextPath: ""
+            property bool contextIsDirectory: false
+            property string pixelProbeText: ""
+            property bool actualPixels: false
+            property real manualZoom: 1.0
+            readonly property bool fullResolutionAvailable:
+                root.controller.galleryFullResolution === undefined
+                    ? false : root.controller.galleryFullResolution
+            readonly property bool useFullResolutionTexture:
+                fullResolutionAvailable && actualPixels && manualZoom >= 1.0 &&
+                !root.smoothDisplay
+            function fitImage() {
+                actualPixels = false
+                manualZoom = 1.0
+                galleryFlick.contentX = 0
+                galleryFlick.contentY = 0
+            }
+            function showActualPixels() {
+                actualPixels = true
+                manualZoom = 1.0
+                Qt.callLater(function() {
+                    galleryFlick.contentX = Math.max(0, (galleryFlick.contentWidth - galleryFlick.width) / 2)
+                    galleryFlick.contentY = Math.max(0, (galleryFlick.contentHeight - galleryFlick.height) / 2)
+                })
+            }
+            function zoomBy(factor) {
+                if (!root.controller.galleryImageReady)
+                    return;
+                const sourceSize = root.controller.galleryImageSize;
+                if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
+                        galleryImage.paintedWidth <= 0 || galleryImage.paintedHeight <= 0)
+                    return;
+                const centerX = galleryFlick.width / 2;
+                const centerY = galleryFlick.height / 2;
+                const imagePoint = galleryFlick.mapToItem(galleryImage, centerX, centerY);
+                const imageLeft = (galleryImage.width - galleryImage.paintedWidth) / 2;
+                const imageTop = (galleryImage.height - galleryImage.paintedHeight) / 2;
+                const sourceX = Math.max(0, Math.min(sourceSize.width,
+                    (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.paintedWidth));
+                const sourceY = Math.max(0, Math.min(sourceSize.height,
+                    (imagePoint.y - imageTop) * sourceSize.height / galleryImage.paintedHeight));
+                const oldScale = galleryImage.paintedWidth / sourceSize.width;
+                const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor));
+                actualPixels = true;
+                manualZoom = newScale;
+                Qt.callLater(function () {
+                    galleryFlick.contentX = Math.max(0, Math.min(galleryFlick.contentWidth - galleryFlick.width,
+                        galleryImage.x + sourceX * newScale - centerX));
+                    galleryFlick.contentY = Math.max(0, Math.min(galleryFlick.contentHeight - galleryFlick.height,
+                        galleryImage.y + sourceY * newScale - centerY));
+                    refreshPixelProbe();
+                });
+            }
+
+            function updatePixelProbe(viewportX, viewportY) {
+                if (!root.controller.galleryImageReady || galleryImage.paintedWidth <= 0 ||
+                        galleryImage.paintedHeight <= 0 ||
+                        (useFullResolutionTexture && galleryImage.status !== Image.Ready)) {
+                    pixelProbeText = qsTr("Loading pixel data…")
+                    return
+                }
+                const point = galleryFlick.mapToItem(galleryImage, viewportX, viewportY)
+                const left = (galleryImage.width - galleryImage.paintedWidth) / 2
+                const top = (galleryImage.height - galleryImage.paintedHeight) / 2
+                const sourceSize = root.controller.galleryImageSize
+                const px = Math.floor((point.x - left) * sourceSize.width /
+                                      galleryImage.paintedWidth)
+                const py = Math.floor((point.y - top) * sourceSize.height /
+                                      galleryImage.paintedHeight)
+                const value = root.controller.probeGalleryPixel(px, py)
+                pixelProbeText = value.length > 0 ? value : qsTr("Outside image")
+            }
+            function refreshPixelProbe() {
+                if (!galleryProbeArea.containsMouse)
+                    return
+                const point = galleryProbeArea.mapToItem(galleryFlick,
+                                                         galleryProbeArea.mouseX,
+                                                         galleryProbeArea.mouseY)
+                updatePixelProbe(point.x, point.y)
+            }
+            function showPreview(path, previewUrl, fileName, technicalLabel, directory) {
+                if (directory)
+                    return;
+                currentPreviewPath = path;
+                currentPreviewUrl = previewUrl;
+                currentPreviewName = fileName;
+                currentPreviewTechnicalLabel = technicalLabel;
+                pixelProbeText = "";
+                actualPixels = false;
+                manualZoom = 1.0;
+                if (visible) root.controller.setGalleryPath(path);
+            }
+            function resetPreview() {
+                itemContextMenu.close()
+                currentPreviewPath = "";
+                currentPreviewUrl = "";
+                currentPreviewName = "";
+                currentPreviewTechnicalLabel = "";
+                contextPath = "";
+                contextIsDirectory = false;
+                pixelProbeText = "";
+                actualPixels = false;
+                manualZoom = 1.0;
+                root.controller.setGalleryPath("");
+            }
+            function showImageMenu(x, y) {
+                if (root.controller.selectionCount === 0)
+                    return;
+                itemContextMenu.popup(x, y)
+            }
+            visible: root.displayMode === 2 && root.workspaceController.paneCount === 1
+            onVisibleChanged: {
+                root.controller.setGalleryPath(visible ? currentPreviewPath : "")
+                if (visible)
+                    Qt.callLater(galleryStrip.syncSelectionToCurrent)
+                else
+                    itemContextMenu.close()
+            }
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: galleryPaneHeader.bottom
+            anchors.bottom: parent.bottom
+
+            // Slim metadata & live pixel probe readout strip above the optical canvas
             Rectangle {
                 id: galleryInfoRail
                 objectName: "galleryInfoRail"
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 38
-                color: Theme.paperWhite
-                border.color: Theme.opticalGray
-                border.width: 0
+                anchors.top: parent.top
+                height: 30
+                color: Theme.subtleSurface
 
                 Text {
                     objectName: "galleryInfoText"
                     anchors.left: parent.left
                     anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.right: galleryPixelProbeLabel.visible ? galleryPixelProbeLabel.left : galleryZoomLabel.left
+                    anchors.right: galleryPixelProbeLabel.visible ? galleryPixelProbeLabel.left : galleryCounterPill.left
                     anchors.rightMargin: 10
                     text: root.controller.galleryInfoText.length > 0
                           ? root.controller.galleryInfoText
                           : galleryWorkspace.currentPreviewPath.length > 0 ? qsTr("Loading image information…")
                                                                            : qsTr("No image selected")
                     elide: Text.ElideRight
-                    color: Theme.graphiteInk
+                    color: Theme.mutedInk
                     font.family: Theme.monoFont
                     font.pixelSize: Theme.metadataFontSize
                 }
@@ -873,110 +609,51 @@ Rectangle {
                     id: galleryPixelProbeLabel
                     objectName: "galleryPixelProbeLabel"
                     visible: galleryWorkspace.pixelProbeText.length > 0
-                    anchors.right: galleryZoomLabel.left
-                    anchors.rightMargin: 12
+                    anchors.right: galleryCounterPill.left
+                    anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    width: visible ? Math.min(220, implicitWidth) : 0
+                    width: visible ? Math.min(240, implicitWidth) : 0
                     text: galleryWorkspace.pixelProbeText
                     elide: Text.ElideRight
                     color: Theme.accent
                     font.family: Theme.monoFont
                     font.pixelSize: Theme.metadataFontSize
                 }
-                Text {
-                    id: galleryZoomLabel
-                    anchors.right: galleryControls.left
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 54
-                    horizontalAlignment: Text.AlignRight
-                    text: {
-                        if (!root.controller.galleryImageReady || root.controller.galleryImageSize.width <= 0)
-                            return "—";
-                        if (galleryWorkspace.actualPixels)
-                            return (galleryWorkspace.manualZoom * 100).toFixed(1) + "%";
-                        const scale = Math.min(galleryImage.paintedWidth / root.controller.galleryImageSize.width,
-                                               galleryImage.paintedHeight / root.controller.galleryImageSize.height);
-                        return (scale * 100).toFixed(1) + "%";
-                    }
-                    color: Theme.mutedInk
-                    font.family: Theme.monoFont
-                    font.pixelSize: Theme.metadataFontSize
-                }
-
-                Row {
-                    id: galleryControls
+                Rectangle {
+                    id: galleryCounterPill
+                    visible: galleryStrip.count > 0
                     anchors.right: parent.right
-                    anchors.rightMargin: 8
+                    anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
-
-                    AppIconButton {
-                        objectName: "galleryZoomOutButton"
-                        controlSize: 28
-                        renderedIconSize: 16
-                        iconSource: root.iconPrefix + "zoom-out.svg"
-                        toolTipText: qsTr("Zoom out")
-                        enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
-                        onClicked: galleryWorkspace.zoomBy(1.0 / 1.25)
+                    width: visible ? galleryCounterText.implicitWidth + 12 : 0
+                    height: 18
+                    radius: 9
+                    color: Theme.softHover
+                    Text {
+                        id: galleryCounterText
+                        anchors.centerIn: parent
+                        text: (Math.max(0, galleryStrip.currentIndex) + 1) + " / " + galleryStrip.count
+                        color: Theme.mutedInk
+                        font.family: Theme.monoFont
+                        font.pixelSize: 10
                     }
-                    AppIconButton {
-                        objectName: "galleryZoomInButton"
-                        controlSize: 28
-                        renderedIconSize: 16
-                        iconSource: root.iconPrefix + "zoom-in.svg"
-                        toolTipText: qsTr("Zoom in")
-                        enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
-                        onClicked: galleryWorkspace.zoomBy(1.25)
-                    }
-                    AppIconButton {
-                        id: actualPixelsButton
-                        objectName: "galleryActualPixelsButton"
-                        controlSize: 28
-                        renderedIconSize: 16
-                        iconSource: root.iconPrefix + "actual-size.svg"
-                        toolTipText: qsTr("100% (1:1)")
-                        enabled: galleryWorkspace.currentPreviewPath.length > 0
-                        checkable: true
-                        autoExclusive: true
-                        checked: galleryWorkspace.actualPixels &&
-                                 Math.abs(galleryWorkspace.manualZoom - 1.0) < 0.001
-                        shortcutText: "1"
-                        onClicked: galleryWorkspace.showActualPixels()
-                    }
-                    AppIconButton {
-                        id: fitButton
-                        objectName: "galleryFitButton"
-                        controlSize: 28
-                        renderedIconSize: 16
-                        iconSource: root.iconPrefix + "fit.svg"
-                        toolTipText: qsTr("Fit to window")
-                        enabled: galleryWorkspace.currentPreviewPath.length > 0
-                        checkable: true
-                        autoExclusive: true
-                        checked: !galleryWorkspace.actualPixels
-                        shortcutText: "F"
-                        onClicked: galleryWorkspace.fitImage()
-                    }
-                    AppIconButton {
-                        id: fullScreenButton
-                        objectName: "galleryFullScreenButton"
-                        controlSize: 28
-                        renderedIconSize: 16
-                        iconSource: root.iconPrefix + "fullscreen.svg"
-                        toolTipText: qsTr("Open full screen")
-                        enabled: galleryWorkspace.currentPreviewPath.length > 0
-                        onClicked: root.controller.activatePath(galleryWorkspace.currentPreviewPath)
-                    }
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: Theme.borderSubtle
                 }
             }
 
+            // Full-width optical image stage
             Rectangle {
                 id: galleryImageWell
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.bottom: galleryInfoRail.top
+                anchors.top: galleryInfoRail.bottom
+                anchors.bottom: galleryStripPanel.top
                 color: Theme.canvasBackground
                 clip: true
 
@@ -991,7 +668,7 @@ Rectangle {
                     cache: true
                     fillMode: Image.PreserveAspectCrop
                     smooth: true
-                    opacity: status === Image.Ready ? (Theme.darkMode ? 0.14 : 0.09) : 0.0
+                    opacity: status === Image.Ready ? (Theme.darkMode ? 0.12 : 0.08) : 0.0
                     Behavior on opacity { NumberAnimation { duration: Theme.motionSlow; easing.type: Easing.OutCubic } }
                 }
 
@@ -1012,8 +689,6 @@ Rectangle {
                     contentHeight: galleryWorkspace.actualPixels
                                    ? Math.max(height, galleryImage.height + 36) : height
 
-                    // Show the cached contact-sheet pixels while the larger preview
-                    // decodes. Its demand is independent of the strip's viewport.
                     Image {
                         objectName: "galleryThumbnailPlaceholder"
                         x: galleryImage.x
@@ -1055,10 +730,6 @@ Rectangle {
                                   (galleryWorkspace.useFullResolutionTexture
                                    ? "&purpose=gallery-full" : "&purpose=gallery")
                                 : ""
-                        // Keep the bounded preview while fitting or smoothly scaling. Pixel
-                        // inspection switches to the already requested full frame only when a
-                        // nearest-neighbor view reaches 1:1, avoiding both false pixel readings
-                        // and repeated source reloads during ordinary zoom gestures.
                         sourceSize: Qt.size(2048, 2048)
                         asynchronous: true
                         cache: true
@@ -1097,8 +768,6 @@ Rectangle {
                             if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
                                     galleryImage.paintedWidth <= 0 || galleryImage.paintedHeight <= 0)
                                 return;
-                            // Map through the painted image rather than assuming a fitted image
-                            // starts at (0, 0). This keeps the source pixel below the cursor fixed.
                             const imagePoint = mapToItem(galleryImage, wheel.x, wheel.y);
                             const imageLeft = (galleryImage.width - galleryImage.paintedWidth) / 2;
                             const imageTop = (galleryImage.height - galleryImage.paintedHeight) / 2;
@@ -1149,365 +818,850 @@ Rectangle {
                         }
                     }
                 }
+
+                // Dark translucent floating zoom & fullscreen HUD pill over the optical stage
+                Rectangle {
+                    id: galleryFloatingHud
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 12
+                    width: galleryControls.implicitWidth + 12
+                    height: 32
+                    radius: 16
+                    color: Theme.inspectionOverlay
+                    border.width: 1
+                    border.color: Theme.inspectionOverlayBorder
+                    z: 20
+
+                    Row {
+                        id: galleryControls
+                        anchors.centerIn: parent
+                        spacing: 2
+
+                        AppIconButton {
+                            objectName: "galleryZoomOutButton"
+                            controlSize: 26
+                            renderedIconSize: 15
+                            forceDark: true
+                            iconSource: "qrc:/icons/ui-dark/zoom-out.svg"
+                            toolTipText: qsTr("Zoom out")
+                            enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
+                            onClicked: galleryWorkspace.zoomBy(1.0 / 1.25)
+                        }
+                        Text {
+                            id: galleryZoomLabel
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 48
+                            horizontalAlignment: Text.AlignHCenter
+                            text: {
+                                if (!root.controller.galleryImageReady || root.controller.galleryImageSize.width <= 0)
+                                    return "—";
+                                if (galleryWorkspace.actualPixels)
+                                    return Math.round(galleryWorkspace.manualZoom * 100) + "%";
+                                const scale = Math.min(galleryImage.paintedWidth / root.controller.galleryImageSize.width,
+                                                       galleryImage.paintedHeight / root.controller.galleryImageSize.height);
+                                return Math.round(scale * 100) + "%";
+                            }
+                            color: Theme.inspectionText
+                            font.family: Theme.monoFont
+                            font.pixelSize: 11
+                        }
+                        AppIconButton {
+                            objectName: "galleryZoomInButton"
+                            controlSize: 26
+                            renderedIconSize: 15
+                            forceDark: true
+                            iconSource: "qrc:/icons/ui-dark/zoom-in.svg"
+                            toolTipText: qsTr("Zoom in")
+                            enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
+                            onClicked: galleryWorkspace.zoomBy(1.25)
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 1
+                            height: 14
+                            color: Theme.inspectionOverlayBorder
+                        }
+                        AppIconButton {
+                            id: actualPixelsButton
+                            objectName: "galleryActualPixelsButton"
+                            controlSize: 26
+                            renderedIconSize: 15
+                            forceDark: true
+                            iconSource: "qrc:/icons/ui-dark/actual-size.svg"
+                            toolTipText: qsTr("100% (1:1)")
+                            enabled: galleryWorkspace.currentPreviewPath.length > 0
+                            checkable: true
+                            autoExclusive: true
+                            checked: galleryWorkspace.actualPixels &&
+                                     Math.abs(galleryWorkspace.manualZoom - 1.0) < 0.001
+                            shortcutText: "1"
+                            onClicked: galleryWorkspace.showActualPixels()
+                        }
+                        AppIconButton {
+                            id: fitButton
+                            objectName: "galleryFitButton"
+                            controlSize: 26
+                            renderedIconSize: 15
+                            forceDark: true
+                            iconSource: "qrc:/icons/ui-dark/fit.svg"
+                            toolTipText: qsTr("Fit to window")
+                            enabled: galleryWorkspace.currentPreviewPath.length > 0
+                            checkable: true
+                            autoExclusive: true
+                            checked: !galleryWorkspace.actualPixels
+                            shortcutText: "F"
+                            onClicked: galleryWorkspace.fitImage()
+                        }
+                        AppIconButton {
+                            id: fullScreenButton
+                            objectName: "galleryFullScreenButton"
+                            controlSize: 26
+                            renderedIconSize: 15
+                            forceDark: true
+                            iconSource: "qrc:/icons/ui-dark/fullscreen.svg"
+                            toolTipText: qsTr("Open full screen")
+                            enabled: galleryWorkspace.currentPreviewPath.length > 0
+                            onClicked: root.controller.activatePath(galleryWorkspace.currentPreviewPath)
+                        }
+                    }
+                }
             }
-        }
 
-        Item {
-            id: galleryResizeHandle
-            objectName: "galleryResizeHandle"
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            x: galleryStripPanel.x - width / 2
-            width: 12
-            z: 30
-
+            // Bottom horizontal contact filmstrip (Linear / Lightroom filmstrip ergonomics)
             Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.top: parent.top
+                id: galleryStripPanel
+                objectName: "galleryStripPanel"
+                anchors.left: parent.left
+                anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                width: 1
-                color: galleryResizeMouse.containsMouse || galleryResizeMouse.pressed
-                       ? Theme.primaryButton : Theme.opticalGray
-            }
-            MouseArea {
-                id: galleryResizeMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SizeHorCursor
-                property real lastRootX: 0
-                onPressed: function (mouse) {
-                    lastRootX = mapToItem(root, mouse.x, mouse.y).x;
-                }
-                onPositionChanged: function (mouse) {
-                    if (!pressed)
-                        return;
-                    const currentRootX = mapToItem(root, mouse.x, mouse.y).x;
-                    const maximumWidth = Math.max(240, galleryWorkspace.width - 420);
-                    root.galleryStripWidth = Math.max(220, Math.min(maximumWidth,
-                                                                     root.galleryStripWidth - (currentRootX - lastRootX)));
-                    lastRootX = currentRootX;
-                }
-            }
-        }
+                height: 102
+                color: Theme.subtleSurface
 
-        Rectangle {
-            id: galleryStripPanel
-            objectName: "galleryStripPanel"
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: Math.max(220, Math.min(root.galleryStripWidth, galleryWorkspace.width - 420))
-            color: Theme.paperWhite
-            radius: 8
-            border.color: Theme.opticalGray
-            border.width: 1
-
-            GridView {
-                id: galleryStrip
-                objectName: "galleryStrip"
-                anchors.fill: parent
-                anchors.margins: 8
-                clip: true
-                function isBlankAt(x, y) {
-                    const item = itemAt(x + contentX, y + contentY);
-                    if (!item) return true;
-                    const localX = x + contentX - item.x;
-                    const localY = y + contentY - item.y;
-                    return localX < 4 || localX >= item.width - 4 || localY < 4 || localY >= item.height - 4;
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: Theme.borderSubtle
                 }
-                model: root.displayMode === 2 && root.workspaceController.paneCount === 1
-                       ? root.controller.thumbnails : null
-                currentIndex: 0
-                // Keep the contact cards at one optical size. GridView wraps them into
-                // more/fewer columns when the divider moves instead of stretching them.
-                cellWidth: 132
-                cellHeight: 116
-                boundsBehavior: Flickable.StopAtBounds
-                interactive: root.contentInteractionEnabled
-                reuseItems: true
-                keyNavigationEnabled: true
-                activeFocusOnTab: true
-                property bool keyboardNavigating: false
-                property bool keyboardKeepSelection: false
-                function syncSelectionToCurrent() {
-                    if (!galleryWorkspace.visible || !root.controller)
-                        return;
-                    const selected = root.controller.selectedPaths;
-                    if (selected && selected.length > 0) {
-                        const index = root.controller.thumbnailIndexForPath(selected[0]);
+
+                GridView {
+                    id: galleryStrip
+                    objectName: "galleryStrip"
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 8
+                    anchors.bottomMargin: 8
+                    clip: true
+                    flow: GridView.FlowTopToBottom
+                    flickableDirection: Flickable.HorizontalFlick
+                    function isBlankAt(x, y) {
+                        const item = itemAt(x + contentX, y + contentY);
+                        if (!item) return true;
+                        const localX = x + contentX - item.x;
+                        const localY = y + contentY - item.y;
+                        return localX < 3 || localX >= item.width - 3 || localY < 3 || localY >= item.height - 3;
+                    }
+                    model: root.displayMode === 2 && root.workspaceController.paneCount === 1
+                           ? root.controller.thumbnails : null
+                    currentIndex: 0
+                    cellWidth: 108
+                    cellHeight: Math.max(72, height)
+                    boundsBehavior: Flickable.StopAtBounds
+                    interactive: root.contentInteractionEnabled
+                    reuseItems: true
+                    keyNavigationEnabled: true
+                    activeFocusOnTab: true
+                    property bool keyboardNavigating: false
+                    property bool keyboardKeepSelection: false
+                    function syncSelectionToCurrent() {
+                        if (!galleryWorkspace.visible || !root.controller)
+                            return;
+                        const selected = root.controller.selectedPaths;
+                        let index = -1;
+                        let targetPath = "";
+                        if (selected && selected.length > 0) {
+                            targetPath = String(selected[0]);
+                            index = root.controller.thumbnailIndexForPath(targetPath);
+                        }
+                        if (index < 0 && count > 0)
+                            index = 0;
                         if (index >= 0) {
                             keyboardNavigating = false;
                             currentIndex = index;
                             positionViewAtIndex(index, GridView.Contain);
-                            if (currentItem) {
-                                galleryWorkspace.showPreview(currentItem.path,
-                                                             currentItem.thumbnailUrl,
-                                                             currentItem.fileName,
-                                                             currentItem.technicalLabel,
-                                                             currentItem.isDirectory);
+                            const item = itemAtIndex(index) || currentItem;
+                            if (item && !item.isDirectory) {
+                                if (galleryWorkspace.currentPreviewPath !== item.path) {
+                                    galleryWorkspace.showPreview(item.path,
+                                                                 item.thumbnailUrl,
+                                                                 item.fileName,
+                                                                 item.technicalLabel,
+                                                                 item.isDirectory);
+                                }
+                            } else if (targetPath.length > 0 && galleryWorkspace.currentPreviewPath !== targetPath) {
+                                galleryWorkspace.showPreview(
+                                    targetPath,
+                                    "image://thumbnail/" + encodeURIComponent(targetPath) + "?v=0",
+                                    "", "", false);
                             }
                         }
                     }
-                }
-                onActiveFocusChanged: if (!activeFocus) keyboardNavigating = false
-                onCurrentItemChanged: {
-                    if (keyboardNavigating && currentItem) {
-                        positionViewAtIndex(currentIndex, GridView.Contain);
-                        galleryWorkspace.showPreview(currentItem.path,
-                                                     currentItem.thumbnailUrl,
-                                                     currentItem.fileName,
-                                                     currentItem.technicalLabel,
-                                                     currentItem.isDirectory);
-                        if (!keyboardKeepSelection)
-                            root.controller.selectPath(currentItem.path, false, false);
+                    onCountChanged: {
+                        if (galleryWorkspace.visible && count > 0 &&
+                                galleryWorkspace.currentPreviewPath.length === 0) {
+                            Qt.callLater(syncSelectionToCurrent);
+                        }
                     }
-                }
-                Keys.onPressed: function (event) {
-                    if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0) {
-                        keyboardNavigating = true;
-                        keyboardKeepSelection = Boolean((event.modifiers & Qt.ControlModifier)
-                                                        || (event.modifiers & Qt.MetaModifier)
-                                                        || (event.modifiers & Qt.ShiftModifier));
-                        event.accepted = false;
-                    } else if ((event.key === Qt.Key_Space || (!root.macOS &&
-                                (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
-                        keyboardNavigating = true;
-                        galleryWorkspace.showPreview(currentItem.path,
-                                                     currentItem.thumbnailUrl,
-                                                     currentItem.fileName,
-                                                     currentItem.technicalLabel,
-                                                     currentItem.isDirectory);
-                        root.controller.selectPath(currentItem.path, false, event.key === Qt.Key_Space);
-                        if (event.key !== Qt.Key_Space)
-                            root.controller.activatePath(currentItem.path);
-                        event.accepted = true;
+                    onActiveFocusChanged: if (!activeFocus) keyboardNavigating = false
+                    onCurrentItemChanged: {
+                        if (keyboardNavigating && currentItem) {
+                            positionViewAtIndex(currentIndex, GridView.Contain);
+                            galleryWorkspace.showPreview(currentItem.path,
+                                                         currentItem.thumbnailUrl,
+                                                         currentItem.fileName,
+                                                         currentItem.technicalLabel,
+                                                         currentItem.isDirectory);
+                            if (!keyboardKeepSelection)
+                                root.controller.selectPath(currentItem.path, false, false);
+                        }
                     }
-                }
-                onInteractiveChanged: {
-                    if (!interactive)
-                        cancelFlick()
-                }
-
-                cacheBuffer: Math.max(0, height)
-                ThumbnailViewport { view: galleryStrip; controller: root.controller }
-                delegate: Item {
-                    property bool thumbnailDemand: false
-                    readonly property bool thumbnailReady: galleryPreview.status === Image.Ready
-                    id: galleryDelegate
-                    objectName: "galleryDelegate-" + galleryDelegate.index
-                    readonly property alias dragHandler: galleryDragHandler
-                    required property int index
-                    required property string path
-                    required property string fileName
-                    required property string technicalLabel
-                    required property url thumbnailUrl
-                    required property bool isDirectory
-                    required property bool isSelected
-                    required property bool panoramaCandidate
-
-                    property url previewUrl: thumbnailUrl
-                    property string previewName: fileName
-                    property string previewTechnicalLabel: technicalLabel
-
-                    Drag.active: galleryDragHandler.active && galleryDelegate.isSelected
-                    Drag.dragType: Drag.Automatic
-                    Drag.supportedActions: Qt.CopyAction
-                    Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
-                    Drag.imageSource: galleryDragHandler.active && galleryDelegate.thumbnailDemand
-                                      ? galleryDelegate.thumbnailUrl : ""
-                    Drag.hotSpot.x: galleryDelegate.width / 2
-                    Drag.hotSpot.y: Math.min(galleryDelegate.height / 2, 52)
-
-                    onTechnicalLabelChanged: {
-                        if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
-                            galleryWorkspace.currentPreviewTechnicalLabel = technicalLabel;
+                    Keys.onPressed: function (event) {
+                        if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End].indexOf(event.key) >= 0) {
+                            keyboardNavigating = true;
+                            keyboardKeepSelection = Boolean((event.modifiers & Qt.ControlModifier)
+                                                            || (event.modifiers & Qt.MetaModifier)
+                                                            || (event.modifiers & Qt.ShiftModifier));
+                            event.accepted = false;
+                        } else if ((event.key === Qt.Key_Space || (!root.macOS &&
+                                    (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
+                            keyboardNavigating = true;
+                            galleryWorkspace.showPreview(currentItem.path,
+                                                         currentItem.thumbnailUrl,
+                                                         currentItem.fileName,
+                                                         currentItem.technicalLabel,
+                                                         currentItem.isDirectory);
+                            root.controller.selectPath(currentItem.path, false, event.key === Qt.Key_Space);
+                            if (event.key !== Qt.Key_Space)
+                                root.controller.activatePath(currentItem.path);
+                            event.accepted = true;
+                        }
                     }
-                    onThumbnailUrlChanged: {
-                        if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
-                            galleryWorkspace.currentPreviewUrl = thumbnailUrl;
+                    onInteractiveChanged: {
+                        if (!interactive)
+                            cancelFlick()
                     }
 
-                    Component.onCompleted: {
-                        if (galleryDelegate.index === 0 && galleryWorkspace.currentPreviewUrl.toString().length === 0) {
-                            galleryWorkspace.showPreview(galleryDelegate.path, galleryDelegate.thumbnailUrl,
-                                                         galleryDelegate.fileName,
-                                                         galleryDelegate.technicalLabel,
-                                                         galleryDelegate.isDirectory);
+                    cacheBuffer: Math.max(0, width)
+                    ThumbnailViewport { view: galleryStrip; controller: root.controller }
+
+                    WheelHandler {
+                        id: filmstripWheel
+                        enabled: root.contentInteractionEnabled
+                        onWheel: function(wheel) {
+                            const delta = Math.abs(wheel.angleDelta.x) > Math.abs(wheel.angleDelta.y)
+                                          ? wheel.angleDelta.x : wheel.angleDelta.y
+                            if (delta === 0) return
+                            const maxX = Math.max(0, galleryStrip.contentWidth - galleryStrip.width)
+                            galleryStrip.contentX = Math.max(0, Math.min(maxX, galleryStrip.contentX - delta * 0.75))
+                            wheel.accepted = true
                         }
                     }
 
-                    width: galleryStrip.cellWidth
-                    height: galleryStrip.cellHeight
+                    delegate: Item {
+                        property bool thumbnailDemand: false
+                        readonly property bool thumbnailReady: galleryPreview.status === Image.Ready
+                        id: galleryDelegate
+                        objectName: "galleryDelegate-" + galleryDelegate.index
+                        readonly property alias dragHandler: galleryDragHandler
+                        required property int index
+                        required property string path
+                        required property string fileName
+                        required property string technicalLabel
+                        required property url thumbnailUrl
+                        required property bool isDirectory
+                        required property bool isSelected
+                        required property bool panoramaCandidate
 
-                    Rectangle {
-                        id: galleryCard
-                        objectName: "galleryCard-" + galleryDelegate.index
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        radius: 6
-                        color: galleryDelegate.isSelected ? Theme.fileSelectionSurface : galleryMouse.containsMouse ? Theme.softHover : "transparent"
-                        border.color: galleryStrip.activeFocus && galleryDelegate.GridView.isCurrentItem
-                                      ? Theme.keyboardFocus
-                                      : galleryDelegate.isSelected ? Theme.fileSelectionBorder : "transparent"
-                        border.width: galleryStrip.activeFocus && galleryDelegate.GridView.isCurrentItem ? 2 : 1
-                        FileToolTip {
-                            objectName: "galleryFileToolTip"
-                            parent: galleryCard
-                            path: galleryDelegate.path
-                            fileName: galleryDelegate.fileName
-                            technicalLabel: galleryDelegate.technicalLabel
-                            directory: galleryDelegate.isDirectory
-                            visible: galleryMouse.containsMouse && !galleryDragHandler.active && galleryDelegate.path.length > 0
+                        readonly property bool isActivePreview: galleryWorkspace.currentPreviewPath === path
+                        readonly property int compareOrdinal: root.workspaceController &&
+                            root.workspaceController.selectionOrderForPath !== undefined
+                            ? (root.workspaceController.workspaceSelectionCount > 1
+                               ? root.workspaceController.selectionOrderForPath(path) : 0)
+                            : 0
+
+                        property url previewUrl: thumbnailUrl
+                        property string previewName: fileName
+                        property string previewTechnicalLabel: technicalLabel
+
+                        Drag.active: galleryDragHandler.active && galleryDelegate.isSelected
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction
+                        Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
+                        Drag.imageSource: galleryDragHandler.active && galleryDelegate.thumbnailDemand
+                                          ? galleryDelegate.thumbnailUrl : ""
+                        Drag.hotSpot.x: galleryDelegate.width / 2
+                        Drag.hotSpot.y: Math.min(galleryDelegate.height / 2, 40)
+
+                        onTechnicalLabelChanged: {
+                            if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
+                                galleryWorkspace.currentPreviewTechnicalLabel = technicalLabel;
                         }
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 5
-                            height: 72
-                            visible: !galleryDelegate.isDirectory
-                            radius: 4
-                            color: Theme.thumbnailWell
+                        onThumbnailUrlChanged: {
+                            if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
+                                galleryWorkspace.currentPreviewUrl = thumbnailUrl;
                         }
-                        Image {
-                            objectName: "galleryStripPreview-" + galleryDelegate.index
-                            id: galleryPreview
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: 5
-                            height: 72
-                            readonly property bool cropToFill: root.settingsController && root.settingsController.thumbnailPresentation === "fill"
-                            source: galleryDelegate.thumbnailDemand && !galleryDelegate.isDirectory
-                                    ? galleryDelegate.thumbnailUrl.toString() + "&shape=strip"
-                                      + (cropToFill ? "-fill" : "") : ""
-                            visible: !galleryDelegate.isDirectory
-                            sourceSize: Qt.size(320, 240)
-                            asynchronous: true
-                            cache: true
-                            fillMode: cropToFill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-                            smooth: root.smoothDisplay
-                            mipmap: root.smoothDisplay
-                        }
-                        Image {
-                            objectName: "galleryFolderIcon-" + galleryDelegate.index
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            anchors.topMargin: 12
-                            width: 52
-                            height: 52
-                            source: galleryDelegate.isDirectory ? galleryDelegate.thumbnailUrl : ""
-                            visible: galleryDelegate.isDirectory
-                            sourceSize: Qt.size(160, 160)
-                            asynchronous: true
-                            cache: true
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
-                        }
-                        PanoramaBadge {
-                            anchors.left: galleryPreview.left
-                            anchors.top: galleryPreview.top
-                            anchors.margins: 4
-                            visible: galleryDelegate.panoramaCandidate
-                        }
-                        Text {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            anchors.leftMargin: 6
-                            anchors.rightMargin: 6
-                            anchors.bottomMargin: 7
-                            text: galleryDelegate.fileName
-                            elide: Text.ElideMiddle
-                            color: Theme.graphiteInk
-                            font.family: Theme.uiFont
-                            font.pixelSize: Theme.metadataFontSize
-                        }
-                        MouseArea {
-                            id: galleryMouse
-                            objectName: "galleryMouse-" + galleryDelegate.index
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
-                            onClicked: function (mouse) {
-                                if (mouse.button === Qt.BackButton) {
-                                    root.controller.navigateBack();
-                                    return;
-                                }
-                                if (mouse.button === Qt.ForwardButton) {
-                                    root.controller.navigateForward();
-                                    return;
-                                }
-                                galleryStrip.keyboardNavigating = false;
-                                galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
+
+                        Component.onCompleted: {
+                            if (galleryWorkspace.visible && galleryDelegate.isSelected &&
+                                    root.controller.selectionCount === 1 &&
+                                    galleryWorkspace.currentPreviewPath !== galleryDelegate.path) {
                                 galleryStrip.currentIndex = galleryDelegate.index;
-                                galleryWorkspace.showPreview(galleryDelegate.path,
-                                                             galleryDelegate.thumbnailUrl,
+                                galleryWorkspace.showPreview(galleryDelegate.path, galleryDelegate.thumbnailUrl,
                                                              galleryDelegate.fileName,
                                                              galleryDelegate.technicalLabel,
                                                              galleryDelegate.isDirectory);
-                                if (mouse.button === Qt.RightButton) {
-                                    if (!galleryDelegate.isSelected)
-                                        root.controller.selectPath(galleryDelegate.path);
-                                    galleryWorkspace.contextPath = galleryDelegate.path;
-                                    galleryWorkspace.contextIsDirectory = galleryDelegate.isDirectory;
-                                    const point = mapToItem(root, mouse.x, mouse.y);
-                                    galleryWorkspace.showImageMenu(point.x, point.y);
-                                    return;
+                            } else if (galleryWorkspace.visible && galleryDelegate.index === 0 &&
+                                       root.controller.selectionCount === 0 &&
+                                       galleryWorkspace.currentPreviewPath.length === 0) {
+                                galleryWorkspace.showPreview(galleryDelegate.path, galleryDelegate.thumbnailUrl,
+                                                             galleryDelegate.fileName,
+                                                             galleryDelegate.technicalLabel,
+                                                             galleryDelegate.isDirectory);
+                            }
+                        }
+
+                        width: galleryStrip.cellWidth
+                        height: galleryStrip.cellHeight
+
+                        Rectangle {
+                            id: galleryCard
+                            objectName: "galleryCard-" + galleryDelegate.index
+                            anchors.fill: parent
+                            anchors.leftMargin: 3
+                            anchors.rightMargin: 3
+                            anchors.topMargin: 1
+                            anchors.bottomMargin: 1
+                            radius: 6
+                            color: galleryDelegate.isSelected || galleryDelegate.isActivePreview
+                                   ? Theme.fileSelectionSurface
+                                   : galleryMouse.containsMouse ? Theme.softHover : "transparent"
+                            border.color: galleryDelegate.isActivePreview
+                                          ? Theme.accent
+                                          : galleryStrip.activeFocus && galleryDelegate.GridView.isCurrentItem
+                                            ? Theme.keyboardFocus
+                                            : galleryDelegate.isSelected ? Theme.fileSelectionBorder : "transparent"
+                            border.width: galleryDelegate.isActivePreview ? 2 : 1
+                            FileToolTip {
+                                objectName: "galleryFileToolTip"
+                                parent: galleryCard
+                                path: galleryDelegate.path
+                                fileName: galleryDelegate.fileName
+                                technicalLabel: galleryDelegate.technicalLabel
+                                directory: galleryDelegate.isDirectory
+                                visible: galleryMouse.containsMouse && !galleryDragHandler.active && galleryDelegate.path.length > 0
+                            }
+                            Rectangle {
+                                id: filmThumbWell
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 4
+                                height: Math.max(44, parent.height - 24)
+                                visible: !galleryDelegate.isDirectory
+                                radius: 4
+                                color: Theme.thumbnailWell
+                                clip: true
+
+                                Image {
+                                    objectName: "galleryStripPreview-" + galleryDelegate.index
+                                    id: galleryPreview
+                                    anchors.fill: parent
+                                    readonly property bool cropToFill: !root.settingsController || root.settingsController.thumbnailPresentation !== "fit"
+                                    source: galleryDelegate.thumbnailDemand && !galleryDelegate.isDirectory
+                                            ? galleryDelegate.thumbnailUrl.toString() + "&shape=strip"
+                                              + (cropToFill ? "-fill" : "") : ""
+                                    visible: !galleryDelegate.isDirectory
+                                    sourceSize: Qt.size(220, 160)
+                                    asynchronous: true
+                                    cache: true
+                                    fillMode: cropToFill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                    smooth: root.smoothDisplay
+                                    mipmap: root.smoothDisplay
                                 }
-                                const toggle = (mouse.modifiers & Qt.ControlModifier) || (mouse.modifiers & Qt.MetaModifier);
-                                const extend = (mouse.modifiers & Qt.ShiftModifier);
-                                root.controller.selectPath(galleryDelegate.path, extend, toggle);
+                                PanoramaBadge {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.margins: 3
+                                    visible: galleryDelegate.panoramaCandidate
+                                }
+                                Rectangle {
+                                    visible: galleryDelegate.compareOrdinal > 0
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 3
+                                    width: 18
+                                    height: 16
+                                    radius: 8
+                                    color: galleryDelegate.compareOrdinal === 2 ? Theme.paneSecondaryAccent : Theme.accent
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "#" + galleryDelegate.compareOrdinal
+                                        color: "#FFFFFF"
+                                        font.family: Theme.monoFont
+                                        font.pixelSize: 9
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
                             }
-                            onDoubleClicked: root.controller.activatePath(galleryDelegate.path)
+                            Image {
+                                objectName: "galleryFolderIcon-" + galleryDelegate.index
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.top: parent.top
+                                anchors.topMargin: 10
+                                width: 42
+                                height: 42
+                                source: galleryDelegate.isDirectory ? galleryDelegate.thumbnailUrl : ""
+                                visible: galleryDelegate.isDirectory
+                                sourceSize: Qt.size(128, 128)
+                                asynchronous: true
+                                cache: true
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                            }
+                            Text {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.leftMargin: 5
+                                anchors.rightMargin: 5
+                                anchors.bottomMargin: 3
+                                text: galleryDelegate.fileName
+                                elide: Text.ElideMiddle
+                                horizontalAlignment: Text.AlignHCenter
+                                color: galleryDelegate.isActivePreview ? Theme.accent : Theme.mutedInk
+                                font.family: Theme.uiFont
+                                font.pixelSize: 11
+                                font.weight: galleryDelegate.isActivePreview ? Theme.emphasisFontWeight : Font.Normal
+                            }
+                            MouseArea {
+                                id: galleryMouse
+                                objectName: "galleryMouse-" + galleryDelegate.index
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
+                                onClicked: function (mouse) {
+                                    if (mouse.button === Qt.BackButton) {
+                                        root.controller.navigateBack();
+                                        return;
+                                    }
+                                    if (mouse.button === Qt.ForwardButton) {
+                                        root.controller.navigateForward();
+                                        return;
+                                    }
+                                    galleryStrip.keyboardNavigating = false;
+                                    galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
+                                    galleryStrip.currentIndex = galleryDelegate.index;
+                                    galleryWorkspace.showPreview(galleryDelegate.path,
+                                                                 galleryDelegate.thumbnailUrl,
+                                                                 galleryDelegate.fileName,
+                                                                 galleryDelegate.technicalLabel,
+                                                                 galleryDelegate.isDirectory);
+                                    if (mouse.button === Qt.RightButton) {
+                                        if (!galleryDelegate.isSelected)
+                                            root.controller.selectPath(galleryDelegate.path);
+                                        galleryWorkspace.contextPath = galleryDelegate.path;
+                                        galleryWorkspace.contextIsDirectory = galleryDelegate.isDirectory;
+                                        const point = mapToItem(root, mouse.x, mouse.y);
+                                        galleryWorkspace.showImageMenu(point.x, point.y);
+                                        return;
+                                    }
+                                    const toggle = (mouse.modifiers & Qt.ControlModifier) || (mouse.modifiers & Qt.MetaModifier);
+                                    const extend = (mouse.modifiers & Qt.ShiftModifier);
+                                    root.controller.selectPath(galleryDelegate.path, extend, toggle);
+                                }
+                                onDoubleClicked: root.controller.activatePath(galleryDelegate.path)
+                            }
+                            DragHandler {
+                                id: galleryDragHandler
+                                enabled: root.contentInteractionEnabled &&
+                                         !itemContextMenu.visible &&
+                                         !workspaceContextMenu.visible
+                                acceptedButtons: Qt.LeftButton
+                                target: null
+                                onActiveChanged: {
+                                    if (active && !galleryDelegate.isSelected)
+                                        root.controller.selectPath(galleryDelegate.path);
+                                }
+                            }
                         }
-                        DragHandler {
-                            id: galleryDragHandler
-                            enabled: root.contentInteractionEnabled &&
-                                     !itemContextMenu.visible &&
-                                     !workspaceContextMenu.visible
-                            acceptedButtons: Qt.LeftButton
-                            target: null
-                            onActiveChanged: {
-                                if (active && !galleryDelegate.isSelected)
-                                    root.controller.selectPath(galleryDelegate.path);
+                    }
+
+                    ScrollBar.horizontal: ScrollBar {
+                        policy: ScrollBar.AsNeeded
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.contentInteractionEnabled
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
+                        onPressed: function(mouse) {
+                            mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
+                                             galleryStrip.isBlankAt(mouse.x, mouse.y);
+                        }
+                        onClicked: function (mouse) {
+                            if (mouse.button === Qt.BackButton) {
+                                root.controller.navigateBack();
+                                return;
                             }
+                            if (mouse.button === Qt.ForwardButton) {
+                                root.controller.navigateForward();
+                                return;
+                            }
+                            if (!galleryStrip.isBlankAt(mouse.x, mouse.y)) return;
+                            if (mouse.button === Qt.RightButton) {
+                                const point = mapToItem(root, mouse.x, mouse.y);
+                                workspaceContextMenu.popup(point.x, point.y);
+                                return;
+                            }
+                            root.workspaceController.clearSelection();
+                            galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
                         }
                     }
                 }
+            }
+        }
 
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
+        // Floating Compare Staging Dock
+        CompareStagingDock {
+            id: compareStagingDock
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            visible: !galleryWorkspace.visible && root.workspaceController.workspaceSelectionCount > 0
+            workspaceController: root.workspaceController
+            compareShortcutText: root.configuredShortcutLabel("compare", "C")
+            iconPrefix: root.iconPrefix
+        }
+    }
+
+    Component {
+        id: singlePaneComponent
+        WorkspaceBrowserPane {
+            controller: root.paneController(0)
+            workspaceController: root.workspaceController
+            settingsController: root.settingsController
+            paneIndex: 0
+            iconPrefix: root.iconPrefix
+            contentInteractionEnabled: root.contentInteractionEnabled
+            onNewFolderRequested: newFolderDialog.open()
+        }
+    }
+
+    Component {
+        id: twoPaneComponent
+        SplitView {
+            id: twoSplit
+            orientation: Qt.Horizontal
+            function resetEqual() {
+                const equalWidth = (width - 5) / 2
+                leftPane.SplitView.preferredWidth = equalWidth
+                rightPane.SplitView.preferredWidth = equalWidth
+            }
+            handle: Rectangle {
+                objectName: "horizontalPaneHandle"
+                implicitWidth: 5
+                color: "transparent"
+                property bool handlePressed: SplitHandle.pressed
+                property real pressCoordinate: 0
+                property double lastClickAt: 0
+                onHandlePressedChanged: {
+                    if (handlePressed) { pressCoordinate = x; return }
+                    if (Math.abs(x - pressCoordinate) > 1) { lastClickAt = 0; return }
+                    const now = Date.now()
+                    if (now - lastClickAt <= 500) { twoSplit.resetEqual(); lastClickAt = 0 }
+                    else { lastClickAt = now }
                 }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: SplitHandle.pressed || SplitHandle.hovered ? 2 : 1
+                    height: parent.height
+                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle
+                }
+            }
+            WorkspaceBrowserPane {
+                id: leftPane
+                controller: root.paneController(0)
+                workspaceController: root.workspaceController
+                settingsController: root.settingsController
+                paneIndex: 0
+                iconPrefix: root.iconPrefix
+                contentInteractionEnabled: root.contentInteractionEnabled
+                SplitView.fillWidth: false
+                SplitView.minimumWidth: 190
+                SplitView.preferredWidth: (twoSplit.width - 5) / 2
+                onNewFolderRequested: newFolderDialog.open()
+            }
+            WorkspaceBrowserPane {
+                id: rightPane
+                controller: root.paneController(1)
+                workspaceController: root.workspaceController
+                settingsController: root.settingsController
+                paneIndex: 1
+                iconPrefix: root.iconPrefix
+                contentInteractionEnabled: root.contentInteractionEnabled
+                SplitView.fillWidth: true
+                SplitView.minimumWidth: 190
+                SplitView.preferredWidth: (twoSplit.width - 5) / 2
+                onNewFolderRequested: newFolderDialog.open()
+            }
+        }
+    }
 
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: root.contentInteractionEnabled
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
-                    // Let the current delegate receive the original press, even after reuse.
-                    onPressed: function(mouse) {
-                        mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
-                                         galleryStrip.isBlankAt(mouse.x, mouse.y);
+    Component {
+        id: threePaneComponent
+        SplitView {
+            id: threeSplit
+            orientation: Qt.Horizontal
+            function resetEqual() {
+                const equalWidth = (width - 10) / 3
+                paneA.SplitView.preferredWidth = equalWidth
+                paneB.SplitView.preferredWidth = equalWidth
+                paneC.SplitView.preferredWidth = equalWidth
+            }
+            handle: Rectangle {
+                objectName: "horizontalPaneHandle"
+                implicitWidth: 5
+                color: "transparent"
+                property bool handlePressed: SplitHandle.pressed
+                property real pressCoordinate: 0
+                property double lastClickAt: 0
+                onHandlePressedChanged: {
+                    if (handlePressed) { pressCoordinate = x; return }
+                    if (Math.abs(x - pressCoordinate) > 1) { lastClickAt = 0; return }
+                    const now = Date.now()
+                    if (now - lastClickAt <= 500) { threeSplit.resetEqual(); lastClickAt = 0 }
+                    else { lastClickAt = now }
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: SplitHandle.pressed || SplitHandle.hovered ? 2 : 1
+                    height: parent.height
+                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle
+                }
+            }
+            WorkspaceBrowserPane {
+                id: paneA
+                controller: root.paneController(0)
+                workspaceController: root.workspaceController
+                settingsController: root.settingsController
+                paneIndex: 0
+                iconPrefix: root.iconPrefix
+                contentInteractionEnabled: root.contentInteractionEnabled
+                SplitView.fillWidth: false
+                SplitView.minimumWidth: 190
+                SplitView.preferredWidth: (threeSplit.width - 10) / 3
+                onNewFolderRequested: newFolderDialog.open()
+            }
+            WorkspaceBrowserPane {
+                id: paneB
+                controller: root.paneController(1)
+                workspaceController: root.workspaceController
+                settingsController: root.settingsController
+                paneIndex: 1
+                iconPrefix: root.iconPrefix
+                contentInteractionEnabled: root.contentInteractionEnabled
+                SplitView.fillWidth: false
+                SplitView.minimumWidth: 190
+                SplitView.preferredWidth: (threeSplit.width - 10) / 3
+                onNewFolderRequested: newFolderDialog.open()
+            }
+            WorkspaceBrowserPane {
+                id: paneC
+                controller: root.paneController(2)
+                workspaceController: root.workspaceController
+                settingsController: root.settingsController
+                paneIndex: 2
+                iconPrefix: root.iconPrefix
+                contentInteractionEnabled: root.contentInteractionEnabled
+                SplitView.fillWidth: true
+                SplitView.minimumWidth: 190
+                SplitView.preferredWidth: (threeSplit.width - 10) / 3
+                onNewFolderRequested: newFolderDialog.open()
+            }
+        }
+    }
+
+    Component {
+        id: fourPaneComponent
+        SplitView {
+            id: verticalSplit
+            orientation: Qt.Vertical
+            function resetEqual() {
+                const equalHeight = (verticalSplit.height - 5) / 2
+                topRow.SplitView.preferredHeight = equalHeight
+                bottomRow.SplitView.preferredHeight = equalHeight
+            }
+            handle: Rectangle {
+                objectName: "verticalPaneHandle"
+                implicitHeight: 5
+                color: "transparent"
+                property bool handlePressed: SplitHandle.pressed
+                property real pressCoordinate: 0
+                property double lastClickAt: 0
+                onHandlePressedChanged: {
+                    if (handlePressed) {
+                        pressCoordinate = y
+                        return
                     }
-                    onClicked: function (mouse) {
-                        if (mouse.button === Qt.BackButton) {
-                            root.controller.navigateBack();
-                            return;
-                        }
-                        if (mouse.button === Qt.ForwardButton) {
-                            root.controller.navigateForward();
-                            return;
-                        }
-                        if (!galleryStrip.isBlankAt(mouse.x, mouse.y)) return;
-                        if (mouse.button === Qt.RightButton) {
-                            const point = mapToItem(root, mouse.x, mouse.y);
-                            workspaceContextMenu.popup(point.x, point.y);
-                            return;
-                        }
-                        root.workspaceController.clearSelection();
-                        galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
+                    if (Math.abs(y - pressCoordinate) > 1) {
+                        lastClickAt = 0
+                        return
                     }
+                    const now = Date.now()
+                    if (now - lastClickAt <= 500) {
+                        verticalSplit.resetEqual()
+                        lastClickAt = 0
+                    } else {
+                        lastClickAt = now
+                    }
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: SplitHandle.pressed || SplitHandle.hovered ? 2 : 1
+                    color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle
+                }
+            }
+            SplitView {
+                id: topRow
+                orientation: Qt.Horizontal
+                SplitView.fillHeight: false
+                SplitView.minimumHeight: 190
+                SplitView.preferredHeight: (verticalSplit.height - 5) / 2
+                function resetEqual() {
+                    const equalWidth = (topRow.width - 5) / 2
+                    topLeft.SplitView.preferredWidth = equalWidth
+                    topRight.SplitView.preferredWidth = equalWidth
+                }
+                handle: Rectangle {
+                    objectName: "topRowPaneHandle"
+                    implicitWidth: 5
+                    color: "transparent"
+                    property bool handlePressed: SplitHandle.pressed
+                    property real pressCoordinate: 0
+                    property double lastClickAt: 0
+                    onHandlePressedChanged: {
+                        if (handlePressed) {
+                            pressCoordinate = x
+                            return
+                        }
+                        if (Math.abs(x - pressCoordinate) > 1) {
+                            lastClickAt = 0
+                            return
+                        }
+                        const now = Date.now()
+                        if (now - lastClickAt <= 500) {
+                            topRow.resetEqual()
+                            lastClickAt = 0
+                        } else {
+                            lastClickAt = now
+                        }
+                    }
+                    Rectangle { anchors.centerIn: parent; width: SplitHandle.pressed || SplitHandle.hovered ? 2 : 1; height: parent.height; color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle }
+                }
+                WorkspaceBrowserPane {
+                    id: topLeft
+                    controller: root.paneController(0)
+                    workspaceController: root.workspaceController
+                    settingsController: root.settingsController
+                    paneIndex: 0
+                    iconPrefix: root.iconPrefix
+                    contentInteractionEnabled: root.contentInteractionEnabled
+                    SplitView.fillWidth: false
+                    SplitView.minimumWidth: 190
+                    SplitView.preferredWidth: (topRow.width - 5) / 2
+                    onNewFolderRequested: newFolderDialog.open()
+                }
+                WorkspaceBrowserPane {
+                    id: topRight
+                    controller: root.paneController(1)
+                    workspaceController: root.workspaceController
+                    settingsController: root.settingsController
+                    paneIndex: 1
+                    iconPrefix: root.iconPrefix
+                    contentInteractionEnabled: root.contentInteractionEnabled
+                    SplitView.fillWidth: true
+                    SplitView.minimumWidth: 190
+                    SplitView.preferredWidth: (topRow.width - 5) / 2
+                    onNewFolderRequested: newFolderDialog.open()
+                }
+            }
+            SplitView {
+                id: bottomRow
+                orientation: Qt.Horizontal
+                SplitView.fillHeight: true
+                SplitView.minimumHeight: 190
+                SplitView.preferredHeight: (verticalSplit.height - 5) / 2
+                function resetEqual() {
+                    const equalWidth = (bottomRow.width - 5) / 2
+                    bottomLeft.SplitView.preferredWidth = equalWidth
+                    bottomRight.SplitView.preferredWidth = equalWidth
+                }
+                handle: Rectangle {
+                    objectName: "bottomRowPaneHandle"
+                    implicitWidth: 5
+                    color: "transparent"
+                    property bool handlePressed: SplitHandle.pressed
+                    property real pressCoordinate: 0
+                    property double lastClickAt: 0
+                    onHandlePressedChanged: {
+                        if (handlePressed) {
+                            pressCoordinate = x
+                            return
+                        }
+                        if (Math.abs(x - pressCoordinate) > 1) {
+                            lastClickAt = 0
+                            return
+                        }
+                        const now = Date.now()
+                        if (now - lastClickAt <= 500) {
+                            bottomRow.resetEqual()
+                            lastClickAt = 0
+                        } else {
+                            lastClickAt = now
+                        }
+                    }
+                    Rectangle { anchors.centerIn: parent; width: SplitHandle.pressed || SplitHandle.hovered ? 2 : 1; height: parent.height; color: SplitHandle.pressed || SplitHandle.hovered ? Theme.accent : Theme.borderSubtle }
+                }
+                WorkspaceBrowserPane {
+                    id: bottomLeft
+                    controller: root.paneController(2)
+                    workspaceController: root.workspaceController
+                    settingsController: root.settingsController
+                    paneIndex: 2
+                    iconPrefix: root.iconPrefix
+                    contentInteractionEnabled: root.contentInteractionEnabled
+                    SplitView.fillWidth: false
+                    SplitView.minimumWidth: 190
+                    SplitView.preferredWidth: (bottomRow.width - 5) / 2
+                    onNewFolderRequested: newFolderDialog.open()
+                }
+                WorkspaceBrowserPane {
+                    id: bottomRight
+                    controller: root.paneController(3)
+                    workspaceController: root.workspaceController
+                    settingsController: root.settingsController
+                    paneIndex: 3
+                    iconPrefix: root.iconPrefix
+                    contentInteractionEnabled: root.contentInteractionEnabled
+                    SplitView.fillWidth: true
+                    SplitView.minimumWidth: 190
+                    SplitView.preferredWidth: (bottomRow.width - 5) / 2
+                    onNewFolderRequested: newFolderDialog.open()
                 }
             }
         }
@@ -1519,10 +1673,7 @@ Rectangle {
         id: workspaceDropArea
         enabled: root.displayMode === 2 && root.workspaceController.paneCount === 1
         property bool externalDragActive: false
-        anchors.left: parent.left
-        anchors.right: inspectorResizeHandle.left
-        anchors.top: toolbar.bottom
-        anchors.bottom: statusRail.top
+        anchors.fill: workspaceCard
         z: 80
         onEntered: function (drag) {
             externalDragActive = drag.source === null && drag.hasUrls;
@@ -1532,19 +1683,22 @@ Rectangle {
         onExited: externalDragActive = false
         onDropped: function (drop) {
             if (drop.source === null && drop.hasUrls) {
-                root.controller.copyDroppedUrls(drop.urls);
+                if (root.workspaceController.openDroppedUrls !== undefined)
+                    root.workspaceController.openDroppedUrls(drop.urls, 0);
+                else
+                    root.controller.copyDroppedUrls(drop.urls);
                 drop.acceptProposedAction();
             }
             externalDragActive = false;
         }
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 8
+            anchors.margins: 4
             visible: workspaceDropArea.externalDragActive
-            color: "#0A7893A6"
-            border.color: Theme.primaryButton
-            border.width: 1
-            radius: 8
+            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.08)
+            border.color: Theme.accent
+            border.width: 2
+            radius: Theme.workspaceRadius - 2
         }
     }
 
@@ -1554,25 +1708,18 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: 32
-        color: Theme.paperWhite
+        height: 28
+        color: Theme.shellSurface
         property string undoMessage: ""
         property bool undoFailed: false
         Timer { id: undoStatusTimer; interval: 5000 }
-        Rectangle {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            height: 1
-            color: Theme.opticalGray
-        }
         Text {
             objectName: "browserStatusLabel"
             anchors.right: statusColorBadge.visible ? statusColorBadge.left : parent.right
             anchors.rightMargin: 12
             elide: Text.ElideRight
             anchors.left: parent.left
-            anchors.leftMargin: 12
+            anchors.leftMargin: 14
             anchors.verticalCenter: parent.verticalCenter
             text: undoStatusTimer.running ? statusRail.undoMessage : root.workspaceController.statusText
             color: undoStatusTimer.running && statusRail.undoFailed ? Theme.danger : Theme.mutedInk
@@ -1588,9 +1735,9 @@ Rectangle {
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             width: statusColorLabel.implicitWidth + 14
-            height: 20
+            height: 18
             radius: 5
-            color: statusColorMouse.containsMouse ? Theme.softHover : Theme.raisedSurface
+            color: statusColorMouse.containsMouse ? Theme.softHover : "transparent"
             border.width: 1
             border.color: Theme.borderSubtle
             Text {
@@ -1645,6 +1792,7 @@ Rectangle {
         AppMenuSeparator {}
         SortMenu {
             controller: root.controller
+            workspaceController: root.workspaceController
         }
         AppMenuSeparator {}
         AppMenuItem {
@@ -1769,12 +1917,17 @@ Rectangle {
         }
     }
 
-    Item {
+    Rectangle {
         id: inspectorArea
         anchors.right: parent.right
-        anchors.top: toolbar.bottom
+        anchors.rightMargin: root.inspectorVisible ? 8 : 0
+        anchors.top: workspaceCard.top
         anchors.bottom: statusRail.top
         width: root.effectiveInspectorWidth
+        radius: Theme.workspaceRadius
+        color: Theme.canvasSurface
+        border.width: root.inspectorVisible ? 1 : 0
+        border.color: Theme.borderSubtle
         opacity: root.inspectorVisible ? 1 : 0
         clip: true
         Behavior on width {
@@ -1782,16 +1935,117 @@ Rectangle {
             NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic }
         }
         Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-        // Both inspectors are created on first use and stay alive afterwards. Their histogram,
-        // EXIF and parameter editors are pure startup cost for the common launch that opens no
-        // inspector, so nothing instantiates them until showProperties()/showRawParameters().
+
+        // Unified Inspector top mode switcher (Properties <-> RAW / YUV)
+        Rectangle {
+            id: inspectorModeBar
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 38
+            color: Theme.subtleSurface
+
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 4
+
+                Button {
+                    id: inspectorPropsTab
+                    objectName: "inspectorModePropertiesButton"
+                    height: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    onClicked: root.showProperties()
+                    background: Rectangle {
+                        radius: 6
+                        color: root.propertiesVisible ? Theme.canvasSurface
+                             : inspectorPropsTab.hovered ? Theme.softHover : "transparent"
+                        border.width: root.propertiesVisible ? 1 : 0
+                        border.color: Theme.borderSubtle
+                    }
+                    contentItem: Text {
+                        text: qsTr("Properties")
+                        color: root.propertiesVisible ? Theme.graphiteInk : Theme.mutedInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: root.propertiesVisible ? Theme.emphasisFontWeight : Font.Normal
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                Button {
+                    id: inspectorRawTab
+                    objectName: "inspectorModeRawButton"
+                    height: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    onClicked: root.showRawParameters()
+                    background: Rectangle {
+                        radius: 6
+                        color: root.rawParametersVisible ? Theme.canvasSurface
+                             : inspectorRawTab.hovered ? Theme.softHover : "transparent"
+                        border.width: root.rawParametersVisible ? 1 : 0
+                        border.color: Theme.borderSubtle
+                    }
+                    contentItem: Row {
+                        spacing: 5
+                        Rectangle {
+                            visible: !!root.controller && !!root.controller.canEditRaw
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: Theme.exposureAmber
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("RAW / YUV")
+                            color: root.rawParametersVisible ? Theme.graphiteInk : Theme.mutedInk
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: root.rawParametersVisible ? Theme.emphasisFontWeight : Font.Normal
+                        }
+                    }
+                }
+            }
+
+            AppIconButton {
+                objectName: "closeInspectorButton"
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                controlSize: 26
+                renderedIconSize: 14
+                iconSource: root.iconPrefix + "close.svg"
+                toolTipText: qsTr("Close inspector")
+                onClicked: root.closeInspector()
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Theme.borderSubtle
+            }
+        }
+
+        // Both inspectors are created on first use and stay alive afterwards.
         Loader {
             id: propertiesPanelLoader
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: inspectorModeBar.bottom
+            anchors.bottom: parent.bottom
             active: root.inspectorUsed
             sourceComponent: Component {
                 ImagePropertiesPanel {
                     anchors.fill: parent
+                    compactHeader: true
                     visible: root.propertiesVisible
                     inspectionActive: visible && root.visible
                     browseController: root.controller
@@ -1805,11 +2059,15 @@ Rectangle {
         }
         Loader {
             id: rawParametersPanelLoader
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: inspectorModeBar.bottom
+            anchors.bottom: parent.bottom
             active: root.inspectorUsed
             sourceComponent: Component {
                 RawParametersPanel {
                     anchors.fill: parent
+                    compactHeader: true
                     visible: root.rawParametersVisible
                     inspectionActive: visible && root.visible
                     browseController: root.controller
@@ -1823,20 +2081,26 @@ Rectangle {
             }
         }
     }
-    Rectangle {
+    Item {
         id: inspectorResizeHandle
         objectName: "inspectorResizeHandle"
         anchors.right: inspectorArea.left
-        anchors.top: toolbar.bottom
+        anchors.top: workspaceCard.top
         anchors.bottom: statusRail.top
-        width: root.inspectorVisible ? 1 : 0
-        color: inspectorResizeMouse.containsMouse || inspectorResizeMouse.pressed ? Theme.probeBlue : Theme.borderSubtle
-        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+        width: root.inspectorVisible ? 8 : 0
         z: 25
+        Rectangle {
+            anchors.centerIn: parent
+            width: 2
+            height: Math.max(0, parent.height - 24)
+            radius: 1
+            color: inspectorResizeMouse.containsMouse || inspectorResizeMouse.pressed ? Theme.accent : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+        }
         MouseArea {
             id: inspectorResizeMouse
             anchors.centerIn: parent
-            width: 9; height: parent.height
+            width: 10; height: parent.height
             enabled: root.inspectorVisible && !root.externalModalVisible
             hoverEnabled: true
             cursorShape: Qt.SizeHorCursor
@@ -1951,11 +2215,6 @@ Rectangle {
         enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
                  galleryWorkspace.currentPreviewPath.length > 0
         onActivated: galleryWorkspace.showActualPixels()
-    }
-    Shortcut {
-        sequence: "Ctrl+K"
-        enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused
-        onActivated: commandPalette.open()
     }
     Shortcut {
         sequence: root.openFolderShortcut

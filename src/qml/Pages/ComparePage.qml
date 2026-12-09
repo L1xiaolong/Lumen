@@ -24,13 +24,32 @@ Item {
     property bool transientError: false
     property int selectedSlot: 0
     property string iconPrefix: Theme.iconPrefix
+    readonly property string studioIconPrefix: "qrc:/icons/ui-dark/"
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
-    readonly property rect titleBarLeftControls: Qt.rect(backButton.x, 0,
-                                                       backButton.width, toolbar.height)
-    readonly property rect titleBarRightControls: Qt.rect(toolbarControls.x, 0,
-                                                        toolbarControls.width, toolbar.height)
+    readonly property rect titleBarLeftControls: Qt.rect(leftGroup.x, 0,
+                                                       leftGroup.width + 8, toolbar.height)
+    readonly property rect titleBarCenterControls: Qt.rect(centerGroup.x - 4, 0,
+                                                         centerGroup.width + 8, toolbar.height)
+    readonly property rect titleBarRightControls: Qt.rect(rightGroup.x - 8, 0,
+                                                        rightGroup.width + 16, toolbar.height)
     readonly property var comparisonCanvas: comparisonCanvasLoader.item
+    readonly property int activeHudCount:
+        (root.controller.fileInformationVisible ? 1 : 0) +
+        (root.controller.exifVisible ? 1 : 0) +
+        (root.controller.histogramVisible ? 1 : 0) +
+        (root.controller.pixelValueVisible ? 1 : 0) +
+        (root.controller.thumbnailVisible ? 1 : 0)
+
+    function slotLetter(slot) {
+        const letters = ["A", "B", "C", "D"]
+        return slot >= 0 && slot < letters.length ? letters[slot] : String(slot + 1)
+    }
+
+    function slotColor(slot) {
+        const colors = ["#5E6AD2", "#1F8A7B", "#C4832E", "#C44D66"]
+        return slot >= 0 && slot < colors.length ? colors[slot] : "#5E6AD2"
+    }
 
     signal closeRequested()
     signal screenshotFinished(bool success, url destination)
@@ -239,212 +258,599 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         height: root.titleBarHeight
-        color: Theme.raisedSurface
+        color: Theme.studioToolbar
 
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             height: 1
-            color: Theme.opticalGray
+            color: Theme.studioDivider
         }
 
-        AppIconButton {
-            id: backButton
-            objectName: "compareBackButton"
-            anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            controlSize: 28
-            renderedIconSize: 16
-            iconSource: root.iconPrefix + "back.svg"
-            toolTipText: qsTr("Back to browse")
-            shortcutText: "Esc"
-            onClicked: root.closeRequested()
-        }
-
+        // Left zone: Back button + comparison context summary pill
         RowLayout {
-            id: toolbarControls
-            x: Math.max(backButton.x + backButton.width + 8, (parent.width - root.captionButtonsWidth - width) / 2)
+            id: leftGroup
+            anchors.left: parent.left
+            anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
+            spacing: 8
 
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.presentationMode === 0
-                iconSource: root.iconPrefix + "side-by-side.svg"
-                toolTipText: qsTr("Side by side · Hold %1 while zooming or panning to adjust one image")
-                    .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
-                onClicked: root.controller.setPresentationMode(0)
-            }
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                enabled: root.paths.length === 2
-                checkable: true
-                checked: root.controller.presentationMode === 1
-                iconSource: root.iconPrefix + "split-vertical.svg"
-                toolTipText: qsTr("Vertical split")
-                onClicked: root.controller.setPresentationMode(1)
-            }
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                enabled: root.paths.length === 2 && root.controller.presentationMode === 0
-                checkable: true
-                checked: root.controller.holdCandidate
-                iconSource: root.iconPrefix + "cover.svg"
-                toolTipText: qsTr("Hold B to inspect the candidate")
-                onPressed: root.controller.setHoldCandidate(true)
-                onReleased: root.controller.setHoldCandidate(false)
-                onCanceled: root.controller.setHoldCandidate(false)
+            Button {
+                id: backButton
+                objectName: "compareBackButton"
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: backRow.implicitWidth + 16
+                padding: 0
+                hoverEnabled: true
+                Accessible.name: qsTr("Back to browse")
+                ToolTip.visible: hovered || visualFocus
+                ToolTip.text: qsTr("Back to browse") + " · Esc"
+                ToolTip.delay: 500
+                onClicked: root.closeRequested()
+                background: Rectangle {
+                    radius: 6
+                    color: backButton.down ? "#2F2F38" : backButton.hovered ? "#24242C" : "transparent"
+                    border.width: backButton.visualFocus ? 1 : 0
+                    border.color: Theme.accent
+                }
+                contentItem: Item {
+                    Row {
+                        id: backRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 15
+                            height: 15
+                            source: root.studioIconPrefix + "back.svg"
+                            sourceSize: Qt.size(30, 30)
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Back")
+                            color: "#E8E8EE"
+                            font.family: Theme.uiFont
+                            font.pixelSize: 13
+                            font.weight: Theme.emphasisFontWeight
+                        }
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: escLabel.implicitWidth + 8
+                            height: 16
+                            radius: 4
+                            color: "#22222A"
+                            border.width: 1
+                            border.color: "#32323E"
+                            Text {
+                                id: escLabel
+                                anchors.centerIn: parent
+                                text: "Esc"
+                                color: "#8E8E99"
+                                font.family: Theme.monoFont
+                                font.pixelSize: 10
+                            }
+                        }
+                    }
+                }
             }
 
             Rectangle {
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
+                visible: root.width >= 960
+                Layout.preferredHeight: 22
+                Layout.preferredWidth: summaryLabel.implicitWidth + 14
+                radius: 5
+                color: "#1C1C22"
+                border.width: 1
+                border.color: "#282831"
+                Text {
+                    id: summaryLabel
+                    anchors.centerIn: parent
+                    text: root.controller.presentationMode === 1
+                          ? qsTr("%1 images · Split").arg(root.paths.length)
+                          : (root.controller.synchronized
+                             ? qsTr("%1 images · Synced").arg(root.paths.length)
+                             : qsTr("%1 images · Free pan").arg(root.paths.length))
+                    color: "#9E9EA8"
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                }
+            }
+        }
+
+        // Center zone: Presentation mode segmented pill + Fit/1:1 + Sync
+        RowLayout {
+            id: centerGroup
+            readonly property real minX: leftGroup.x + leftGroup.width + 10
+            readonly property real maxX: rightGroup.x - 10
+            x: Math.max(minX, Math.min(maxX - width, (parent.width - root.captionButtonsWidth - width) / 2))
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            Rectangle {
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: modeSegRow.implicitWidth + 4
+                radius: 7
+                color: "#1D1D23"
+                border.width: 1
+                border.color: "#2B2B34"
+
+                Row {
+                    id: modeSegRow
+                    anchors.centerIn: parent
+                    spacing: 2
+
+                    Button {
+                        id: sideBySideBtn
+                        height: 24
+                        width: sbsRow.implicitWidth + 14
+                        padding: 0
+                        checkable: true
+                        checked: root.controller.presentationMode === 0
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Side by side · Hold %1 while zooming or panning to adjust one image")
+                            .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
+                        ToolTip.delay: 500
+                        onClicked: root.controller.setPresentationMode(0)
+                        background: Rectangle {
+                            radius: 5
+                            color: sideBySideBtn.checked ? "#2E2E3A"
+                                 : sideBySideBtn.hovered ? "#25252E" : "transparent"
+                        }
+                        contentItem: Item {
+                            Row {
+                                id: sbsRow
+                                anchors.centerIn: parent
+                                spacing: 5
+                                Image {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14; height: 14
+                                    source: root.studioIconPrefix + "side-by-side.svg"
+                                    sourceSize: Qt.size(28, 28)
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: root.width >= 820
+                                    text: qsTr("Side by side")
+                                    color: sideBySideBtn.checked ? "#F4F4F6" : "#9E9EA8"
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: sideBySideBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        id: splitModeBtn
+                        height: 24
+                        width: splitRow.implicitWidth + 14
+                        padding: 0
+                        enabled: root.paths.length === 2
+                        opacity: enabled ? 1.0 : 0.42
+                        checkable: true
+                        checked: root.controller.presentationMode === 1
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Vertical split")
+                        ToolTip.delay: 500
+                        onClicked: root.controller.setPresentationMode(1)
+                        background: Rectangle {
+                            radius: 5
+                            color: splitModeBtn.checked ? "#2E2E3A"
+                                 : splitModeBtn.hovered ? "#25252E" : "transparent"
+                        }
+                        contentItem: Item {
+                            Row {
+                                id: splitRow
+                                anchors.centerIn: parent
+                                spacing: 5
+                                Image {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14; height: 14
+                                    source: root.studioIconPrefix + "split-vertical.svg"
+                                    sourceSize: Qt.size(28, 28)
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: root.width >= 820
+                                    text: qsTr("Split")
+                                    color: splitModeBtn.checked ? "#F4F4F6" : "#9E9EA8"
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: splitModeBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                }
+                            }
+                        }
+                    }
+
+                    Button {
+                        id: holdCandidateBtn
+                        height: 24
+                        width: holdRow.implicitWidth + 14
+                        padding: 0
+                        enabled: root.paths.length === 2 && root.controller.presentationMode === 0
+                        opacity: enabled ? 1.0 : 0.42
+                        checkable: true
+                        checked: root.controller.holdCandidate
+                        hoverEnabled: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Hold B to inspect the candidate")
+                        ToolTip.delay: 500
+                        onPressed: root.controller.setHoldCandidate(true)
+                        onReleased: root.controller.setHoldCandidate(false)
+                        onCanceled: root.controller.setHoldCandidate(false)
+                        background: Rectangle {
+                            radius: 5
+                            color: holdCandidateBtn.checked ? "#2B2F52"
+                                 : holdCandidateBtn.hovered ? "#25252E" : "transparent"
+                        }
+                        contentItem: Item {
+                            Row {
+                                id: holdRow
+                                anchors.centerIn: parent
+                                spacing: 5
+                                Image {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 14; height: 14
+                                    source: root.studioIconPrefix + "cover.svg"
+                                    sourceSize: Qt.size(28, 28)
+                                }
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: root.width >= 820
+                                    text: qsTr("Hold B")
+                                    color: holdCandidateBtn.checked ? "#B4BAFF" : "#9E9EA8"
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 12
+                                    font.weight: holdCandidateBtn.checked ? Theme.emphasisFontWeight : Font.Normal
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
                 implicitWidth: 1
-                implicitHeight: 17
-                color: Theme.opticalGray
+                implicitHeight: 16
+                color: Theme.studioDivider
             }
 
             AppIconButton {
                 controlSize: 28
-                renderedIconSize: 16
-                iconSource: root.iconPrefix + "fit.svg"
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "fit.svg"
                 toolTipText: qsTr("Fit all images")
                 shortcutText: "F"
                 onClicked: root.controller.fitAll()
             }
             AppIconButton {
                 controlSize: 28
-                renderedIconSize: 16
-                iconSource: root.iconPrefix + "actual-size.svg"
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "actual-size.svg"
                 toolTipText: qsTr("100% (1:1)")
                 shortcutText: "1"
                 onClicked: root.controller.actualPixelsAll()
             }
-            AppIconButton {
+
+            Button {
+                id: syncButton
                 objectName: "compareSynchronizedButton"
-                controlSize: 28
-                renderedIconSize: 16
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: syncRow.implicitWidth + 14
+                padding: 0
                 checkable: true
                 checked: root.controller.synchronized
-                iconSource: root.iconPrefix + "sync.svg"
-                toolTipText: qsTr("Synchronize zoom and pan · Hold %1 to adjust one image")
+                hoverEnabled: true
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Synchronize zoom and pan · Hold %1 to adjust one image")
                     .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
+                ToolTip.delay: 500
                 onClicked: root.controller.setSynchronized(checked)
-            }
-            AppIconButton {
-                objectName: "compareSmoothDisplayButton"
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.smoothDisplay
-                iconSource: root.iconPrefix + "smooth-display.svg"
-                toolTipText: qsTr("Smooth display")
-                onClicked: root.setSmoothDisplay(checked)
-            }
-            AppIconButton {
-                objectName: "compareRotateCounterClockwiseButton"
-                controlSize: 28
-                renderedIconSize: 16
-                enabled: root.paths.length > 0
-                iconSource: root.iconPrefix + "rotate-ccw-square.svg"
-                toolTipText: qsTr("Rotate selected image 90° counterclockwise")
-                onClicked: {
-                    const error = root.controller.rotateCounterClockwise(root.selectedSlot)
-                    if (error.length > 0) root.showTransientMessage(error, true)
-                    else root.showTransientMessage(qsTr("Image rotated and saved"), false)
+                background: Rectangle {
+                    radius: 6
+                    color: syncButton.checked
+                           ? (syncButton.hovered ? "#343966" : "#2A2E52")
+                           : (syncButton.hovered ? "#25252E" : "transparent")
+                    border.width: syncButton.checked ? 1 : 0
+                    border.color: "#4B5399"
+                }
+                contentItem: Item {
+                    Row {
+                        id: syncRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14; height: 14
+                            source: root.studioIconPrefix + "sync.svg"
+                            sourceSize: Qt.size(28, 28)
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Sync")
+                            color: syncButton.checked ? "#C4C9FF" : "#9E9EA8"
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: syncButton.checked ? Theme.emphasisFontWeight : Font.Normal
+                        }
+                    }
                 }
             }
-            AppIconButton {
-                objectName: "compareRotateClockwiseButton"
-                controlSize: 28
-                renderedIconSize: 16
-                enabled: root.paths.length > 0
-                iconSource: root.iconPrefix + "rotate-cw-square.svg"
-                toolTipText: qsTr("Rotate selected image 90° clockwise")
+        }
+
+        // Right zone: HUD & Tools popover + Screenshot
+        RowLayout {
+            id: rightGroup
+            anchors.right: parent.right
+            anchors.rightMargin: 10 + root.captionButtonsWidth
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 5
+
+            Button {
+                id: hudMenuButton
+                objectName: "compareHudMenuButton"
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: hudBtnRow.implicitWidth + 16
+                padding: 0
+                hoverEnabled: true
+                checkable: true
+                checked: hudPopup.visible
+                ToolTip.visible: hovered && !hudPopup.visible
+                ToolTip.text: qsTr("HUD overlays, smooth display & rotate tools")
+                ToolTip.delay: 500
                 onClicked: {
-                    const error = root.controller.rotateClockwise(root.selectedSlot)
-                    if (error.length > 0) root.showTransientMessage(error, true)
-                    else root.showTransientMessage(qsTr("Image rotated and saved"), false)
+                    if (hudPopup.visible) hudPopup.close()
+                    else hudPopup.open()
                 }
-            }
-
-            Rectangle {
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
-                implicitWidth: 1
-                implicitHeight: 17
-                color: Theme.opticalGray
-            }
-
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.fileInformationVisible
-                iconSource: root.iconPrefix + "info.svg"
-                toolTipText: qsTr("File information")
-                onClicked: root.controller.setFileInformationVisible(checked)
-            }
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.exifVisible
-                iconSource: root.iconPrefix + "exif.svg"
-                toolTipText: qsTr("EXIF information")
-                onClicked: root.controller.setExifVisible(checked)
-            }
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.histogramVisible
-                iconSource: root.iconPrefix + "histogram.svg"
-                toolTipText: qsTr("Luma histogram")
-                onClicked: root.controller.setHistogramVisible(checked)
-            }
-            AppIconButton {
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.pixelValueVisible
-                iconSource: root.iconPrefix + "pixel-probe.svg"
-                toolTipText: qsTr("Pixel values")
-                onClicked: root.controller.setPixelValueVisible(checked)
-            }
-            AppIconButton {
-                id: thumbnailButton
-                objectName: "compareThumbnailButton"
-                controlSize: 28
-                renderedIconSize: 16
-                checkable: true
-                checked: root.controller.thumbnailVisible
-                iconSource: root.iconPrefix + "thumbnail-preview.svg"
-                toolTipText: qsTr("Thumbnail")
-                onClicked: root.controller.setThumbnailVisible(checked)
-            }
-
-            Rectangle {
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
-                implicitWidth: 1
-                implicitHeight: 17
-                color: Theme.opticalGray
+                background: Rectangle {
+                    radius: 6
+                    color: hudPopup.visible ? "#2E2E3A"
+                         : hudMenuButton.hovered ? "#24242C" : "#1D1D23"
+                    border.width: 1
+                    border.color: hudPopup.visible ? "#4B5399" : "#2B2B34"
+                }
+                contentItem: Item {
+                    Row {
+                        id: hudBtnRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14; height: 14
+                            source: root.studioIconPrefix + "histogram.svg"
+                            sourceSize: Qt.size(28, 28)
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("HUD")
+                            color: "#E8E8EE"
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            font.weight: Theme.emphasisFontWeight
+                        }
+                        Rectangle {
+                            visible: root.activeHudCount > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            radius: 8
+                            color: "#2E335A"
+                            Text {
+                                anchors.centerIn: parent
+                                text: String(root.activeHudCount)
+                                color: "#B4BAFF"
+                                font.family: Theme.monoFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 10; height: 10
+                            source: root.studioIconPrefix + "chevron-down.svg"
+                            opacity: 0.7
+                        }
+                    }
+                }
             }
 
             AppIconButton {
                 objectName: "saveComparisonScreenshotButton"
                 controlSize: 28
-                renderedIconSize: 16
-                iconSource: root.iconPrefix + "screenshot.svg"
+                renderedIconSize: 15
+                forceDark: true
+                iconSource: root.studioIconPrefix + "screenshot.svg"
                 toolTipText: qsTr("Save screenshot")
                 onClicked: root.saveScreenshot()
+            }
+        }
+    }
+
+    // Dark Studio HUD & Transform Popover
+    Popup {
+        id: hudPopup
+        x: Math.max(8, Math.min(root.width - width - 8,
+                    rightGroup.x + hudMenuButton.x + hudMenuButton.width - width))
+        y: toolbar.height + 6
+        width: 244
+        padding: 8
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            radius: 10
+            color: "#18181D"
+            border.width: 1
+            border.color: "#2C2C36"
+        }
+        contentItem: Column {
+            spacing: 3
+
+            component HudToggleRow: Button {
+                id: hudRowBtn
+                property string iconName: ""
+                property bool active: false
+                width: parent ? parent.width : 228
+                height: 30
+                padding: 0
+                hoverEnabled: true
+                background: Rectangle {
+                    radius: 6
+                    color: hudRowBtn.down ? "#2B2B34" : hudRowBtn.hovered ? "#23232B" : "transparent"
+                }
+                contentItem: Item {
+                    Image {
+                        x: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 15; height: 15
+                        source: hudRowBtn.iconName.length > 0 ? root.studioIconPrefix + hudRowBtn.iconName : ""
+                        opacity: hudRowBtn.active ? 1.0 : 0.65
+                    }
+                    Text {
+                        x: 31
+                        anchors.right: toggleIndicator.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: hudRowBtn.text
+                        color: hudRowBtn.active ? "#F4F4F6" : "#A6A6B2"
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                    Rectangle {
+                        id: toggleIndicator
+                        anchors.right: parent.right
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 16
+                        radius: 8
+                        color: hudRowBtn.active ? Theme.accent : "#2C2C36"
+                        Rectangle {
+                            x: hudRowBtn.active ? parent.width - width - 2 : 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 12
+                            height: 12
+                            radius: 6
+                            color: "#FFFFFF"
+                            Behavior on x { NumberAnimation { duration: 100; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                leftPadding: 8
+                topPadding: 2
+                bottomPadding: 2
+                text: qsTr("OVERLAYS")
+                color: "#72727E"
+                font.family: Theme.uiFont
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.6
+            }
+
+            HudToggleRow {
+                iconName: "info.svg"
+                text: qsTr("File information")
+                active: root.controller.fileInformationVisible
+                onClicked: root.controller.setFileInformationVisible(!active)
+            }
+            HudToggleRow {
+                iconName: "exif.svg"
+                text: qsTr("EXIF information")
+                active: root.controller.exifVisible
+                onClicked: root.controller.setExifVisible(!active)
+            }
+            HudToggleRow {
+                iconName: "histogram.svg"
+                text: qsTr("Luma histogram")
+                active: root.controller.histogramVisible
+                onClicked: root.controller.setHistogramVisible(!active)
+            }
+            HudToggleRow {
+                iconName: "pixel-probe.svg"
+                text: qsTr("Pixel values")
+                active: root.controller.pixelValueVisible
+                onClicked: root.controller.setPixelValueVisible(!active)
+            }
+            HudToggleRow {
+                objectName: "compareThumbnailButton"
+                iconName: "thumbnail-preview.svg"
+                text: qsTr("Thumbnail")
+                active: root.controller.thumbnailVisible
+                onClicked: root.controller.setThumbnailVisible(!active)
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: "#26262F"
+            }
+
+            HudToggleRow {
+                objectName: "compareSmoothDisplayButton"
+                iconName: "smooth-display.svg"
+                text: qsTr("Smooth display")
+                active: root.smoothDisplay
+                onClicked: root.setSmoothDisplay(!root.smoothDisplay)
+            }
+
+            Rectangle {
+                width: parent.width
+                height: 1
+                color: "#26262F"
+            }
+
+            Item {
+                width: parent.width
+                height: 32
+                Text {
+                    x: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Rotate slot %1").arg(root.slotLetter(root.selectedSlot))
+                    color: "#A6A6B2"
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                }
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    AppIconButton {
+                        objectName: "compareRotateCounterClockwiseButton"
+                        controlSize: 26
+                        renderedIconSize: 15
+                        forceDark: true
+                        enabled: root.paths.length > 0
+                        iconSource: root.studioIconPrefix + "rotate-ccw-square.svg"
+                        toolTipText: qsTr("Rotate selected image 90° counterclockwise")
+                        onClicked: {
+                            const error = root.controller.rotateCounterClockwise(root.selectedSlot)
+                            if (error.length > 0) root.showTransientMessage(error, true)
+                            else root.showTransientMessage(qsTr("Image rotated and saved"), false)
+                        }
+                    }
+                    AppIconButton {
+                        objectName: "compareRotateClockwiseButton"
+                        controlSize: 26
+                        renderedIconSize: 15
+                        forceDark: true
+                        enabled: root.paths.length > 0
+                        iconSource: root.studioIconPrefix + "rotate-cw-square.svg"
+                        toolTipText: qsTr("Rotate selected image 90° clockwise")
+                        onClicked: {
+                            const error = root.controller.rotateClockwise(root.selectedSlot)
+                            if (error.length > 0) root.showTransientMessage(error, true)
+                            else root.showTransientMessage(qsTr("Image rotated and saved"), false)
+                        }
+                    }
+                }
             }
         }
     }
@@ -487,21 +893,21 @@ Item {
             x: root.cellWidth(parent.width)
             width: 1
             height: parent.height
-            color: "#B8B8B8"
+            color: Theme.studioDivider
         }
         Rectangle {
             visible: root.controller.presentationMode === 0 && root.paths.length === 3
             x: root.cellWidth(parent.width) * 2 + 1
             width: 1
             height: parent.height
-            color: "#B8B8B8"
+            color: Theme.studioDivider
         }
         Rectangle {
             visible: root.controller.presentationMode === 0 && root.paths.length === 4
             y: root.cellHeight(parent.height)
             width: parent.width
             height: 1
-            color: "#B8B8B8"
+            color: Theme.studioDivider
         }
         Item {
             visible: root.controller.presentationMode === 1 && root.paths.length === 2
@@ -644,13 +1050,33 @@ Item {
                     anchors.margins: 8
                     spacing: Theme.unit
 
-                    ImageReadout {
-                        objectName: "compareFileInformation_" + comparisonCell.index
-                        visible: root.controller.fileInformationVisible
-                        width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 16))
-                        text: root.comparisonFileText(comparisonCell.displayedSlot,
-                                                      comparisonCell.navigationData)
-                        elide: Text.ElideRight
+                    Row {
+                        spacing: 5
+                        Rectangle {
+                            visible: root.paths.length > 1
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 22
+                            height: 22
+                            radius: 6
+                            color: root.slotColor(comparisonCell.displayedSlot)
+                            Text {
+                                anchors.centerIn: parent
+                                text: root.slotLetter(comparisonCell.displayedSlot)
+                                color: "#FFFFFF"
+                                font.family: Theme.monoFont
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        ImageReadout {
+                            objectName: "compareFileInformation_" + comparisonCell.index
+                            visible: root.controller.fileInformationVisible
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 44))
+                            text: root.comparisonFileText(comparisonCell.displayedSlot,
+                                                          comparisonCell.navigationData)
+                            elide: Text.ElideRight
+                        }
                     }
 
                     ImageReadout {

@@ -45,7 +45,7 @@ QtObject {
             }
             if (!anchor) return
             root.anchorPath = anchor.path
-            root.anchorOffset = root.view.contentY - anchor.y
+            root.anchorOffset = root.horizontal ? (root.view.contentX - anchor.x) : (root.view.contentY - anchor.y)
             root.anchorPending = true
         }
         function onRowsInserted() {
@@ -55,14 +55,21 @@ QtObject {
             root.anchorPending = false; root.dirty = true
         }
     }
-    property real lastY: 0
+    property real lastPos: 0
     property double lastTime: 0
     property int direction: 1
     property real lastSpeed: 0
     property bool fastScrolling: false
-    readonly property bool scrollBarPressed: view.ScrollBar.vertical !== null && view.ScrollBar.vertical.pressed
+    readonly property bool horizontal: !!view && view.flow === GridView.FlowTopToBottom
+    readonly property bool scrollBarPressed:
+        (view.ScrollBar.vertical !== null && view.ScrollBar.vertical.pressed) ||
+        (view.ScrollBar.horizontal !== null && view.ScrollBar.horizontal.pressed)
     property Connections scrollBarEvents: Connections {
         target: root.view.ScrollBar.vertical
+        function onPressedChanged() { root.dirty = true }
+    }
+    property Connections hScrollBarEvents: Connections {
+        target: root.view.ScrollBar.horizontal
         function onPressedChanged() { root.dirty = true }
     }
     property bool dirty: true
@@ -78,6 +85,7 @@ QtObject {
     property Connections events: Connections {
         target: root.view
         ignoreUnknownSignals: true
+        function onContentXChanged() { root.dirty = true }
         function onContentYChanged() { root.dirty = true }
         function onCountChanged() { root.dirty = true }
         function onWidthChanged() { root.dirty = true }
@@ -100,17 +108,27 @@ QtObject {
         // GridView origins can shift when sorted insertions precede the viewport.
         view.forceLayout()
         const item = view.itemAtIndex(index)
-        const columns = Math.max(1, Math.floor(view.width / view.cellWidth))
-        const itemY = item && item.path === anchorPath ? item.y
-                     : view.originY + Math.floor(index / columns) * view.cellHeight
-        view.contentY = Math.max(view.originY,
-            Math.min(itemY + anchorOffset, view.originY + Math.max(0, view.contentHeight - view.height)))
+        if (horizontal) {
+            const rows = Math.max(1, Math.floor(view.height / view.cellHeight))
+            const itemX = item && item.path === anchorPath ? item.x
+                         : view.originX + Math.floor(index / rows) * view.cellWidth
+            view.contentX = Math.max(view.originX,
+                Math.min(itemX + anchorOffset, view.originX + Math.max(0, view.contentWidth - view.width)))
+        } else {
+            const columns = Math.max(1, Math.floor(view.width / view.cellWidth))
+            const itemY = item && item.path === anchorPath ? item.y
+                         : view.originY + Math.floor(index / columns) * view.cellHeight
+            view.contentY = Math.max(view.originY,
+                Math.min(itemY + anchorOffset, view.originY + Math.max(0, view.contentHeight - view.height)))
+        }
     }
     function report() {
         if (!view || !controller || owner.length === 0) return
         dirty = false
         const now = Date.now()
-        const delta = view.contentY - lastY
+        const pos = horizontal ? view.contentX : view.contentY
+        const span = Math.max(1, horizontal ? view.width : view.height)
+        const delta = pos - lastPos
         if (Math.abs(delta) > 0.5) direction = delta > 0 ? 1 : -1
         const moving = activeViewport && (view.moving || scrollBarPressed)
         const speed = !activeViewport ? 0 : Math.abs(delta) > 0.5 && lastTime > 0
@@ -119,16 +137,18 @@ QtObject {
         lastSpeed = speed
         // Scrollbar jumps and programmatic positioning need cancellation even when
         // Flickable.moving is false; clear the transient jump state on the next tick.
-        const fast = activeViewport && (speed >= view.height * 2 || Math.abs(delta) >= view.height)
+        const fast = activeViewport && (speed >= span * 2 || Math.abs(delta) >= span)
         fastScrolling = fast
-        lastY = view.contentY
+        lastPos = pos
         lastTime = now
         const top = view.contentY
         const bottom = top + view.height
+        const left = view.contentX
+        const right = left + view.width
         const ahead = fast ? 0.5 : 1
         const behind = fast ? 0 : 0.5
-        const low = top - view.height * (direction > 0 ? behind : ahead)
-        const high = bottom + view.height * (direction > 0 ? ahead : behind)
+        const low = pos - span * (direction > 0 ? behind : ahead)
+        const high = pos + span + span * (direction > 0 ? ahead : behind)
         const children = view.contentItem.children
         const candidates = []
         let visibleCount = 0
@@ -136,17 +156,19 @@ QtObject {
             const item = children[i]
             if (item.thumbnailDemand === undefined) continue
             const intersects = item.y + item.height > top && item.y < bottom
-                               && item.x + item.width > view.contentX
-                               && item.x < view.contentX + view.width
-            const near = item.y + item.height > low && item.y < high
+                               && item.x + item.width > left
+                               && item.x < right
+            const itemStart = horizontal ? item.x : item.y
+            const itemEnd = horizontal ? (item.x + item.width) : (item.y + item.height)
+            const near = itemEnd > low && itemStart < high
             const allowed = activeViewport && item.visible && !item.isDirectory && (intersects || near)
             if (allowed) {
                 if (intersects) ++visibleCount
-                const distance = Math.abs(item.y + item.height / 2 - (top + bottom) / 2)
-                const aheadOfView = direction > 0 ? item.y >= bottom : item.y + item.height <= top
+                const distance = Math.abs((itemStart + itemEnd) / 2 - (pos + span / 2))
+                const aheadOfView = direction > 0 ? itemStart >= pos + span : itemEnd <= pos
                 candidates.push({ item: item, path: item.path, visible: intersects,
                                   priority: (intersects ? 80 : aheadOfView ? 35 : 20)
-                                            - Math.min(15, Math.floor(distance / Math.max(1, view.height) * 10)) })
+                                            - Math.min(15, Math.floor(distance / span * 10)) })
             } else item.thumbnailDemand = false
         }
 
