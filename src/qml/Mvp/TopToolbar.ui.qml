@@ -47,7 +47,6 @@ Rectangle {
     readonly property rect leftControlsBounds:
         leftGroup.width > 0 ? Qt.rect(leftGroup.x, 0, leftGroup.width + 8, height)
                             : Qt.rect(0, 0, 0, height)
-    readonly property rect centerControlsBounds: Qt.rect(0, 0, 0, 0)
     readonly property rect rightControlsBounds:
         viewControls.visible ? Qt.rect(viewControls.x - 8, 0, viewControls.width + 16, height)
                              : Qt.rect(0, 0, 0, 0)

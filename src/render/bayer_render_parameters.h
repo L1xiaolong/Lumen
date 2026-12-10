@@ -6,7 +6,7 @@
 
 namespace mvpview {
 
-// Matches the std140 BayerParameters block in bayer.frag. RAW bytes remain in their
+// Matches the std140 BayerParameters block used by the image shaders. RAW bytes remain in their
 // source packing; the shader uses these values to unpack and reproduce the CPU reference
 // display transform without changing the original values used by pixel inspection.
 // imageAndStorage.z carries the CFA sample-block edge (1 for standard Bayer, 2 for Quad Bayer).

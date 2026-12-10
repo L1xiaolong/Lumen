@@ -9,24 +9,12 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QPointer>
-#include <QSet>
 
 #include <algorithm>
 #include <utility>
 
 namespace mvpview {
 namespace {
-
-QString normalizedAbsolutePath(const QString& path) {
-    return QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath()))
-        .toCaseFolded();
-}
-
-bool isDescendantPath(const QDir& root, const QString& candidate) {
-    const QString relative = QDir::fromNativeSeparators(root.relativeFilePath(candidate));
-    return relative != QStringLiteral(".") && relative != QStringLiteral("..") &&
-           !relative.startsWith(QStringLiteral("../")) && !QDir::isAbsolutePath(relative);
-}
 
 constexpr int kScanBatchSize = 192;
 
@@ -72,14 +60,6 @@ quint64 DirectoryScanner::scanAsync(const QString& directory) {
     const QPointer<DirectoryScanner> self(this);
     pool_.start(
         [self, directory, generation, cancelled, credits] {
-            if (self) {
-                QMetaObject::invokeMethod(
-                    self,
-                    [self, directory, generation] {
-                        if (self) emit self->scanStarted(directory, generation);
-                    },
-                    Qt::QueuedConnection);
-            }
             auto files = scanBatched(
                 directory, cancelled,
                 [self, directory, generation, cancelled, credits](QVector<ImageFileRecord> batch) {
@@ -98,32 +78,6 @@ quint64 DirectoryScanner::scanAsync(const QString& directory) {
                         },
                         Qt::QueuedConnection);
                 });
-            if (cancelled->load(std::memory_order_relaxed)) return;
-            if (!self) {
-                return;
-            }
-            QMetaObject::invokeMethod(
-                self,
-                [self, directory, files = std::move(files), generation] {
-                    if (self) {
-                        emit self->scanFinished(directory, files, generation);
-                    }
-                },
-                Qt::QueuedConnection);
-        },
-        0);
-    return generation;
-}
-
-quint64 DirectoryScanner::scanImageFoldersAsync(const QString& directory) {
-    cancel();
-    const quint64 generation = ++generation_;
-    const CancelFlag cancelled = std::make_shared<std::atomic_bool>(false);
-    currentCancel_ = cancelled;
-    const QPointer<DirectoryScanner> self(this);
-    pool_.start(
-        [self, directory, generation, cancelled] {
-            auto files = scanImageFoldersRecursively(directory, cancelled);
             if (cancelled->load(std::memory_order_relaxed)) return;
             if (!self) {
                 return;
@@ -198,75 +152,6 @@ QVector<ImageFileRecord> DirectoryScanner::scanBatched(
             ? left.nameSortKey->compare(*right.nameSortKey) < 0
             : collator.compare(left.fileName, right.fileName) < 0;
     });
-    return result;
-}
-
-QVector<ImageFileRecord> DirectoryScanner::scanImageFoldersRecursively(
-    const QString& directory, const std::shared_ptr<std::atomic_bool>& cancelled) {
-    const QDir root(directory);
-    const QString rootPath = QDir::cleanPath(root.absolutePath());
-    const QString normalizedRootPath = normalizedAbsolutePath(rootPath);
-    if (!QFileInfo(rootPath).isDir()) {
-        return {};
-    }
-
-    QVector<ImageFileRecord> result;
-
-    // Images directly in the selected folder remain selectable. Descendant images are represented
-    // by their containing folders, so a large tree does not turn into one unstructured image list.
-    QSet<QString> imageFolders;
-    QDirIterator iterator(rootPath, supportedImageNameFilters(),
-                          QDir::Files | QDir::Readable | QDir::NoSymLinks,
-                          QDirIterator::Subdirectories);
-    while (iterator.hasNext()) {
-        if (cancelled && cancelled->load()) return {};
-        const QFileInfo image(iterator.next());
-        if (!isBrowsableEntry(image)) continue;
-        QString folder = QDir::cleanPath(image.absolutePath());
-        if (folder == rootPath) {
-            result.push_back({image.absoluteFilePath(), image.fileName(), image.size(),
-                              image.lastModified(), false, image.suffix().toCaseFolded()});
-            continue;
-        }
-
-        // Mark both the direct image folder and every ancestor below the selected root. This makes
-        // every branch that can lead to an image visible while excluding empty/document-only trees.
-        while (normalizedAbsolutePath(folder) != normalizedRootPath &&
-               isDescendantPath(root, folder)) {
-            if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
-            const QFileInfo folderInfo(folder);
-            if (!isBrowsableEntry(folderInfo)) break;
-            imageFolders.insert(folder);
-            const QString parent = QDir::cleanPath(QFileInfo(folder).absolutePath());
-            if (normalizedAbsolutePath(parent) == normalizedAbsolutePath(folder)) {
-                break;
-            }
-            folder = parent;
-        }
-    }
-
-    for (const QString& folder : std::as_const(imageFolders)) {
-        if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
-        const QFileInfo info(folder);
-        result.push_back({folder, root.relativeFilePath(folder), 0, info.lastModified(), true,
-                          QStringLiteral("folder")});
-    }
-
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    QHash<QString, QCollatorSortKey> typeKeys;
-    for (auto& record : result) {
-        if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
-        prepareSortKeys(record, collator, typeKeys);
-    }
-    std::sort(result.begin(), result.end(), [&collator](const auto& left, const auto& right) {
-        if (left.isDirectory != right.isDirectory) {
-            return left.isDirectory;
-        }
-        return left.nameSortKey->compare(*right.nameSortKey) < 0;
-    });
-    if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
     return result;
 }
 

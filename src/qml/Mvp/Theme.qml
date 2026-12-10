@@ -34,7 +34,6 @@ QtObject {
     readonly property color paneSecondarySurface: darkMode ? "#1F3936" : "#E5F5F2"
     readonly property color exposureAmber: darkMode ? "#E0A357" : "#B87524"
     readonly property color danger: darkMode ? "#F17A7A" : "#C42B30"
-    readonly property color dangerHover: darkMode ? "#E06363" : "#B4282D"
     readonly property color dangerButton: "#C93338"
     readonly property color dangerButtonHover: "#B4282D"
     readonly property color dangerButtonPressed: "#9B2025"
@@ -63,17 +62,12 @@ QtObject {
 
     // Studio inspection chrome and floating HUD overlays stay dark and translucent.
     readonly property color studioToolbar: "#141417"
-    readonly property color studioSurface: "#141417"
-    readonly property color studioElevated: "#1C1C21"
     readonly property color studioHover: "#28282E"
     readonly property color studioPressed: "#303037"
     readonly property color studioActiveSurface: "#2D2D43"
     readonly property color studioActiveHover: "#383852"
-    readonly property color studioBorder: "#1EFFFFFF"
-    readonly property color studioToolbarBorder: "#18FFFFFF"
     readonly property color studioDivider: "#26262D"
     readonly property color studioInk: "#E6E6EB"
-    readonly property color studioMutedInk: "#9E9EA8"
     readonly property color studioAccentText: "#B4BAFF"
     readonly property color inspectionOverlay: "#D4121216"
     readonly property color inspectionOverlayMuted: "#DF121216"
@@ -93,13 +87,10 @@ QtObject {
 
     // Compact file-type badges used by image metadata rows.
     readonly property color encodedBadgeSurface: darkMode ? "#21263B" : "#ECEEFF"
-    readonly property color encodedBadgeBorder: darkMode ? "#323A5C" : "#D3D7FB"
     readonly property color encodedBadgeText: darkMode ? "#A8B1FF" : "#4450B8"
     readonly property color yuvBadgeSurface: darkMode ? "#1D3633" : "#E5F5F2"
-    readonly property color yuvBadgeBorder: darkMode ? "#305753" : "#B9DED7"
     readonly property color yuvBadgeText: darkMode ? "#7CE0CE" : "#136F63"
     readonly property color rawBadgeSurface: darkMode ? "#3D2D1B" : "#FFF2E0"
-    readonly property color rawBadgeBorder: darkMode ? "#634829" : "#EDD0A8"
     readonly property color rawBadgeText: darkMode ? "#F2B96F" : "#9A5510"
 
     // Restrained neutral selection in sidebar & lists keeps accent special for CTAs.
@@ -109,7 +100,6 @@ QtObject {
     readonly property color explorerIndentGuide: darkMode ? "#16FFFFFF" : "#10000000"
     readonly property string iconPrefix: darkMode ? "qrc:/icons/ui-dark/" : "qrc:/icons/ui/"
     readonly property real disabledOpacity: darkMode ? 0.48 : 0.38
-    readonly property color sidebarSurface: shellSurface
     readonly property int metadataFontSize: 11
     readonly property int bodyFontSize: 13
     readonly property int captionFontSize: 12
@@ -124,16 +114,8 @@ QtObject {
     readonly property color fileSelectionBadge: primaryButton
     readonly property color fileSelectionBorder: accentBorder
     readonly property color keyboardFocus: accent
-    readonly property color activePaneHeader: darkMode ? "#1B1B21" : "#FAFAFC"
-    readonly property color activePaneAccent: accent
 
     readonly property int unit: 4
-    readonly property int space1: 4
-    readonly property int space2: 8
-    readonly property int space3: 12
-    readonly property int space4: 16
-    readonly property int space5: 20
-    readonly property int space6: 24
     readonly property int toolbarHeight: 44
     readonly property int sidebarWidth: 208
     readonly property int radiusSm: 4

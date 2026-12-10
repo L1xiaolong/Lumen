@@ -19,16 +19,6 @@ QStringList supportedImageSuffixes() {
     return suffixes;
 }
 
-QStringList supportedImageNameFilters() {
-    QStringList filters;
-    for (const QString& suffix : supportedImageSuffixes()) {
-        filters.append(QStringLiteral("*.%1").arg(suffix));
-        filters.append(QStringLiteral("*.%1").arg(suffix.toUpper()));
-    }
-    filters.removeDuplicates();
-    return filters;
-}
-
 bool hasSupportedImageSuffix(const QString& path) {
     const QString suffix = QFileInfo(path).suffix();
     const QStringList supported = supportedImageSuffixes();

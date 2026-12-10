@@ -68,9 +68,6 @@ struct RawImageParameters {
 [[nodiscard]] QString yuvPrimariesName(YuvPrimaries primaries);
 [[nodiscard]] QString yuvTransferName(YuvTransfer transfer);
 [[nodiscard]] QString chromaLocationName(ChromaLocation location);
-// Shifts a Bayer pattern by (dx, dy) positions, which is what cropping a mosaic off its original
-// origin does to the colour phase.
-[[nodiscard]] BayerPattern shiftedBayerPattern(BayerPattern pattern, int dx, int dy);
 // Copies a 16-bit mosaic out of a strided sensor array into a tightly packed RAW16 plane,
 // clamping to the source bounds and masking every sample to the valid-bit range. Returns an
 // empty array when the geometry does not describe a readable region.

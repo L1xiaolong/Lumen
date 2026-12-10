@@ -1,6 +1,5 @@
 #include "diagnostics/diagnostics.h"
 #include "qml/browse_controller.h"
-#include "qml/folder_tree_branch_model.h"
 
 #include "core/comparison_pixel_probe.h"
 #include "core/format_utils.h"
@@ -35,7 +34,6 @@
 #include <QPromise>
 #include <QSettings>
 #include <QSet>
-#include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
 
@@ -49,7 +47,6 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
-#include <winnetwk.h>
 #elif defined(Q_OS_MACOS)
 #include <cerrno>
 #include <dirent.h>
@@ -312,26 +309,16 @@ std::shared_ptr<const NetworkFolderAccess> defaultNetworkFolderAccess() {
 }
 }
 
-BrowseController::BrowseController(std::shared_ptr<const IImageDecoder> decoder,
-                                   const QString& initialDirectory, QObject* parent,
-                                   std::shared_ptr<const NetworkFolderAccess> networkAccess)
-    : QObject(parent), loader_(new ImageLoader(std::move(decoder), this)),
-      fileSystemModel_(new QFileSystemModel(this)), networkAccess_(std::move(networkAccess)) {
-    initialize(initialDirectory, false);
-}
-
 BrowseController::BrowseController(ImageLoader* sharedLoader,
-                                   QFileSystemModel* sharedFileSystemModel,
                                    const QString& initialDirectory, bool startEmpty,
                                    QObject* parent)
-    : QObject(parent), loader_(sharedLoader), fileSystemModel_(sharedFileSystemModel) {
+    : QObject(parent), loader_(sharedLoader) {
     Q_ASSERT(loader_);
-    Q_ASSERT(fileSystemModel_);
     initialize(initialDirectory, startEmpty);
 }
 
 void BrowseController::initialize(const QString& initialDirectory, bool startEmpty) {
-    if (!networkAccess_) networkAccess_ = defaultNetworkFolderAccess();
+    networkAccess_ = defaultNetworkFolderAccess();
     networkDirectoryTimer_ = new QTimer(this);
     networkDirectoryTimer_->setObjectName(QStringLiteral("networkDirectoryTimer"));
     networkDirectoryTimer_->setSingleShot(true);
@@ -425,37 +412,6 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                     emit availableFormatFiltersChanged();
                 }
             });
-    if (!fileSystemModel_->property("_mvpviewNavigationConfigured").toBool()) {
-        fileSystemModel_->setProperty("_mvpviewNavigationConfigured", true);
-        // The system navigation pane represents folders only, matching Explorer and Finder.
-        // Image filtering belongs to ThumbnailModel; putting files into the navigation model both
-        // diverges from native sidebars and needlessly expands large directory trees.
-        // FolderNavigator draws its own directory/drive artwork. Asking the native icon provider
-        // for custom folder icons is wasted work and can stall drive discovery on Windows when
-        // removable or network-backed locations are present.
-        fileSystemModel_->setOption(QFileSystemModel::DontUseCustomDirectoryIcons, true);
-        // The scanner updates the gallery, not this model. Keep navigation watchers enabled so
-        // loaded branches reflect folder creation, deletion and renaming as well.
-        fileSystemModel_->setFilter(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Drives);
-#ifdef Q_OS_WIN
-        // Never ask QFileSystemModel to enumerate the Windows "Computer" root: doing so probes
-        // every mapped drive, and an offline server can keep the gatherer busy for minutes. Drive
-        // entries are supplied separately from GetLogicalDrives(); this model starts locally.
-        fileSystemModel_->setRootPath(windowsSystemDriveRoot());
-#else
-        // On macOS/Linux, hide the synthetic "/" row and expose its native children directly.
-        fileSystemModel_->setRootPath(QDir::rootPath());
-#endif
-    }
-
-#ifdef Q_OS_WIN
-    refreshNativeDrivePlaces();
-    auto* driveTimer = new QTimer(this);
-    driveTimer->setInterval(2000);
-    connect(driveTimer, &QTimer::timeout, this, &BrowseController::refreshNativeDrivePlaces);
-    driveTimer->start();
-#endif
-
     QSettings settings;
     settings.remove(QStringLiteral("browser/favoriteFolders"));
     constexpr int recentPolicyVersion = 2;
@@ -566,15 +522,6 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                 updateSelection(existing);
                 setStatusText(selectionStatusText());
 
-                if (!pendingActivationPath_.isEmpty()) {
-                    const QString pending = pendingActivationPath_;
-                    pendingActivationPath_.clear();
-                    if (QFileInfo(pending).absolutePath() == currentDirectory_) {
-                        updateSelection({pending});
-                        openSelected();
-                    }
-                }
-
                 rememberRecentImageFolder(files);
             });
     refreshTimer_->setSingleShot(true);
@@ -646,70 +593,9 @@ BrowseController::~BrowseController() {
 
 QAbstractItemModel* BrowseController::thumbnails() const { return filterModel_; }
 
-QAbstractItemModel* BrowseController::folderTree() { return fileSystemModel_; }
-
-QModelIndex BrowseController::folderRootIndex() const {
-#ifdef Q_OS_WIN
-    const QString path = currentDirectory_.isEmpty() ? fileSystemModel_->rootPath()
-                                                     : windowsDriveRoot(currentDirectory_);
-    return path.isEmpty() ? QModelIndex{} : fileSystemModel_->index(path);
-#else
-    return fileSystemModel_->index(QDir::rootPath());
-#endif
-}
-
-QModelIndex BrowseController::currentFolderTreeIndex() const {
-    return currentDirectory_.isEmpty() ? QModelIndex{} : fileSystemModel_->index(currentDirectory_);
-}
-
-QModelIndex BrowseController::folderTreeIndex(const QString& path, const QString& branchPath) const {
-    const QModelIndex index = path.isEmpty() ? QModelIndex{}
-                                           : fileSystemModel_->index(QDir::cleanPath(path));
-    if (branchPath.isEmpty()) return index;
-    const auto* branch = folderTreeBranches_.value(branchPath);
-    return branch ? branch->indexForSource(index) : QModelIndex{};
-}
-
-QAbstractItemModel* BrowseController::folderTreeBranch(const QString& path) {
-    const QString clean = QDir::cleanPath(path);
-    auto*& branch = folderTreeBranches_[clean];
-    const QModelIndex rootIdx = folderTreeIndex(clean);
-    if (!branch) branch = new FolderTreeBranchModel(fileSystemModel_, rootIdx, this);
-    else if (!branch->hasValidRoot()) branch->setRootIndex(rootIdx);
-    if (rootIdx.isValid()) loadFolderTreeChildren(clean);
-    return branch;
-}
-
-void BrowseController::loadFolderTreeChildren(const QString& path) {
-    if (path.trimmed().isEmpty()) return;
-    // setRootPath() controls which directory the QFileSystemModel watches and initially
-    // populates. Changing it here used to move that anchor away from the Windows drive root, so
-    // restoring E:\\some-folder could leave only that cached branch available to the view.
-    // The delegate already represents a model node; fetch that node's children without changing
-    // the model root.
-    const QModelIndex directoryIndex = fileSystemModel_->index(QDir::cleanPath(path));
-    if (!directoryIndex.isValid()) return;
-    if (fileSystemModel_->canFetchMore(directoryIndex)) {
-        fileSystemModel_->fetchMore(directoryIndex);
-    }
-}
-
-bool BrowseController::isNetworkPath(const QString& path) const {
-    return networkAccess_->isRemote(path);
-}
-
 QString BrowseController::currentFolderName() const {
     const QString name = QFileInfo(currentDirectory_).fileName();
     return name.isEmpty() ? QDir::toNativeSeparators(currentDirectory_) : name;
-}
-
-QList<QUrl> BrowseController::selectedFileUrls() const {
-    QList<QUrl> urls;
-    urls.reserve(selectedPaths_.size());
-    for (const QString& path : selectedPaths_) {
-        urls.append(QUrl::fromLocalFile(path));
-    }
-    return urls;
 }
 
 QString BrowseController::selectedUriList() const {
@@ -813,7 +699,6 @@ void BrowseController::clearDirectory() {
         directoryWatcher_->removePaths(directoryWatcher_->files());
     }
     pendingWatcherDirectory_.clear();
-    pendingActivationPath_.clear();
     currentDirectory_.clear();
     navigationHistory_.clear();
     navigationHistoryIndex_ = -1;
@@ -995,19 +880,6 @@ QVariantList BrowseController::currentSubfolders() const {
     return result;
 }
 
-QString BrowseController::parentDirectory() const {
-    if (currentDirectory_.isEmpty()) return {};
-    QDir dir(currentDirectory_);
-    if (!dir.cdUp()) return {};
-    return QDir::cleanPath(dir.absolutePath());
-}
-
-QVariantList BrowseController::siblingFolders() const {
-    const QString parent = parentDirectory();
-    if (parent.isEmpty()) return {};
-    return childFolders(parent);
-}
-
 QString BrowseController::findMatchingFileInDirectory(const QString& sourcePath) const {
     if (sourcePath.isEmpty() || currentDirectory_.isEmpty()) return {};
     const QFileInfo sourceInfo(sourcePath);
@@ -1025,151 +897,6 @@ QString BrowseController::findMatchingFileInDirectory(const QString& sourcePath)
         }
     }
     return stemMatch;
-}
-
-QVariantList BrowseController::nativeSidebarPlaces() const {
-    QVariantList places;
-    QSet<QString> seenPaths;
-    const auto appendPlace = [this, &places, &seenPaths](const QString& label, const QString& path,
-                                                   const QString& kind) {
-        if (path.isEmpty()) return;
-        const QString cleanPath = QDir::cleanPath(path);
-#ifdef Q_OS_WIN
-        const QString key = cleanPath.toLower();
-#else
-        const QString key = cleanPath;
-#endif
-        if (seenPaths.contains(key)) return;
-        seenPaths.insert(key);
-        QVariantMap place{{QStringLiteral("label"), label},
-                          {QStringLiteral("path"), cleanPath},
-                          {QStringLiteral("kind"), kind}};
-        place.insert(QStringLiteral("remote"), isNetworkPath(cleanPath));
-#ifdef Q_OS_WIN
-        place.insert(QStringLiteral("icon"),
-                     QStringLiteral("image://system-folder/%1")
-                         .arg(QString::fromLatin1(QUrl::toPercentEncoding(cleanPath))));
-#endif
-        places.append(std::move(place));
-    };
-
-#ifdef Q_OS_MACOS
-    const QString homeLabel = QFileInfo(QDir::homePath()).fileName();
-    appendPlace(homeLabel.isEmpty() ? QStringLiteral("Home") : homeLabel, QDir::homePath(),
-                QStringLiteral("home"));
-#else
-    appendPlace(QStringLiteral("Home"), QDir::homePath(), QStringLiteral("home"));
-#endif
-    appendPlace(QStringLiteral("Desktop"),
-                QStandardPaths::writableLocation(QStandardPaths::DesktopLocation),
-                QStringLiteral("desktop"));
-    appendPlace(QStringLiteral("Documents"),
-                QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
-                QStringLiteral("documents"));
-    appendPlace(QStringLiteral("Downloads"),
-                QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
-                QStringLiteral("downloads"));
-    appendPlace(QStringLiteral("Pictures"),
-                QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-                QStringLiteral("pictures"));
-    return places;
-}
-
-QVariantList BrowseController::nativeDrivePlaces() const {
-    QVariantList drives = nativeDrivePlaces_;
-#ifdef Q_OS_WIN
-    // UNC shares have no drive letter, but still need a parent row for their folder tree.
-    const QString root = QDir::fromNativeSeparators(windowsDriveRoot(currentDirectory_));
-    if (root.startsWith(QStringLiteral("//"))) {
-        drives.append(QVariantMap{{QStringLiteral("label"), root.chopped(1)},
-                                  {QStringLiteral("path"), root},
-                                  {QStringLiteral("kind"), QStringLiteral("drive")},
-                                  {QStringLiteral("remote"), true}});
-    }
-#endif
-    return drives;
-}
-
-void BrowseController::refreshNativeDrivePlaces() {
-    QVariantList drives;
-#ifdef Q_OS_WIN
-    const DWORD mask = GetLogicalDrives();
-    if (mask == 0) return;
-    for (int index = 0; index < 26; ++index) {
-        if ((mask & (DWORD{1} << index)) == 0) continue;
-        const QChar letter = QChar::fromLatin1(static_cast<char>('A' + index));
-        const QString path = QStringLiteral("%1:/").arg(letter);
-        const QString nativeRoot = QDir::toNativeSeparators(path);
-        const UINT type = GetDriveTypeW(reinterpret_cast<LPCWSTR>(nativeRoot.utf16()));
-        QString label = type == DRIVE_REMOTE ? tr("Network drive (%1:)").arg(letter)
-                                             : tr("Local disk (%1:)").arg(letter);
-        for (const QVariant& previous : std::as_const(nativeDrivePlaces_)) {
-            const auto place = previous.toMap();
-            if (place.value(QStringLiteral("path")) == path &&
-                place.value(QStringLiteral("remote")).toBool() == (type == DRIVE_REMOTE))
-                label = place.value(QStringLiteral("label")).toString();
-        }
-        drives.append(QVariantMap{{QStringLiteral("label"), label},
-                                  {QStringLiteral("path"), path},
-                                  {QStringLiteral("kind"), QStringLiteral("drive")},
-                                  {QStringLiteral("remote"), type == DRIVE_REMOTE}});
-    }
-#endif
-    if (drives != nativeDrivePlaces_) {
-        nativeDrivePlaces_ = drives;
-        emit nativeDrivePlacesChanged();
-    }
-#ifdef Q_OS_WIN
-    if (nativeDriveRefreshPending_) return;
-    nativeDriveRefreshPending_ = true;
-    const QPointer<BrowseController> self(this);
-    std::thread([self, drives = std::move(drives)]() mutable {
-        SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, nullptr);
-        for (QVariant& value : drives) {
-            auto place = value.toMap();
-            const QString path = place.value(QStringLiteral("path")).toString();
-            const QString native = QDir::toNativeSeparators(path);
-            QString name;
-            if (place.value(QStringLiteral("remote")).toBool()) {
-                wchar_t target[32768]{};
-                DWORD size = 32768;
-                const QString letter = path.left(2);
-                if (WNetGetConnectionW(reinterpret_cast<LPCWSTR>(letter.utf16()), target, &size) == NO_ERROR)
-                    name = QString::fromWCharArray(target);
-            } else {
-                const UINT type = GetDriveTypeW(reinterpret_cast<LPCWSTR>(native.utf16()));
-                wchar_t volume[MAX_PATH + 1]{};
-                if ((type == DRIVE_FIXED || type == DRIVE_REMOVABLE) &&
-                    GetVolumeInformationW(reinterpret_cast<LPCWSTR>(native.utf16()), volume,
-                                          MAX_PATH + 1, nullptr, nullptr, nullptr, nullptr, 0))
-                    name = QString::fromWCharArray(volume);
-            }
-            if (!name.isEmpty()) place[QStringLiteral("label")] =
-                QStringLiteral("%1 (%2)").arg(name, path.left(2));
-            value = place;
-        }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, drives] {
-            if (!self) return;
-            self->nativeDriveRefreshPending_ = false;
-            bool changed = false;
-            for (QVariant& value : self->nativeDrivePlaces_) {
-                auto place = value.toMap();
-                for (const QVariant& result : drives) {
-                    const auto named = result.toMap();
-                    if (place.value(QStringLiteral("path")) == named.value(QStringLiteral("path")) &&
-                        place.value(QStringLiteral("remote")) == named.value(QStringLiteral("remote")) &&
-                        place.value(QStringLiteral("label")) != named.value(QStringLiteral("label"))) {
-                        place[QStringLiteral("label")] = named.value(QStringLiteral("label"));
-                        value = place;
-                        changed = true;
-                    }
-                }
-            }
-            if (changed) emit self->nativeDrivePlacesChanged();
-        }, Qt::QueuedConnection);
-    }).detach();
-#endif
 }
 
 void BrowseController::restoreInitialDirectoryAsync(const QString& initialDirectory) {
@@ -1312,24 +1039,6 @@ void BrowseController::activatePath(const QString& path) {
         : networkAccess_->isRemote(path) ? !hasSupportedImageSuffix(path) : QFileInfo(path).isDir();
     if (directory) {
         openDirectoryInternal(path, true);
-        return;
-    }
-    updateSelection({path});
-    openSelected();
-}
-
-void BrowseController::activateTreeItem(const QString& path) {
-    if (path.isEmpty()) return;
-    if (networkAccess_->isRemote(path) ? !hasSupportedImageSuffix(path) : QFileInfo(path).isDir()) {
-        openDirectoryInternal(path, true);
-        return;
-    }
-    // If the file's parent directory differs from the current directory,
-    // navigate there first, then the scan-finished handler will activate the file.
-    const QString parentDir = QFileInfo(path).absolutePath();
-    if (parentDir != currentDirectory_) {
-        pendingActivationPath_ = path;
-        openDirectoryInternal(parentDir, true);
         return;
     }
     updateSelection({path});
@@ -1777,7 +1486,6 @@ void BrowseController::beginImageOperation(QStringList paths, const QString& sta
 void BrowseController::finishImageOperation() {
     imageOperationPaths.clear();
     transformBusy_ = false;
-    exportBusy_ = false;
     emit transformBusyChanged();
 }
 
@@ -2051,7 +1759,6 @@ QString BrowseController::startImageExport(const QStringList& paths, const QUrl&
     QStringList processingPaths = paths;
     processingPaths.append(target);
     if (conflictsWithTransform(processingPaths)) return transformInProgress();
-    exportBusy_ = true;
     auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
     exportCancel_ = cancelFlag;
     beginImageOperation(std::move(processingPaths), batch ? tr("Exporting %1 images…").arg(paths.size())
@@ -2260,7 +1967,6 @@ void BrowseController::failNetworkDirectory(bool timedOut) {
     networkDirectoryTimer_->stop();
     ++directoryRequestGeneration_; // Discard any late redirector result.
     navigationHistoryIndex_ = confirmedHistoryIndex_;
-    pendingActivationPath_.clear();
     if (currentDirectory_.isEmpty()) applyDirectory(startupFallbackDirectory(), true);
     emit navigationStateChanged();
     const QString message = timedOut
@@ -2328,7 +2034,6 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
             }
 
             navigationHistoryIndex_ = confirmedHistoryIndex_;
-            pendingActivationPath_.clear();
             emit navigationStateChanged();
             if (access == DirectoryAccess::Denied) {
                 setStatusText(directoryAccessDeniedMessage(path));
@@ -2377,18 +2082,8 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     // the previous folder can remain visible while the new folder is scanned.
     for (const auto& owner : viewportOwners_) loader_->updateViewport(owner, {}, false);
     setGalleryPath({});
-    const QString previousDirectory = currentDirectory_;
     currentDirectory_ = QFileInfo(path).absoluteFilePath();
     recentImageFolderPending_ = true;
-#ifdef Q_OS_WIN
-    if (windowsDriveRoot(previousDirectory) != windowsDriveRoot(currentDirectory_)
-        && (previousDirectory.startsWith(QStringLiteral("//"))
-            || currentDirectory_.startsWith(QStringLiteral("//")))) {
-        emit nativeDrivePlacesChanged();
-    }
-#else
-    Q_UNUSED(previousDirectory);
-#endif
     // Persist at navigation time so an ordinary force-quit or crash still restores the last
     // meaningful workspace on the next start.
     diagnostics::event(diagnostics::Level::Info, diagnostics::browse(), QStringLiteral("directory.open"),

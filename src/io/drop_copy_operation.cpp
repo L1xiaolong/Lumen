@@ -218,9 +218,4 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
     return result;
 }
 
-DropCopyResult DropCopyOperation::execute(const QStringList& sourcePaths,
-                                          const QString& targetDirectory) {
-    return FileTransferOperation::execute(sourcePaths, targetDirectory, FileTransferMode::Copy);
-}
-
 } // namespace mvpview

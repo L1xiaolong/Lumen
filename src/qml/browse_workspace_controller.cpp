@@ -10,7 +10,6 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
-#include <QFileSystemModel>
 #include <QFileSystemWatcher>
 #include <QPointer>
 #include <QSettings>
@@ -29,7 +28,6 @@ namespace mvpview {
 namespace {
 
 const auto favoriteFoldersKey = QStringLiteral("browser/favoriteFolders");
-const auto recentComparePairsKey = QStringLiteral("browser/recentComparePairs");
 const auto projectsKey = QStringLiteral("browser/projects");
 
 bool isNetworkOrRemovablePath(const QString& path) {
@@ -130,7 +128,6 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     std::shared_ptr<const IImageDecoder> decoder, const QString& initialDirectory,
     bool deferInitialDirectory, QObject* parent)
     : QObject(parent), loader_(new ImageLoader(std::move(decoder), this)),
-      folderTreeModel_(new QFileSystemModel(this)),
       projectWatcher_(new QFileSystemWatcher(this)),
       projectWatchTimer_(new QTimer(this)),
       undoRemoveTimer_(new QTimer(this)) {
@@ -159,17 +156,9 @@ BrowseWorkspaceController::BrowseWorkspaceController(
         bumpThumbnailRevision();
     });
 
-    favoriteFolders_.setStringList(QSettings().value(favoriteFoldersKey).toStringList());
-    const QVariantList savedPairs = QSettings().value(recentComparePairsKey).toList();
-    for (const QVariant& entry : savedPairs) {
-        const QStringList pair = entry.toStringList();
-        if (pair.size() == 2 && !pair.at(0).isEmpty() && !pair.at(1).isEmpty()) {
-            recentComparePairs_.append({pair.at(0), pair.at(1)});
-        }
-    }
     loadSavedProjects();
 
-    emptyPane_ = new BrowseController(loader_, folderTreeModel_, {}, true, this);
+    emptyPane_ = new BrowseController(loader_, {}, true, this);
     panes_.append(createPane(deferInitialDirectory ? QString{} : initialDirectory,
                              deferInitialDirectory));
     if (deferInitialDirectory) {
@@ -213,72 +202,6 @@ bool BrowseWorkspaceController::canCompare() const {
     return selectedImagePaths_.size() >= 2 && selectedImagePaths_.size() <= 4;
 }
 
-int BrowseWorkspaceController::favoriteFolderIndex(const QString& path) const {
-#ifdef Q_OS_WIN
-    constexpr auto sensitivity = Qt::CaseInsensitive;
-#else
-    constexpr auto sensitivity = Qt::CaseSensitive;
-#endif
-    const auto folders = favoriteFolders();
-    const auto match = std::find_if(folders.cbegin(), folders.cend(), [&](const QString& folder) {
-        return folder.compare(path, sensitivity) == 0;
-    });
-    return match == folders.cend() ? -1 : static_cast<int>(match - folders.cbegin());
-}
-
-bool BrowseWorkspaceController::isFavoriteFolder(const QString& path) const {
-    return favoriteFolderIndex(favoriteFolderPath(path)) >= 0;
-}
-
-void BrowseWorkspaceController::setFolderFavorite(const QString& path, bool favorite) {
-    const auto folder = favoriteFolderPath(path);
-    if (folder.isEmpty()) return;
-    const int index = favoriteFolderIndex(folder);
-    if (favorite == (index >= 0)) return;
-
-    if (favorite) {
-        const int row = favoriteFolders_.rowCount();
-        favoriteFolders_.insertRow(row);
-        favoriteFolders_.setData(favoriteFolders_.index(row), folder);
-    } else {
-        favoriteFolders_.removeRow(index);
-    }
-    QSettings().setValue(favoriteFoldersKey, favoriteFolders());
-    emit favoriteFoldersChanged();
-}
-
-void BrowseWorkspaceController::loadFavoriteChildren(const QString& path) {
-    const int index = favoriteFolderIndex(favoriteFolderPath(path));
-    if (index < 0) return;
-    const QString folder = favoriteFolders_.data(favoriteFolders_.index(index)).toString();
-    if (loadingFavoriteFolders_.contains(folder)) return;
-    loadingFavoriteFolders_.insert(folder);
-
-    const QPointer<BrowseWorkspaceController> self(this);
-    // An offline share can block filesystem calls. Keep those reads away from
-    // both the GUI thread and the worker pool that the app waits for on exit.
-    std::thread([self, folder] {
-        const QFileInfo info(folder);
-        const bool available = info.isDir() && info.isReadable();
-        QStringList children;
-        if (available) {
-            const auto directories = QDir(folder).entryInfoList(
-                QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable | QDir::NoSymLinks,
-                QDir::Name | QDir::IgnoreCase);
-            children.reserve(directories.size());
-            for (const auto& directory : directories)
-                children.append(directory.absoluteFilePath());
-        }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, folder, children = std::move(children), available] {
-            if (!self) return;
-            self->loadingFavoriteFolders_.remove(folder);
-            if (self->isFavoriteFolder(folder))
-                emit self->favoriteChildrenLoaded(folder, children, available);
-        }, Qt::QueuedConnection);
-    }).detach();
-}
-
 QString BrowseWorkspaceController::statusText() const {
     const BrowseController* active = activeBrowsePane();
     if (!active) return QCoreApplication::translate("BrowseWorkspaceController", "Choose a folder for this pane");
@@ -307,7 +230,7 @@ void BrowseWorkspaceController::retranslate() {
 
 BrowseController* BrowseWorkspaceController::createPane(const QString& initialDirectory,
                                                         bool startEmpty) {
-    auto* pane = new BrowseController(loader_, folderTreeModel_, initialDirectory, startEmpty, this);
+    auto* pane = new BrowseController(loader_, initialDirectory, startEmpty, this);
     connectPane(pane);
     return pane;
 }
@@ -330,7 +253,6 @@ void BrowseWorkspaceController::connectPane(BrowseController* pane) {
     });
     connect(pane, &BrowseController::currentDirectoryChanged, this, [this, pane] {
         const QString dir = pane->currentDirectory();
-        autoScopeWorkspaceRoot(dir);
         if (pane->lastNavigationWasExplicit() && !dir.isEmpty() &&
             !pathsEqual(dir, QDir::homePath())) {
             addProject(dir);
@@ -410,62 +332,6 @@ void BrowseWorkspaceController::synchronizeGridCellWidth(BrowseController* sourc
     synchronizingGridWidth_ = false;
 }
 
-QString BrowseWorkspaceController::workspaceRootName() const {
-    return workspaceRoot_.isEmpty() ? QString{} : folderDisplayName(workspaceRoot_);
-}
-
-bool BrowseWorkspaceController::canLiftWorkspaceRoot() const {
-    if (workspaceRoot_.isEmpty()) return false;
-    QDir dir(workspaceRoot_);
-    return dir.cdUp() && !isTooBroadWorkspaceRoot(dir.absolutePath());
-}
-
-void BrowseWorkspaceController::setWorkspaceRoot(const QString& path) {
-    const QString clean = path.trimmed().isEmpty() ? QString{} : QDir::cleanPath(path);
-    if (pathsEqual(workspaceRoot_, clean) && workspaceRoot_.isEmpty() == clean.isEmpty()) return;
-    workspaceRoot_ = clean;
-    emit workspaceRootChanged();
-}
-
-void BrowseWorkspaceController::liftWorkspaceRoot() {
-    if (workspaceRoot_.isEmpty()) return;
-    QDir dir(workspaceRoot_);
-    if (!dir.cdUp()) return;
-    const QString parent = QDir::cleanPath(dir.absolutePath());
-    if (parent.isEmpty() || pathsEqual(parent, workspaceRoot_)) return;
-    workspaceRoot_ = parent;
-    emit workspaceRootChanged();
-}
-
-void BrowseWorkspaceController::autoScopeWorkspaceRoot(const QString& openedDirectory) {
-    const QString clean = QDir::cleanPath(openedDirectory);
-    if (clean.isEmpty()) return;
-    if (!workspaceRoot_.isEmpty() && pathWithinRoot(clean, workspaceRoot_)) return;
-    QDir dir(clean);
-    QString candidate = clean;
-    if (dir.cdUp()) {
-        const QString parent = QDir::cleanPath(dir.absolutePath());
-        if (!isTooBroadWorkspaceRoot(parent) && !pathsEqual(parent, QDir::homePath())) {
-            candidate = parent;
-        }
-    }
-    setWorkspaceRoot(candidate);
-}
-
-QVariantList BrowseWorkspaceController::recentComparePairs() const {
-    QVariantList result;
-    result.reserve(recentComparePairs_.size());
-    for (const auto& pair : recentComparePairs_) {
-        result.append(QVariantMap{
-            {QStringLiteral("firstPath"), pair.first},
-            {QStringLiteral("secondPath"), pair.second},
-            {QStringLiteral("firstName"), folderDisplayName(pair.first)},
-            {QStringLiteral("secondName"), folderDisplayName(pair.second)}
-        });
-    }
-    return result;
-}
-
 QVariantList BrowseWorkspaceController::paneDirectories() const {
     QVariantList result;
     result.reserve(panes_.size());
@@ -478,31 +344,6 @@ QVariantList BrowseWorkspaceController::paneDirectories() const {
         });
     }
     return result;
-}
-
-void BrowseWorkspaceController::recordComparePair(const QStringList& paths) {
-    QStringList dirs;
-    for (const QString& path : paths) {
-        const QString dir = QDir::cleanPath(QFileInfo(path).absolutePath());
-        if (dir.isEmpty()) continue;
-        const bool already = std::any_of(dirs.cbegin(), dirs.cend(),
-                                         [&](const QString& d) { return pathsEqual(d, dir); });
-        if (!already) dirs.append(dir);
-    }
-    if (dirs.size() < 2) return;
-    const QPair<QString, QString> pair{dirs.at(0), dirs.at(1)};
-    recentComparePairs_.removeIf([&](const QPair<QString, QString>& existing) {
-        return (pathsEqual(existing.first, pair.first) && pathsEqual(existing.second, pair.second)) ||
-               (pathsEqual(existing.first, pair.second) && pathsEqual(existing.second, pair.first));
-    });
-    recentComparePairs_.prepend(pair);
-    while (recentComparePairs_.size() > 4) recentComparePairs_.removeLast();
-    QVariantList serialized;
-    for (const auto& item : recentComparePairs_) {
-        serialized.append(QVariant::fromValue(QStringList{item.first, item.second}));
-    }
-    QSettings().setValue(recentComparePairsKey, serialized);
-    emit recentComparePairsChanged();
 }
 
 void BrowseWorkspaceController::addFileManagerPane() {
@@ -541,50 +382,6 @@ void BrowseWorkspaceController::openDirectoryInNewPane(const QString& path) {
     }
     addFileManagerPane();
     if (auto* active = activeBrowsePane()) active->openDirectory(clean);
-}
-
-void BrowseWorkspaceController::openComparePair(const QString& firstDirectory,
-                                                const QString& secondDirectory) {
-    const QString first = favoriteFolderPath(firstDirectory);
-    const QString second = favoriteFolderPath(secondDirectory);
-    if (first.isEmpty() || second.isEmpty()) return;
-    while (panes_.size() > 2) {
-        BrowseController* extra = panes_.takeLast();
-        if (pendingTransferPane_ == extra) pendingTransferPane_ = nullptr;
-        extra->deleteLater();
-    }
-    while (panes_.size() < 2) {
-        panes_.append(createPane({}, true));
-    }
-    activePaneIndex_ = 0;
-    normalizeDisplayModes();
-    panes_.at(0)->openDirectory(first);
-    panes_.at(1)->openDirectory(second);
-    emit panesChanged();
-    emit paneDirectoriesChanged();
-    emit activePaneChanged();
-    emit statusTextChanged();
-}
-
-void BrowseWorkspaceController::openQuickLaunch() {
-    while (panes_.size() > 1) {
-        BrowseController* extra = panes_.takeLast();
-        if (pendingTransferPane_ == extra) pendingTransferPane_ = nullptr;
-        extra->deleteLater();
-    }
-    if (!panes_.isEmpty()) {
-        BrowseController* removed = panes_.takeFirst();
-        if (pendingTransferPane_ == removed) pendingTransferPane_ = nullptr;
-        removed->deleteLater();
-    }
-    panes_.append(createPane({}, true));
-    activePaneIndex_ = 0;
-    preferredSelectionOrder_.clear();
-    recomputeSelection();
-    emit panesChanged();
-    emit paneDirectoriesChanged();
-    emit activePaneChanged();
-    emit statusTextChanged();
 }
 
 bool BrowseWorkspaceController::openDroppedUrls(const QList<QUrl>& urls, int targetPaneIndex) {
@@ -637,7 +434,6 @@ bool BrowseWorkspaceController::openDroppedUrls(const QList<QUrl>& urls, int tar
         if (auto* active = activeBrowsePane(); active && active->currentDirectory().isEmpty()) {
             active->openDirectory(QFileInfo(images.first()).absolutePath());
         }
-        recordComparePair(images);
         emit compareRequested(images);
         return true;
     }
@@ -792,7 +588,6 @@ void BrowseWorkspaceController::normalizeDisplayModes() {
 
 void BrowseWorkspaceController::compareSelected() {
     if (!canCompare()) return;
-    recordComparePair(selectedImagePaths_);
     emit compareRequested(selectedImagePaths_);
 }
 
@@ -826,26 +621,9 @@ QVariantList BrowseWorkspaceController::projects() const {
     return result;
 }
 
-int BrowseWorkspaceController::projectCount() const {
-    int visible = 0;
-    for (const ProjectEntry& entry : projects_) {
-        if (entry.available) ++visible;
-    }
-    return visible;
-}
-
 QString BrowseWorkspaceController::lastRemovedProjectName() const {
     return lastRemovedProject_.has_value()
         ? folderDisplayName(lastRemovedProject_->first.path) : QString{};
-}
-
-bool BrowseWorkspaceController::isProjectOrWithinProject(const QString& path) const {
-    const QString clean = favoriteFolderPath(path);
-    if (clean.isEmpty()) return false;
-    for (const ProjectEntry& entry : projects_) {
-        if (entry.available && pathWithinRoot(clean, entry.path)) return true;
-    }
-    return false;
 }
 
 void BrowseWorkspaceController::loadSavedProjects() {
@@ -870,7 +648,7 @@ void BrowseWorkspaceController::loadSavedProjects() {
         }
     } else {
         // First upgrade: seed from existing pinned favorites if any.
-        const QStringList favs = favoriteFolders();
+        const QStringList favs = settings.value(favoriteFoldersKey).toStringList();
         for (const QString& fav : favs) {
             const QString clean = favoriteFolderPath(fav);
             if (clean.isEmpty() || isTooBroadWorkspaceRoot(clean) || projectIndex(clean) >= 0)

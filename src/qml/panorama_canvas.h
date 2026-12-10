@@ -97,7 +97,6 @@ private:
     QElapsedTimer firstFrameTimer_;
     QElapsedTimer cameraInput_;
     QImage preview_;
-    QString path_;
     QString errorText_;
     QString detailMessage_;
     QColor backgroundColor_{QStringLiteral("#17191d")};

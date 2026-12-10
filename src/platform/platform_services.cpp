@@ -6,11 +6,6 @@
 #include <QProcess>
 #include <QUrl>
 
-#ifdef Q_OS_WIN
-#include <malloc.h>
-#include <windows.h>
-#endif
-
 namespace mvpview {
 
 bool PlatformServices::revealInFileManager(const QString& path) {
@@ -29,14 +24,6 @@ bool PlatformServices::openDirectoryInFileManager(const QString& path) {
     const QFileInfo info(path);
     const QString directory = info.isDir() ? info.absoluteFilePath() : info.absolutePath();
     return !directory.isEmpty() && QDesktopServices::openUrl(QUrl::fromLocalFile(directory));
-}
-
-void PlatformServices::releaseUnusedMemory() {
-#ifdef Q_OS_WIN
-    (void)_heapmin();
-    const SIZE_T releaseAll = static_cast<SIZE_T>(-1);
-    (void)SetProcessWorkingSetSize(GetCurrentProcess(), releaseAll, releaseAll);
-#endif
 }
 
 } // namespace mvpview

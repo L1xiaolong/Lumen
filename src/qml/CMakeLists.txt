@@ -9,7 +9,6 @@ qt_add_executable(LumenQml
     app_settings.cpp
     browse_controller.h
     browse_controller.cpp
-    folder_tree_branch_model.h
     browse_workspace_controller.h
     browse_workspace_controller.cpp
     thumbnail_image_provider.h
@@ -130,20 +129,9 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/chevron-down.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-open.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-plus.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-pane-plus.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/windows-folder.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/windows-folder-open.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-home.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-desktop.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-documents.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-downloads.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-pictures.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-drive.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/nav-network.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/windows-drive.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/macos-folder.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/macos-folder-open.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/close.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/search.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sort.svg
@@ -163,10 +151,8 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/exif.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/histogram.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/pixel-probe.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/screenshot.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/rotate-cw-square.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/rotate-ccw-square.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/image-resize.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/settings.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sidebar.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sync.svg

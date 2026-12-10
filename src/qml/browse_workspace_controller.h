@@ -1,11 +1,9 @@
 #pragma once
 
 #include <QObject>
-#include <QFileSystemModel>
 #include <QFileSystemWatcher>
 #include <QSet>
 #include <QStringList>
-#include <QStringListModel>
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
@@ -35,15 +33,8 @@ class BrowseWorkspaceController final : public QObject {
                    NOTIFY workspaceSelectionChanged)
     Q_PROPERTY(bool canCompare READ canCompare NOTIFY workspaceSelectionChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
-    Q_PROPERTY(QStringList favoriteFolders READ favoriteFolders NOTIFY favoriteFoldersChanged)
-    Q_PROPERTY(QAbstractItemModel* favoriteFolderModel READ favoriteFolderModel CONSTANT)
-    Q_PROPERTY(QString workspaceRoot READ workspaceRoot WRITE setWorkspaceRoot NOTIFY workspaceRootChanged)
-    Q_PROPERTY(QString workspaceRootName READ workspaceRootName NOTIFY workspaceRootChanged)
-    Q_PROPERTY(bool canLiftWorkspaceRoot READ canLiftWorkspaceRoot NOTIFY workspaceRootChanged)
-    Q_PROPERTY(QVariantList recentComparePairs READ recentComparePairs NOTIFY recentComparePairsChanged)
     Q_PROPERTY(QVariantList paneDirectories READ paneDirectories NOTIFY paneDirectoriesChanged)
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
-    Q_PROPERTY(int projectCount READ projectCount NOTIFY projectsChanged)
     Q_PROPERTY(QString lastRemovedProjectName READ lastRemovedProjectName NOTIFY lastRemovedProjectChanged)
     Q_PROPERTY(int thumbnailRevision READ thumbnailRevision NOTIFY thumbnailRevisionChanged)
 
@@ -65,15 +56,8 @@ class BrowseWorkspaceController final : public QObject {
     }
     [[nodiscard]] bool canCompare() const;
     [[nodiscard]] QString statusText() const;
-    [[nodiscard]] QStringList favoriteFolders() const { return favoriteFolders_.stringList(); }
-    [[nodiscard]] QAbstractItemModel* favoriteFolderModel() { return &favoriteFolders_; }
-    [[nodiscard]] QString workspaceRoot() const { return workspaceRoot_; }
-    [[nodiscard]] QString workspaceRootName() const;
-    [[nodiscard]] bool canLiftWorkspaceRoot() const;
-    [[nodiscard]] QVariantList recentComparePairs() const;
     [[nodiscard]] QVariantList paneDirectories() const;
     [[nodiscard]] QVariantList projects() const;
-    [[nodiscard]] int projectCount() const;
     [[nodiscard]] QString lastRemovedProjectName() const;
     [[nodiscard]] int thumbnailRevision() const { return thumbnailRevision_; }
     Q_INVOKABLE QString thumbnailUrlForPath(const QString& path) const;
@@ -82,11 +66,7 @@ class BrowseWorkspaceController final : public QObject {
 
     Q_INVOKABLE void addFileManagerPane();
     Q_INVOKABLE void openDirectoryInNewPane(const QString& path);
-    Q_INVOKABLE void openComparePair(const QString& firstDirectory, const QString& secondDirectory);
-    Q_INVOKABLE void openQuickLaunch();
     Q_INVOKABLE bool openDroppedUrls(const QList<QUrl>& urls, int targetPaneIndex = -1);
-    Q_INVOKABLE void setWorkspaceRoot(const QString& path);
-    Q_INVOKABLE void liftWorkspaceRoot();
     Q_INVOKABLE void activatePane(int index);
     Q_INVOKABLE void closePane(int index);
     Q_INVOKABLE void selectPath(int paneIndex, const QString& path, bool extend = false,
@@ -103,9 +83,6 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void startDeferredInitialDirectory();
     Q_INVOKABLE void confirmPendingTransfer();
     Q_INVOKABLE void cancelPendingTransfer();
-    Q_INVOKABLE bool isFavoriteFolder(const QString& path) const;
-    Q_INVOKABLE void setFolderFavorite(const QString& path, bool favorite);
-    Q_INVOKABLE void loadFavoriteChildren(const QString& path);
     Q_INVOKABLE void addProject(const QString& path, bool pin = false);
     Q_INVOKABLE void removeProject(const QString& path);
     Q_INVOKABLE void undoRemoveProject();
@@ -114,7 +91,6 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void loadProjectChildren(const QString& path);
     Q_INVOKABLE void refreshProjectsAvailability();
     Q_INVOKABLE void revealProjectInFileManager(const QString& path);
-    Q_INVOKABLE bool isProjectOrWithinProject(const QString& path) const;
 
   signals:
     void panesChanged();
@@ -124,15 +100,11 @@ class BrowseWorkspaceController final : public QObject {
     void imageTransformed(const QString& path);
     void filePathUndone(const QString& previousPath, const QString& restoredPath);
     void undoOperationFinished(const QString& message, bool failed);
-    void favoriteFoldersChanged();
-    void workspaceRootChanged();
-    void recentComparePairsChanged();
     void paneDirectoriesChanged();
     void projectsChanged();
     void lastRemovedProjectChanged();
     void thumbnailRevisionChanged();
     void projectChildrenLoaded(const QString& path, const QVariantList& children, bool available);
-    void favoriteChildrenLoaded(const QString& path, const QStringList& children, bool available);
     void compareRequested(const QStringList& paths);
     void directoryOpenFailed(const QString& path, const QString& message);
     void directoryAccessDenied(const QString& path);
@@ -157,9 +129,6 @@ class BrowseWorkspaceController final : public QObject {
     void synchronizeSortOrder(BrowseController* source);
     void synchronizeGridCellWidth(BrowseController* source);
     void normalizeDisplayModes();
-    [[nodiscard]] int favoriteFolderIndex(const QString& path) const;
-    void autoScopeWorkspaceRoot(const QString& openedDirectory);
-    void recordComparePair(const QStringList& paths);
     [[nodiscard]] int projectIndex(const QString& path) const;
     void loadSavedProjects();
     void saveProjects() const;
@@ -169,7 +138,6 @@ class BrowseWorkspaceController final : public QObject {
     void sortProjectsByPinned();
 
     ImageLoader* loader_ = nullptr;
-    QFileSystemModel* folderTreeModel_ = nullptr;
     QFileSystemWatcher* projectWatcher_ = nullptr;
     QTimer* projectWatchTimer_ = nullptr;
     QTimer* undoRemoveTimer_ = nullptr;
@@ -177,15 +145,11 @@ class BrowseWorkspaceController final : public QObject {
     QVector<BrowseController*> panes_;
     QStringList selectedImagePaths_;
     QStringList preferredSelectionOrder_;
-    QStringListModel favoriteFolders_;
-    QSet<QString> loadingFavoriteFolders_;
     QSet<QString> loadingProjectChildren_;
     QVector<ProjectEntry> projects_;
     std::optional<QPair<ProjectEntry, int>> lastRemovedProject_;
     QVector<QPair<QPointer<BrowseController>, QString>> lastRemovedPaneDirectories_;
     bool projectProbeRunning_ = false;
-    QString workspaceRoot_;
-    QList<QPair<QString, QString>> recentComparePairs_;
     QString deferredInitialDirectory_;
     bool deferredInitialDirectoryPending_ = false;
     int activePaneIndex_ = -1;

@@ -63,10 +63,8 @@ Rectangle {
         if (pane) pane.forceActiveFocus()
         else root.forceActiveFocus()
     }
-    function closeProperties() { closeInspector() }
     property bool navigatorVisible: true
     property real navigatorWidth: Theme.sidebarWidth
-    property real galleryStripWidth: 280
     property int displayMode: controller ? controller.displayMode : 0
     property string iconPrefix: Theme.iconPrefix
     property real titleBarHeight: Theme.toolbarHeight
@@ -131,10 +129,7 @@ Rectangle {
         }
         return null
     }
-    readonly property bool searchInputFocused: {
-        const focused = root.Window.window ? root.Window.window.activeFocusItem : null
-        return focused && String(focused.objectName).indexOf("paneSearchField-") === 0
-    }
+
     Connections {
         target: typeof windowChrome !== "undefined" ? windowChrome : null
         enabled: root.visible && root.enabled
@@ -1217,10 +1212,8 @@ Rectangle {
 
                     delegate: Item {
                         property bool thumbnailDemand: false
-                        readonly property bool thumbnailReady: galleryPreview.status === Image.Ready
                         id: galleryDelegate
                         objectName: "galleryDelegate-" + galleryDelegate.index
-                        readonly property alias dragHandler: galleryDragHandler
                         required property int index
                         required property string path
                         required property string fileName
@@ -1237,8 +1230,6 @@ Rectangle {
                             ? selectionOrdinal : 0
 
                         property url previewUrl: thumbnailUrl
-                        property string previewName: fileName
-                        property string previewTechnicalLabel: technicalLabel
 
                         Drag.active: galleryDragHandler.active && galleryDelegate.isSelected
                         Drag.dragType: Drag.Automatic

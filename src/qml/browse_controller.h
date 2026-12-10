@@ -6,7 +6,6 @@
 #include "io/directory_scanner.h"
 #include "io/directory_snapshot_store.h"
 
-#include <QFileSystemModel>
 #include <QModelIndex>
 #include <QObject>
 #include <QStringList>
@@ -37,27 +36,19 @@ struct NetworkFolderAccess {
 };
 
 class DirectoryScanner;
-class FullScreenWindow;
 class IImageDecoder;
 class ThumbnailModel;
-class FolderTreeBranchModel;
 
 // QML-facing application service for the Browse design. Filesystem work remains in C++ so the
 // visual layer never reimplements scanning, RAW inference, clipboard operations, or Trash logic.
 class BrowseController final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel* thumbnails READ thumbnails CONSTANT)
-    Q_PROPERTY(QAbstractItemModel* folderTree READ folderTree CONSTANT)
-    Q_PROPERTY(QModelIndex folderRootIndex READ folderRootIndex NOTIFY currentDirectoryChanged)
-    Q_PROPERTY(QModelIndex currentFolderTreeIndex READ currentFolderTreeIndex NOTIFY currentDirectoryChanged)
     Q_PROPERTY(QString currentDirectory READ currentDirectory NOTIFY currentDirectoryChanged)
     Q_PROPERTY(QString currentFolderName READ currentFolderName NOTIFY currentDirectoryChanged)
     Q_PROPERTY(QStringList recentFolders READ recentFolders NOTIFY recentFoldersChanged)
     Q_PROPERTY(QStringList recentLocations READ recentLocations NOTIFY recentLocationsChanged)
-    Q_PROPERTY(QVariantList nativeSidebarPlaces READ nativeSidebarPlaces CONSTANT)
-    Q_PROPERTY(QVariantList nativeDrivePlaces READ nativeDrivePlaces NOTIFY nativeDrivePlacesChanged)
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
-    Q_PROPERTY(QList<QUrl> selectedFileUrls READ selectedFileUrls NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedUriList READ selectedUriList NOTIFY selectionChanged)
     Q_PROPERTY(int selectionCount READ selectionCount NOTIFY selectionChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
@@ -87,30 +78,20 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QStringList exportableSelection READ exportableSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool transformBusy READ transformBusy NOTIFY transformBusyChanged)
     Q_PROPERTY(bool canUndoOperation READ canUndoOperation NOTIFY selectionChanged)
-    Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY transformBusyChanged)
     Q_PROPERTY(bool canRestoreSelected READ canRestoreSelected NOTIFY selectionChanged)
     Q_PROPERTY(QSize selectedImageSize READ selectedImageSize NOTIFY selectionChanged)
 
   public:
-    BrowseController(std::shared_ptr<const IImageDecoder> decoder,
-                     const QString& initialDirectory = {}, QObject* parent = nullptr,
-                     std::shared_ptr<const NetworkFolderAccess> networkAccess = {});
-    BrowseController(ImageLoader* sharedLoader, QFileSystemModel* sharedFileSystemModel,
+    BrowseController(ImageLoader* sharedLoader,
                      const QString& initialDirectory, bool startEmpty, QObject* parent = nullptr);
     ~BrowseController() override;
 
     [[nodiscard]] QAbstractItemModel* thumbnails() const;
-    [[nodiscard]] QAbstractItemModel* folderTree();
-    [[nodiscard]] QModelIndex folderRootIndex() const;
-    [[nodiscard]] QModelIndex currentFolderTreeIndex() const;
     [[nodiscard]] QString currentDirectory() const { return currentDirectory_; }
     [[nodiscard]] QString currentFolderName() const;
     [[nodiscard]] QStringList recentFolders() const { return recentFolders_; }
     [[nodiscard]] QStringList recentLocations() const { return recentLocations_; }
-    [[nodiscard]] QVariantList nativeSidebarPlaces() const;
-    [[nodiscard]] QVariantList nativeDrivePlaces() const;
     [[nodiscard]] QStringList selectedPaths() const { return selectedPaths_; }
-    [[nodiscard]] QList<QUrl> selectedFileUrls() const;
     [[nodiscard]] QString selectedUriList() const;
     [[nodiscard]] int selectionCount() const { return static_cast<int>(selectedPaths_.size()); }
     [[nodiscard]] QString statusText() const { return statusText_; }
@@ -143,7 +124,6 @@ class BrowseController final : public QObject {
     [[nodiscard]] bool canTransform() const;
     [[nodiscard]] QStringList exportableSelection() const;
     [[nodiscard]] bool transformBusy() const { return transformBusy_; }
-    [[nodiscard]] bool exportBusy() const { return exportBusy_; }
     [[nodiscard]] bool canRestoreSelected() const;
     [[nodiscard]] bool canUndoOperation() const;
     [[nodiscard]] QSize selectedImageSize() const;
@@ -165,14 +145,8 @@ class BrowseController final : public QObject {
     [[nodiscard]] bool lastNavigationWasExplicit() const { return !suppressProjectAutoRegister_; }
     Q_INVOKABLE void removeRecentDirectory(const QString& path);
     Q_INVOKABLE void openDirectoryUrl(const QUrl& url);
-    Q_INVOKABLE void loadFolderTreeChildren(const QString& path);
     Q_INVOKABLE QVariantList childFolders(const QString& path) const;
-    Q_INVOKABLE QVariantList siblingFolders() const;
-    Q_INVOKABLE QString parentDirectory() const;
     Q_INVOKABLE QString findMatchingFileInDirectory(const QString& sourcePath) const;
-    Q_INVOKABLE bool isNetworkPath(const QString& path) const;
-    Q_INVOKABLE QModelIndex folderTreeIndex(const QString& path, const QString& branchPath = {}) const;
-    Q_INVOKABLE QAbstractItemModel* folderTreeBranch(const QString& path);
     void restoreInitialDirectoryAsync(const QString& initialDirectory = {});
     Q_INVOKABLE void chooseDirectory(const QString& initialFolder = {});
     Q_INVOKABLE void navigateBack();
@@ -181,7 +155,6 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString navigateToTypedPath(const QString& path);
     Q_INVOKABLE void clearRecentLocations();
     Q_INVOKABLE void activatePath(const QString& path);
-    Q_INVOKABLE void activateTreeItem(const QString& path);
     Q_INVOKABLE void selectPath(const QString& path, bool extend = false, bool toggle = false);
     Q_INVOKABLE void removeSelectedPath(const QString& path);
     Q_INVOKABLE void clearSelection();
@@ -245,7 +218,6 @@ class BrowseController final : public QObject {
     void currentDirectoryChanged();
     void recentFoldersChanged();
     void recentLocationsChanged();
-    void nativeDrivePlacesChanged();
     void selectionChanged();
     void statusTextChanged();
     void navigationStateChanged();
@@ -318,16 +290,13 @@ class BrowseController final : public QObject {
     QString startTransform(const QStringList& paths, std::function<QString(const QString&)> work,
                            bool restoringOriginal = false);
     void refreshTransformedPaths(const QStringList& paths);
-    void refreshNativeDrivePlaces();
 
     ImageLoader* loader_ = nullptr;
     QThreadPool transformPool_;
     bool transformBusy_ = false;
-    bool exportBusy_ = false;
     DirectoryScanner* scanner_ = nullptr;
     ThumbnailModel* thumbnailModel_ = nullptr;
     ThumbnailFilterProxyModel* filterModel_ = nullptr;
-    QFileSystemModel* fileSystemModel_ = nullptr;
     QFileSystemWatcher* directoryWatcher_ = nullptr;
     QTimer* scanBatchTimer_ = nullptr;
     QVector<ImageFileRecord> pendingScanFiles_;
@@ -342,14 +311,11 @@ class BrowseController final : public QObject {
     bool recentImageFolderPending_ = false;
     QStringList recentFolders_;
     QStringList recentLocations_;
-    QVariantList nativeDrivePlaces_;
-    bool nativeDriveRefreshPending_ = false;
     std::shared_ptr<const NetworkFolderAccess> networkAccess_;
     QTimer* networkDirectoryTimer_ = nullptr;
     QElapsedTimer networkRequestElapsed_;
     QString pendingNetworkPath_;
     int confirmedHistoryIndex_ = -1;
-    QHash<QString, FolderTreeBranchModel*> folderTreeBranches_;
     QStringList selectedPaths_;
     QStringList navigationHistory_;
     QString statusText_;
@@ -374,7 +340,6 @@ class BrowseController final : public QObject {
     quint64 galleryRequestId_ = 0;
     int gridCellWidth_ = 144;
     QVariantMap detailsColumnWidths_;
-    QString pendingActivationPath_;
     int displayMode_ = 0;
     QString galleryPath_;
     QString selectionAnchorPath_;

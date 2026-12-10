@@ -951,8 +951,6 @@ Item {
                 required property int index
                 readonly property int displayedSlot: root.controller.holdCandidate && index === 0 ? 1 : index
                 readonly property bool splitMode: root.controller.presentationMode === 1
-                readonly property real safeDividerX: root.comparisonCanvas
-                    ? root.comparisonCanvas.dividerPosition : stage.width * 0.5
                 readonly property string cellError: {
                     const rev = root.controller.revision
                     return root.controller.slotError(displayedSlot)

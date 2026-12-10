@@ -61,7 +61,6 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setFrames(const QVector<ImageFramePtr>& frames, int changedSlot = -1,
                    bool resetChangedView = false);
 
-    void setFrameAt(int slot, ImageFramePtr frame, bool resetView = false);
     ImageFramePtr frameAt(int slot) const;
     QSize logicalImageSize(int slot) const;
     ViewState effectiveViewState(int slot) const;

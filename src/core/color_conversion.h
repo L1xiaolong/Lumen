@@ -42,9 +42,5 @@ yuvRgbToDisplay(const std::array<double, 3>& sourceRgb, const RawImageParameters
 // Same conversion targeting the application-wide display space.
 [[nodiscard]] std::array<double, 3>
 yuvRgbToDisplay(const std::array<double, 3>& sourceRgb, const RawImageParameters& parameters);
-// Explicit sRGB target, which is what the viewer used before the display space was configurable.
-[[nodiscard]] std::array<double, 3>
-yuvRgbToDisplaySrgb(const std::array<double, 3>& sourceRgb,
-                    const RawImageParameters& parameters);
 
 } // namespace mvpview

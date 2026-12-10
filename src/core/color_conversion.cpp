@@ -155,9 +155,4 @@ std::array<double, 3> yuvRgbToDisplay(const std::array<double, 3>& sourceRgb,
     return yuvRgbToDisplay(sourceRgb, parameters, currentDisplayColorSpace());
 }
 
-std::array<double, 3> yuvRgbToDisplaySrgb(const std::array<double, 3>& sourceRgb,
-                                          const RawImageParameters& parameters) {
-    return yuvRgbToDisplay(sourceRgb, parameters, DisplayColorSpace::Srgb);
-}
-
 } // namespace mvpview

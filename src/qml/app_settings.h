@@ -68,7 +68,6 @@ class AppSettings final : public QObject {
     Q_PROPERTY(QString installedUpdateVersion READ installedUpdateVersion CONSTANT)
     Q_PROPERTY(int updateDownloadProgress READ updateDownloadProgress NOTIFY updateStateChanged)
     Q_PROPERTY(QString updateError READ updateError NOTIFY updateStateChanged)
-    Q_PROPERTY(QString downloadedUpdatePath READ downloadedUpdatePath NOTIFY updateStateChanged)
     Q_PROPERTY(QVariantList shortcutEntries READ shortcutEntries NOTIFY shortcutsChanged)
     Q_PROPERTY(int shortcutsRevision READ shortcutsRevision NOTIFY shortcutsChanged)
     Q_PROPERTY(QString applicationVersion READ applicationVersion CONSTANT)
@@ -106,7 +105,6 @@ class AppSettings final : public QObject {
     [[nodiscard]] QString installedUpdateVersion() const { return installedUpdateVersion_; }
     [[nodiscard]] int updateDownloadProgress() const;
     [[nodiscard]] QString updateError() const;
-    [[nodiscard]] QString downloadedUpdatePath() const;
     [[nodiscard]] QVariantList shortcutEntries() const;
     [[nodiscard]] int shortcutsRevision() const;
     [[nodiscard]] QString applicationVersion() const;

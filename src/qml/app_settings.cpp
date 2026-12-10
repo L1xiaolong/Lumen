@@ -408,7 +408,6 @@ int AppSettings::updateDownloadProgress() const { return updateDownloadProgress_
 
 QString AppSettings::updateError() const { return updateError_; }
 
-QString AppSettings::downloadedUpdatePath() const { return downloadedUpdatePath_; }
 
 QVariantList AppSettings::shortcutEntries() const {
     QVariantList entries;

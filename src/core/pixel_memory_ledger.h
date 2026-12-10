@@ -59,7 +59,6 @@ public:
                 if (it.value() > allocation.maximum) {
                     bytes_ += it.value() - allocation.maximum;
                     allocation.maximum = it.value();
-                    peakBytes_ = qMax(peakBytes_, bytes_);
                 }
             } else {
                 auto found = allocations_.find(it.key());
@@ -78,7 +77,6 @@ public:
         }
     }
     qsizetype bytes() const { QMutexLocker lock(&mutex_); return bytes_; }
-    qsizetype peakBytes() const { QMutexLocker lock(&mutex_); return peakBytes_; }
     std::shared_ptr<PixelMemoryLedger> gpuResources() {
         QMutexLocker lock(&mutex_);
         if (!gpuResources_) gpuResources_ = std::make_shared<PixelMemoryLedger>();
@@ -89,7 +87,6 @@ private:
     mutable QMutex mutex_;
     QHash<const void*, Allocation> allocations_;
     qsizetype bytes_ = 0;
-    qsizetype peakBytes_ = 0;
     std::shared_ptr<PixelMemoryLedger> gpuResources_;
 };
 

@@ -284,7 +284,6 @@ QString ComparisonPixelSample::sourceValueText() const {
     return approximate && !text.isEmpty() ? QStringLiteral("≈%1").arg(text) : text;
 }
 
-QString ComparisonPixelSample::displayValueText() const { return rgbText(displayColor); }
 
 QSize ComparisonPixelProbe::logicalFrameSize(const ImageFrame& frame) {
     if (!frame.descriptor.presentationSize.isEmpty()) {

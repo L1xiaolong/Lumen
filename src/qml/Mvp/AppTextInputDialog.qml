@@ -11,7 +11,6 @@ Dialog {
     property string initialText: ""
     property string acceptText: qsTr("Save")
     property bool selectFileBaseName: false
-    readonly property alias inputText: inputField.text
 
     signal submitted(string text)
 

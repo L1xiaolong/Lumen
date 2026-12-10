@@ -1,7 +1,5 @@
 #include "platform/platform_shortcuts.h"
 
-#include <QKeyEvent>
-#include <QKeySequence>
 #include <QStringList>
 
 namespace mvpview {
@@ -36,23 +34,6 @@ QVariantMap fileShortcutBindings() {
         {"refresh", QStringList{"F5", "Ctrl+R"}},
     };
 #endif
-}
-
-bool isPlatformTrashShortcut(const QKeyEvent* event) {
-    if (!event) {
-        return false;
-    }
-    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
-    const auto key = QKeySequence(QKeyCombination(modifiers, static_cast<Qt::Key>(event->key())));
-    const auto bindings = fileShortcutBindings().value(QStringLiteral("trash")).toStringList();
-    for (const QString& binding : bindings) {
-        if (key == QKeySequence::fromString(binding, QKeySequence::PortableText)) return true;
-    }
-    return false;
-}
-
-bool isItemViewTrashShortcut(const QKeyEvent* event) {
-    return isPlatformTrashShortcut(event);
 }
 
 } // namespace mvpview
