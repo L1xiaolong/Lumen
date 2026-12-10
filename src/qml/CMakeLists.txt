@@ -89,6 +89,7 @@ qt_add_qml_module(LumenQml
         Mvp/ProductionFullScreenCanvas.qml
         Mvp/ProductionPanoramaCanvas.qml
         Mvp/TopToolbar.ui.qml
+        Mvp/WorkspaceViewControls.qml
         Mvp/WindowCaptionButtons.qml
         Mvp/ApplicationNotices.qml
         Mvp/ThumbnailViewport.qml

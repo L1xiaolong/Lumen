@@ -18,6 +18,8 @@ Rectangle {
     property var settingsController: null
     property bool browsingEnabled: true
     property string iconPrefix: Theme.iconPrefix
+    property real topBarOffset: 8
+    property real topBarHeight: Theme.toolbarHeight
     property string openFolderShortcutText: Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"
     property string navigatorShortcutText: Qt.platform.os === "osx" ? "⌥⌘S" : "Ctrl+B"
 
@@ -315,16 +317,17 @@ Rectangle {
         }
     }
 
-    // 0. Minimal Top Bar — vertically baseline-aligned with right-hand PaneHeader (topMargin: 8, height: 38)
+    // 0. Minimal Top Bar — vertically baseline-aligned with TopToolbar (Windows/multi-pane)
+    // or right-hand PaneHeader (macOS single-pane)
     Item {
         id: sidebarBrandRow
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.topMargin: 8
+        anchors.topMargin: root.topBarOffset
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        height: Theme.toolbarHeight
+        height: root.topBarHeight
 
         AppIconButton {
             id: sidebarCollapseButton
