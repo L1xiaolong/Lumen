@@ -13,9 +13,9 @@ Switch {
     indicator: Rectangle {
         x: root.width - width
         y: (root.height - height) / 2
-        width: 32
-        height: 18
-        radius: 9
+        width: 36
+        height: 20
+        radius: 10
         color: root.checked
                ? (root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
                : (root.hovered ? (Theme.darkMode ? "#383840" : "#D4D4D8") : Theme.opticalGray)
@@ -32,11 +32,11 @@ Switch {
         }
 
         Rectangle {
-            x: root.checked ? parent.width - width - 3 : 3
-            y: 3
-            width: 12
-            height: 12
-            radius: 6
+            x: root.checked ? parent.width - width - 2 : 2
+            y: 2
+            width: 16
+            height: 16
+            radius: 8
             color: root.checked ? Theme.primaryButtonText : Theme.raisedSurface
             Behavior on x { NumberAnimation { duration: Theme.fast; easing.type: Easing.OutCubic } }
         }

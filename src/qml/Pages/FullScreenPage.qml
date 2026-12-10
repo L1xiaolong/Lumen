@@ -99,6 +99,9 @@ Item {
 
     function requestMoveCurrentToTrash() {
         if (!root.settingsController || root.settingsController.confirmTrash) {
+            trashDialog.previewPaths = [root.controller.currentPath]
+            const size = trashDialog.previewPaths.length === 1 ? root.controller.imageSize : null
+            trashDialog.previewDetail = size && size.width > 0 ? size.width + " × " + size.height + " px" : ""
             trashDialog.showConfirmation()
             return
         }
@@ -927,9 +930,16 @@ Item {
         parent: root
         dialogTitle: qsTr("Move to Trash?")
         message: qsTr("The current image will be moved to the system Trash.")
-        confirmText: qsTr("Move")
+        iconName: "trash"
+        allowSkip: !!root.settingsController
+        confirmText: qsTranslate("ItemContextMenu", "Move to Trash")
         destructive: true
-        onConfirmed: complete(root.controller.moveCurrentToTrash())
+        onConfirmed: {
+            const error = root.controller.moveCurrentToTrash()
+            if (!error && skipNextTime && root.settingsController)
+                root.settingsController.confirmTrash = false
+            complete(error)
+        }
         onClosed: Qt.callLater(function() { if (root.visible) root.forceActiveFocus() })
     }
 

@@ -55,6 +55,9 @@ qt_add_qml_module(LumenQml
         Mvp/AppScrollBar.qml
         Mvp/AppProgressBar.qml
         Mvp/AppTextInputDialog.qml
+        Mvp/ElevatedSurface.qml
+        Mvp/SelectionPreview.qml
+        Mvp/ShortcutKeycaps.qml
         Mvp/AppConfirmDialog.qml
         Mvp/AboutDialog.qml
         Mvp/AppBrandMenu.qml
@@ -135,6 +138,14 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/close.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/search.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sort.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/copy.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/cut.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/rename.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/trash.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/save.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/keyboard.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/link.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/unlink.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/compare.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/cover.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/grid.svg

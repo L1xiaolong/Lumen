@@ -21,6 +21,13 @@ Dialog {
     property string resultSummary: ""
     property string resultDetails: ""
 
+    readonly property real targetW: percentageMode && !batch
+        ? Math.max(1, Math.round(Number(widthField.text) * sourceWidth / 100)) : Number(widthField.text)
+    readonly property real targetH: percentageMode && !batch
+        ? Math.max(1, Math.round(Number(heightField.text) * sourceHeight / 100)) : Number(heightField.text)
+    readonly property bool validTarget: dimensionsAvailable && widthField.acceptableInput &&
+        heightField.acceptableInput && targetW <= 100000 && targetH <= 100000
+
     Connections {
         target: root.controller
         ignoreUnknownSignals: true
@@ -109,6 +116,7 @@ Dialog {
     function applyResize() {
         if (awaitingResize || resultSummary || !controller || !dimensionsAvailable)
             return
+        if (!validTarget) return
         let targetWidth = Number(widthField.text)
         let targetHeight = Number(heightField.text)
         const minimum = percentageMode ? 0.01 : 1
@@ -146,31 +154,13 @@ Dialog {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
         }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
     }
-    background: Rectangle {
-        radius: Theme.popupRadius
-        color: Theme.raisedSurface
-        border.width: Theme.popupBorderWidth
-        border.color: Theme.borderStrong
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -3
-            z: -1
-            radius: Theme.popupRadius + 3
-            color: "transparent"
-            border.width: 3
-            border.color: Theme.elevationHalo
-        }
-    }
+    background: ElevatedSurface {}
 
     contentItem: ColumnLayout {
         id: contentLayout
@@ -185,34 +175,18 @@ Dialog {
             font.pixelSize: Theme.titleFontSize
             font.weight: Theme.emphasisFontWeight
         }
-        Text {
+        SelectionPreview {
             Layout.fillWidth: true
-            visible: !root.batch
-            readonly property int previewWidth: {
-                const w = Number(widthField.text)
-                if (!Number.isFinite(w) || w <= 0 || root.sourceWidth <= 0) return 0
-                return root.percentageMode ? Math.max(1, Math.round(root.sourceWidth * w / 100)) : Math.round(w)
-            }
-            readonly property int previewHeight: {
-                const h = Number(heightField.text)
-                if (!Number.isFinite(h) || h <= 0 || root.sourceHeight <= 0) return 0
-                return root.percentageMode ? Math.max(1, Math.round(root.sourceHeight * h / 100)) : Math.round(h)
-            }
-            text: root.sourceWidth > 0
-                  ? (root.percentageMode && previewWidth > 0 && previewHeight > 0
-                     ? qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight) + "  →  " + previewWidth + " × " + previewHeight + " px"
-                     : qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight))
-                  : qsTr("Image dimensions unavailable")
-            color: Theme.mutedInk
-            font.family: Theme.monoFont
-            font.pixelSize: Theme.metadataFontSize
+            visible: root.visible && !root.resultSummary
+            paths: root.sourcePaths
+            detail: root.sourceWidth > 0 ? root.sourceWidth + " × " + root.sourceHeight + " px" : ""
         }
 
         // Segmented unit switch: the active segment is raised and accented.
         Item {
             id: unitSwitch
             objectName: "unitSwitch"
-            implicitWidth: 196
+            Layout.fillWidth: true
             implicitHeight: 34
             visible: !root.resultSummary
             enabled: !root.awaitingResize
@@ -287,14 +261,16 @@ Dialog {
             Layout.fillWidth: true
             visible: !root.resultSummary
             enabled: !root.awaitingResize
-            columns: 2
-            columnSpacing: 14
+            columns: 3
+            columnSpacing: 8
             rowSpacing: 10
 
             Text {
                 objectName: "resizeWidthLabel"
+                Layout.row: 0
+                Layout.column: 0
                 Layout.alignment: Qt.AlignVCenter
-                text: root.percentageMode ? qsTr("Horizontal (%)") : qsTr("Width (px)")
+                text: qsTr("Width")
                 color: Theme.mutedInk
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.metadataFontSize
@@ -310,6 +286,19 @@ Dialog {
             }
             AppTextField {
                 id: widthField
+                Layout.row: 1
+                Layout.column: 0
+                rightPadding: 32
+                Accessible.name: qsTr("Width")
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.percentageMode ? "%" : "px"
+                    color: Theme.mutedInk
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                }
                 objectName: "resizeWidthField"
                 Layout.fillWidth: true
                 placeholderText: root.batch && !root.percentageMode ? qsTr("Max width") : ""
@@ -323,14 +312,29 @@ Dialog {
             }
             Text {
                 objectName: "resizeHeightLabel"
+                Layout.row: 0
+                Layout.column: 2
                 Layout.alignment: Qt.AlignVCenter
-                text: root.percentageMode ? qsTr("Vertical (%)") : qsTr("Height (px)")
+                text: qsTr("Height")
                 color: Theme.mutedInk
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.metadataFontSize
             }
             AppTextField {
                 id: heightField
+                Layout.row: 1
+                Layout.column: 2
+                rightPadding: 32
+                Accessible.name: qsTr("Height")
+                Text {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.percentageMode ? "%" : "px"
+                    color: Theme.mutedInk
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                }
                 objectName: "resizeHeightField"
                 Layout.fillWidth: true
                 placeholderText: root.batch && !root.percentageMode ? qsTr("Max height") : ""
@@ -342,25 +346,78 @@ Dialog {
                 }
                 onAccepted: root.applyResize()
             }
+            AppIconButton {
+                objectName: "keepAspectCheckBox"
+                Layout.row: 1
+                Layout.column: 1
+                checkable: true
+                checked: root.keepAspectRatio
+                iconSource: Theme.iconPrefix + (checked ? "link.svg" : "unlink.svg")
+                toolTipText: qsTr("Keep aspect ratio")
+                onToggled: {
+                    root.keepAspectRatio = checked
+                    if (checked) root.updateLinkedField(true)
+                }
+            }
         }
 
-        AppCheckBox {
-            objectName: "keepAspectCheckBox"
-            text: qsTr("Keep aspect ratio")
+        Flow {
+            Layout.fillWidth: true
+            spacing: 6
             visible: !root.resultSummary
             enabled: !root.awaitingResize
-            checked: root.keepAspectRatio
-            onToggled: {
-                root.keepAspectRatio = checked
-                if (checked) root.updateLinkedField(true)
+            Repeater {
+                model: root.batch ? ["25%", "50%", "75%"] : ["25%", "50%", "75%", "1920 px ↔", "1080 px ↕"]
+                delegate: SettingsButton {
+                    required property string modelData
+                    required property int index
+                    text: modelData
+                    implicitWidth: labelWidth.advanceWidth(text) + 18
+                    implicitHeight: 28
+                    onClicked: {
+                        root.errorText = ""
+                        root.setPercentageMode(index < 3)
+                        if (index < 3) {
+                            widthField.text = heightField.text = String([25, 50, 75][index])
+                        } else {
+                            root.keepAspectRatio = true
+                            if (index === 3) widthField.text = "1920"
+                            else heightField.text = "1080"
+                            root.updateLinkedField(index === 3)
+                        }
+                    }
+                }
+            }
+            FontMetrics { id: labelWidth; font.pixelSize: 13 }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: resizePreview.implicitHeight + 18
+            visible: !root.resultSummary
+            color: Theme.subtleSurface
+            border.color: root.validTarget && !root.errorText ? Theme.borderSubtle : Theme.danger
+            radius: 8
+            Text {
+                id: resizePreview
+                x: 10
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 20
+                text: root.errorText || (!root.validTarget
+                    ? qsTr("Enter valid dimensions.")
+                    : root.batch ? widthField.text + " × " + heightField.text + (root.percentageMode ? " %" : " px")
+                    : root.sourceWidth + " × " + root.sourceHeight + "  →  " + root.targetW + " × " + root.targetH +
+                      " px   (" + Math.round((root.targetW * root.targetH / (root.sourceWidth * root.sourceHeight) - 1) * 100) + "%)")
+                color: root.validTarget && !root.errorText ? Theme.graphiteInk : Theme.danger
+                font.family: Theme.monoFont
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
             }
         }
 
         Text {
             Layout.fillWidth: true
             visible: !root.resultSummary
-            text: root.awaitingResize ? qsTr("Processing…") : root.errorText.length > 0 ? root.errorText
-                : root.batch && !root.percentageMode && root.keepAspectRatio
+            text: root.batch && !root.percentageMode && root.keepAspectRatio
                   ? qsTr("Fit each image within these dimensions. Originals are updated in place (undoable).")
                   : qsTr("Interpolation: bicubic · Updates original in place (undoable)")
             color: root.errorText.length > 0 ? Theme.danger : Theme.mutedInk
@@ -393,6 +450,7 @@ Dialog {
             Layout.alignment: Qt.AlignRight
             Layout.topMargin: 2
             spacing: 8
+            BusyIndicator { visible: root.awaitingResize; running: visible; implicitWidth: 22; implicitHeight: 22 }
             SettingsButton {
                 id: cancelButton
                 text: root.resultSummary ? qsTr("Close") : qsTr("Cancel")
@@ -401,10 +459,10 @@ Dialog {
             }
             SettingsButton {
                 objectName: "resizeAcceptButton"
-                text: qsTr("Resize")
+                text: root.awaitingResize ? qsTr("Processing…") : qsTr("Resize")
                 primary: true
                 visible: !root.resultSummary
-                enabled: !root.awaitingResize && root.dimensionsAvailable
+                enabled: !root.awaitingResize && root.validTarget
                 onClicked: root.applyResize()
             }
         }

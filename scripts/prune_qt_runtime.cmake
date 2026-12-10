@@ -89,7 +89,6 @@ remove_qml_paths(
 remove_qml_paths(
     "QtQml/StateMachine"
     "QtQml/XmlListModel"
-    "QtQuick/Effects"
     "QtQuick/LocalStorage"
     "QtQuick/Particles"
     "QtQuick/Pdf"
@@ -103,7 +102,6 @@ remove_qml_paths(
 
 if(PACKAGE_PLATFORM STREQUAL "macos")
     remove_plugins("quick"
-        effectsplugin
         particlesplugin
         pdfquickplugin
         qmllocalstorageplugin

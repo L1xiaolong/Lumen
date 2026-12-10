@@ -4,6 +4,8 @@ import "."
 
 MenuItem {
     id: control
+    property string iconName: ""
+    property bool reserveIcon: iconName.length > 0
     property string shortcutText: ""
     property bool destructive: false
     property bool showCheckSlot: false
@@ -11,9 +13,9 @@ MenuItem {
 
     // QQuickMenu still accounts for an invisible item's implicit size when calculating its
     // content height. Conditional actions must collapse completely instead of leaving a blank row.
-    implicitHeight: visible ? 28 : 0
+    implicitHeight: visible ? 30 : 0
     implicitWidth: visible
-        ? Math.ceil(leftPadding + rightPadding + (showCheckSlot ? 18 : 0) + titleLabel.implicitWidth
+        ? Math.ceil(leftPadding + rightPadding + (reserveIcon ? 24 : 0) + (showCheckSlot ? 18 : 0) + titleLabel.implicitWidth
                     + (subMenu ? 24 : (shortcutText.length > 0 ? shortcutLabel.implicitWidth + 16 : 0)))
         : 0
     height: implicitHeight
@@ -32,8 +34,8 @@ MenuItem {
 
         Image {
             anchors.centerIn: parent
-            width: 10
-            height: 10
+            width: 12
+            height: 12
             rotation: -90
             source: Theme.iconPrefix + "chevron-down.svg"
             sourceSize: Qt.size(20, 20)
@@ -45,6 +47,14 @@ MenuItem {
     }
 
     contentItem: Item {
+        Image {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16
+            height: 16
+            sourceSize: Qt.size(32, 32)
+            source: control.iconName ? Theme.iconPrefix + control.iconName + ".svg" : ""
+            opacity: control.enabled ? 1 : 0.4
+        }
         Rectangle {
             visible: control.showCheckSlot && control.checkedMark
             x: 4
@@ -58,7 +68,7 @@ MenuItem {
         Text {
             id: titleLabel
             anchors.left: parent.left
-            anchors.leftMargin: control.showCheckSlot ? 18 : 0
+            anchors.leftMargin: (control.showCheckSlot ? 18 : 0) + (control.reserveIcon ? 24 : 0)
             anchors.right: parent.right
             anchors.rightMargin: control.subMenu ? 18 : (control.shortcutText.length > 0 ? shortcutLabel.implicitWidth + 10 : 0)
             anchors.verticalCenter: parent.verticalCenter
@@ -76,13 +86,13 @@ MenuItem {
             anchors.verticalCenter: parent.verticalCenter
             text: control.shortcutText
             color: Theme.faintInk
-            font.family: Theme.uiFont
+            font.family: Theme.monoFont
             font.pixelSize: 11
         }
     }
 
     background: Rectangle {
-        radius: 5
-        color: control.highlighted && control.enabled ? Theme.softHover : "transparent"
+        radius: 6
+        color: control.highlighted && control.enabled ? (control.destructive ? Theme.dangerSurface : Theme.softHover) : "transparent"
     }
 }

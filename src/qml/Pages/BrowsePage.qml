@@ -2092,10 +2092,15 @@ Rectangle {
         objectName: "trashConfirmationDialog"
         parent: root
         dialogTitle: qsTr("Move to Trash?")
-        confirmText: qsTr("Move")
+        iconName: "trash"
+        allowSkip: !!root.settingsController
+        confirmText: qsTranslate("ItemContextMenu", "Move to Trash")
         destructive: true
         onConfirmed: {
-            complete(root.controller.moveSelectedToTrashConfirmed())
+            const error = root.controller.moveSelectedToTrashConfirmed()
+            if (!error && skipNextTime && root.settingsController)
+                root.settingsController.confirmTrash = false
+            complete(error)
         }
     }
 
@@ -2347,6 +2352,9 @@ Rectangle {
             trashDialog.message = itemCount === 1
                     ? qsTr("The selected item will be moved to the system Trash.")
                     : qsTr("%1 selected items will be moved to the system Trash.").arg(itemCount)
+            trashDialog.previewPaths = root.controller.selectedImagePaths()
+            const size = trashDialog.previewPaths.length === 1 ? root.controller.selectedImageSize : null
+            trashDialog.previewDetail = size && size.width > 0 ? size.width + " × " + size.height + " px" : ""
             trashDialog.showConfirmation()
         }
 

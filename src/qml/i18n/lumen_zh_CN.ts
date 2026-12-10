@@ -23,6 +23,10 @@
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
+    <message>
+        <source>Don’t ask again</source>
+        <translation>不再询问</translation>
+    </message>
 </context>
 <context>
     <name>AppSettings</name>
@@ -3323,6 +3327,18 @@ Choose another folder or drop images here</source>
         <source>Interpolation: bicubic · Updates original in place (undoable)</source>
         <translation>插值算法：双三次（Bicubic）· 原地更新原文件（可撤销）</translation>
     </message>
+    <message>
+        <source>Height</source>
+        <translation>高度</translation>
+    </message>
+    <message>
+        <source>Width</source>
+        <translation>宽度</translation>
+    </message>
+    <message>
+        <source>Enter valid dimensions.</source>
+        <translation>请输入有效的尺寸。</translation>
+    </message>
 </context>
 <context>
     <name>InspectorHeader</name>
@@ -3412,6 +3428,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Add to Projects</source>
         <translation>添加到项目</translation>
+    </message>
+    <message>
+        <source>%1 items selected</source>
+        <translation>已选 %1 个项目</translation>
     </message>
 </context>
 <context>
@@ -4844,6 +4864,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Default settings restored.</source>
         <translation>已恢复默认设置。</translation>
+    </message>
+    <message>
+        <source>Record</source>
+        <translation>录制</translation>
     </message>
 </context>
 <context>

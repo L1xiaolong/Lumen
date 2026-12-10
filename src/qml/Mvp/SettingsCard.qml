@@ -20,21 +20,13 @@ Popup {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
         }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
     }
-    background: Rectangle {
-        color: Theme.sensorWhite
-        radius: Theme.popupRadius
-        border.color: Theme.borderStrong
-        border.width: Theme.popupBorderWidth
-    }
+    background: ElevatedSurface { level: 3; color: Theme.sensorWhite }
 
     property int currentSection: 0
     property var settingsController: null
@@ -119,15 +111,10 @@ Popup {
         title: entry.label
         description: entry.scope
         controlWidth: 250
-        Text {
+        ShortcutKeycaps {
             objectName: "fixedShortcutKeys-" + referenceRow.entry.id
             width: parent.width
-            text: referenceRow.entry.keys
-            horizontalAlignment: Text.AlignRight
-            wrapMode: Text.Wrap
-            color: Theme.graphiteInk
-            font.family: Theme.monoFont
-            font.pixelSize: 12
+            sequence: referenceRow.entry.keys
         }
     }
     function beginShortcut(action, returnFocus) {
@@ -195,6 +182,20 @@ Popup {
         shortcutRecorder.close()
     }
 
+    component SettingGroup: Rectangle {
+        default property alias rows: groupColumn.data
+        width: parent.width
+        height: groupColumn.implicitHeight + 2
+        radius: 10
+        color: Theme.subtleSurface
+        border.color: Theme.borderSubtle
+        data: Column {
+            id: groupColumn
+            x: 1
+            y: 1
+            width: parent.width - 2
+        }
+    }
     component BodyText: Text {
         width: parent ? parent.width : 400
         color: Theme.mutedInk
@@ -210,8 +211,8 @@ Popup {
         y: Theme.popupBorderWidth
         width: 183
         height: parent.height - 2 * Theme.popupBorderWidth
-        radius: Theme.popupRadius - Theme.popupBorderWidth
-        color: Theme.paperWhite
+        radius: 13
+        color: Theme.shellSurface
         Rectangle { anchors.right: parent.right; width: 8; height: parent.height; color: parent.color }
         Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.borderSubtle }
         Text {
@@ -219,7 +220,7 @@ Popup {
             text: qsTr("Settings")
             color: Theme.graphiteInk
             font.family: Theme.uiFont
-            font.pixelSize: Theme.titleFontSize
+            font.pixelSize: 18
             font.weight: Theme.emphasisFontWeight
         }
         Column {
@@ -233,7 +234,7 @@ Popup {
                     required property int index
                     required property var modelData
                     width: parent.width
-                    height: 36
+                    height: 34
                     topInset: 0; bottomInset: 0
                     text: modelData.label
                     Accessible.name: text
@@ -242,7 +243,14 @@ Popup {
                     focusPolicy: Qt.StrongFocus
                     onClicked: root.selectSection(index)
                     contentItem: Text {
-                        leftPadding: 10
+                        leftPadding: 34
+                        Image {
+                            x: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            source: Theme.iconPrefix + ["settings", "fullscreen", "keyboard", "histogram"][nav.index] + ".svg"
+                        }
                         rightPadding: 8
                         text: nav.text
                         elide: Text.ElideRight
@@ -253,7 +261,7 @@ Popup {
                         verticalAlignment: Text.AlignVCenter
                     }
                     background: Rectangle {
-                        radius: Theme.radius
+                        radius: 8
                         color: root.currentSection === nav.index ? Theme.explorerSelectionBg : nav.hovered ? Theme.softHover : "transparent"
                         border.width: nav.visualFocus ? 2 : 0
                         border.color: Theme.probeBlue
@@ -261,49 +269,7 @@ Popup {
                 }
             }
         }
-        Column {
-            x: 20
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 20
-            width: parent.width - 36
-            spacing: 5
-            Button {
-                id: projectLink
-                objectName: "settingsProjectLink"
-                width: parent.width
-                height: 20
-                padding: 0
-                topInset: 0; bottomInset: 0
-                text: "Lumen"
-                Accessible.name: qsTr("Open GitHub project")
-                hoverEnabled: true
-                focusPolicy: Qt.StrongFocus
-                onClicked: if (root.settingsController) root.settingsController.openRepository()
-                contentItem: Text {
-                    text: projectLink.text + " ↗"
-                    color: projectLink.hovered ? Theme.accent : Theme.mutedInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: 11
-                    font.weight: Font.Medium
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    color: projectLink.hovered ? Theme.softHover : "transparent"
-                    radius: Theme.radius
-                    border.width: projectLink.visualFocus ? 2 : 0
-                    border.color: Theme.probeBlue
-                }
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Open GitHub project")
-            }
-            Text {
-                text: qsTr("Version %1").arg(root.settingsController ? root.settingsController.applicationVersion : "")
-                color: Theme.faintInk
-                font.family: Theme.monoFont
-                font.pixelSize: 11
-            }
-        }
+
     }
     Item {
         id: header
@@ -320,7 +286,7 @@ Popup {
                 text: root.sections[root.currentSection].label
                 color: Theme.graphiteInk
                 font.family: Theme.uiFont
-                font.pixelSize: Theme.titleFontSize
+                font.pixelSize: 18
                 font.weight: Theme.emphasisFontWeight
             }
             BodyText { text: root.sections[root.currentSection].description }
@@ -338,7 +304,7 @@ Popup {
             shortcutText: "Esc"
             onClicked: root.close()
         }
-        Rectangle { x: 24; width: parent.width - 48; anchors.bottom: parent.bottom; height: 1; color: Theme.borderSubtle }
+        Rectangle { visible: pageFlickable.contentY > 0; x: 24; width: parent.width - 48; anchors.bottom: parent.bottom; height: 1; color: Theme.borderSubtle }
     }
     Flickable {
         id: pageFlickable
@@ -346,7 +312,7 @@ Popup {
         anchors.left: sidebar.right
         anchors.right: parent.right
         anchors.top: header.bottom
-        anchors.bottom: footer.top
+        anchors.bottom: parent.bottom
         contentWidth: width
         contentHeight: Math.max(height, pageLoader.y + (pageLoader.pageItem ? pageLoader.pageItem.implicitHeight : 0) + 24)
         clip: true
@@ -379,107 +345,97 @@ Popup {
             }
         }
     }
-    Rectangle {
-        id: footer
-        anchors.left: sidebar.right
-        anchors.right: parent.right
-        anchors.rightMargin: Theme.popupBorderWidth
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: Theme.popupBorderWidth
-        height: 56
-        color: "transparent"
-        Rectangle { width: parent.width; height: 1; color: Theme.borderSubtle }
-        SettingsButton {
-            objectName: "settingsCloseButton"
-            anchors.right: parent.right
-            anchors.rightMargin: 24
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("Close")
-            onClicked: root.close()
-        }
-    }
-
     Component {
         id: generalPage
         Column {
             width: pageLoader.width
             SettingsHeading { text: qsTr("Language") }
-            SettingsRow {
-                title: qsTr("Interface language")
-                SettingsComboBox {
-                    objectName: "settingsLanguage"
-                    width: parent.width
-                    model: [qsTr("Use system language"), "简体中文", "English"]
-                    currentIndex: !root.settingsController || root.settingsController.language === "system" ? 0 : root.settingsController.language === "zh_CN" ? 1 : 2
-                    onActivated: if (root.settingsController) root.settingsController.language = ["system", "zh_CN", "en"][currentIndex]
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Interface language")
+                    SettingsComboBox {
+                        objectName: "settingsLanguage"
+                        width: parent.width
+                        model: [qsTr("Use system language"), "简体中文", "English"]
+                        currentIndex: !root.settingsController || root.settingsController.language === "system" ? 0 : root.settingsController.language === "zh_CN" ? 1 : 2
+                        onActivated: if (root.settingsController) root.settingsController.language = ["system", "zh_CN", "en"][currentIndex]
+                    }
                 }
             }
             SettingsHeading { text: qsTr("Startup") }
-            SettingsRow {
-                title: qsTr("Restore the last opened folder")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsRestoreDirectory"
-                    text: qsTr("Restore the last opened folder")
-                    checked: root.settingsController ? root.settingsController.restoreLastDirectory : true
-                    onToggled: if (root.settingsController) root.settingsController.restoreLastDirectory = checked
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Restore the last opened folder")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsRestoreDirectory"
+                        text: qsTr("Restore the last opened folder")
+                        checked: root.settingsController ? root.settingsController.restoreLastDirectory : true
+                        onToggled: if (root.settingsController) root.settingsController.restoreLastDirectory = checked
+                    }
                 }
             }
             SettingsHeading { text: qsTr("File operations") }
-            SettingsRow {
-                title: qsTr("Ask before moving files to the Trash")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsConfirmTrash"
-                    text: qsTr("Ask before moving files to the Trash")
-                    checked: root.settingsController ? root.settingsController.confirmTrash : true
-                    onToggled: if (root.settingsController) root.settingsController.confirmTrash = checked
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Ask before moving files to the Trash")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsConfirmTrash"
+                        text: qsTr("Ask before moving files to the Trash")
+                        checked: root.settingsController ? root.settingsController.confirmTrash : true
+                        onToggled: if (root.settingsController) root.settingsController.confirmTrash = checked
+                    }
                 }
             }
             SettingsHeading { text: qsTr("Updates") }
-            SettingsRow {
-                title: qsTr("Automatically check for updates")
-                description: qsTr("Updating requires your confirmation.")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsAutoUpdates"
-                    text: qsTr("Automatically check for updates")
-                    checked: root.settingsController ? root.settingsController.automaticUpdateChecks : true
-                    onToggled: if (root.settingsController) root.settingsController.automaticUpdateChecks = checked
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Automatically check for updates")
+                    description: qsTr("Updating requires your confirmation.")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsAutoUpdates"
+                        text: qsTr("Automatically check for updates")
+                        checked: root.settingsController ? root.settingsController.automaticUpdateChecks : true
+                        onToggled: if (root.settingsController) root.settingsController.automaticUpdateChecks = checked
+                    }
                 }
             }
-            BodyText { text: qsTr("Installed version %1").arg(root.settingsController ? root.settingsController.applicationVersion : ""); color: Theme.graphiteInk }
-            Item { width: 1; height: 10 }
-            SettingsNotice {
-                objectName: "settingsUpdateStatus"
-                text: root.updateStatusText()
-                severity: root.settingsController && root.settingsController.updateState === "error" ? "error" : root.settingsController && ["latest", "ready", "downloaded"].indexOf(root.settingsController.updateState) >= 0 ? "success" : "info"
-            }
-            Item { width: 1; height: 10 }
-            AppProgressBar {
-                objectName: "settingsUpdateProgress"
-                width: parent.width
-                visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0
-                indeterminate: root.settingsController && (root.settingsController.updateState !== "downloading" || root.settingsController.updateDownloadProgress < 0)
-                from: 0; to: 100
-                value: root.settingsController ? Math.max(0, root.settingsController.updateDownloadProgress) : 0
-            }
-            Item { width: 1; height: 10; visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0 }
-            Flow {
-                width: parent.width
-                spacing: 8
-                SettingsButton {
-                    objectName: "checkUpdateButton"
-                    text: root.settingsController && root.settingsController.updateState === "error" ? qsTr("Try again") : qsTr("Check now")
-                    enabled: root.settingsController && ["checking", "downloading", "verifying", "ready", "installing"].indexOf(root.settingsController.updateState) < 0
-                    onClicked: root.settingsController.checkForUpdates(true)
+            Item { width: 1; height: 8 }
+            SettingGroup {
+                SettingsRow {
+                    leadingIcon: "qrc:/brand/app_icon.png"
+                    iconLabel: qsTr("Open GitHub project")
+                    onIconClicked: if (root.settingsController) root.settingsController.openRepository()
+                    title: "Lumen " + (root.settingsController ? root.settingsController.applicationVersion : "")
+                    description: root.updateStatusText()
+                    controlWidth: updateActions.implicitWidth
+                    Row {
+                        id: updateActions
+                        spacing: 6
+                        SettingsButton {
+                            objectName: "checkUpdateButton"
+                            text: root.settingsController && root.settingsController.updateState === "error" ? qsTr("Try again") : qsTr("Check now")
+                            enabled: root.settingsController && ["checking", "downloading", "verifying", "ready", "installing"].indexOf(root.settingsController.updateState) < 0
+                            onClicked: root.settingsController.checkForUpdates(true)
+                        }
+                        SettingsButton {
+                            objectName: "viewUpdateButton"
+                            visible: root.settingsController && ["available", "downloaded"].includes(root.settingsController.updateState)
+                            primary: true
+                            text: qsTr("View update")
+                            onClicked: root.updateDetailsRequested()
+                        }
+                    }
                 }
-                SettingsButton {
-                    objectName: "viewUpdateButton"
-                    visible: root.settingsController && ["available", "downloaded"].includes(root.settingsController.updateState)
-                    primary: true
-                    text: qsTr("View update")
-                    onClicked: root.updateDetailsRequested()
+                AppProgressBar {
+                    objectName: "settingsUpdateProgress"
+                    width: parent.width
+                    visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0
+                    indeterminate: root.settingsController && (root.settingsController.updateState !== "downloading" || root.settingsController.updateDownloadProgress < 0)
+                    from: 0; to: 100
+                    value: root.settingsController ? Math.max(0, root.settingsController.updateDownloadProgress) : 0
                 }
             }
             SettingsHeading { text: qsTr("Reset") }
@@ -497,102 +453,114 @@ Popup {
         Column {
             width: pageLoader.width
             SettingsHeading { text: qsTr("Appearance") }
-            SettingsRow {
-                title: qsTr("Interface theme")
-                SettingsComboBox {
-                    objectName: "settingsTheme"
-                    width: parent.width
-                    model: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
-                    currentIndex: root.settingsController ? Math.max(0, ["system", "light", "dark"].indexOf(root.settingsController.theme)) : 0
-                    onActivated: if (root.settingsController) root.settingsController.theme = ["system", "light", "dark"][currentIndex]
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Interface theme")
+                    SettingsComboBox {
+                        objectName: "settingsTheme"
+                        width: parent.width
+                        model: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
+                        currentIndex: root.settingsController ? Math.max(0, ["system", "light", "dark"].indexOf(root.settingsController.theme)) : 0
+                        onActivated: if (root.settingsController) root.settingsController.theme = ["system", "light", "dark"][currentIndex]
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Canvas background")
-                SettingsComboBox {
-                    objectName: "settingsCanvasBackground"
-                    width: parent.width
-                    model: [qsTr("Neutral gray"), qsTr("Dark gray"), qsTr("Black"), qsTr("White")]
-                    currentIndex: root.settingsController ? Math.max(0, ["neutral", "dark", "black", "white"].indexOf(root.settingsController.canvasBackground)) : 0
-                    onActivated: if (root.settingsController) root.settingsController.canvasBackground = ["neutral", "dark", "black", "white"][currentIndex]
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Canvas background")
+                    SettingsComboBox {
+                        objectName: "settingsCanvasBackground"
+                        width: parent.width
+                        model: [qsTr("Neutral gray"), qsTr("Dark gray"), qsTr("Black"), qsTr("White")]
+                        currentIndex: root.settingsController ? Math.max(0, ["neutral", "dark", "black", "white"].indexOf(root.settingsController.canvasBackground)) : 0
+                        onActivated: if (root.settingsController) root.settingsController.canvasBackground = ["neutral", "dark", "black", "white"][currentIndex]
+                    }
                 }
             }
             SettingsHeading { text: qsTr("Color management") }
-            SettingsRow {
-                title: qsTr("Display color space")
-                description: qsTr("Currently active: %1").arg(root.settingsController ? root.settingsController.resolvedDisplayColorSpace : "sRGB")
-                SettingsComboBox {
-                    objectName: "settingsDisplayColorSpace"
-                    width: parent.width
-                    model: [qsTr("Auto (follow display)"), "sRGB", "Display P3", "Adobe RGB (1998)", "BT.2020"]
-                    currentIndex: root.settingsController ? Math.max(0, ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"].indexOf(root.settingsController.displayColorSpace)) : 0
-                    onActivated: if (root.settingsController) root.settingsController.displayColorSpace = ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"][currentIndex]
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Display color space")
+                    description: qsTr("Currently active: %1").arg(root.settingsController ? root.settingsController.resolvedDisplayColorSpace : "sRGB")
+                    SettingsComboBox {
+                        objectName: "settingsDisplayColorSpace"
+                        width: parent.width
+                        model: [qsTr("Auto (follow display)"), "sRGB", "Display P3", "Adobe RGB (1998)", "BT.2020"]
+                        currentIndex: root.settingsController ? Math.max(0, ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"].indexOf(root.settingsController.displayColorSpace)) : 0
+                        onActivated: if (root.settingsController) root.settingsController.displayColorSpace = ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"][currentIndex]
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Apply embedded ICC color profiles")
-                description: root.settingsController && !root.settingsController.colorManagementAvailable ? qsTr("Color profile conversion is unavailable in this build.") : ""
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsApplyColorProfiles"
-                    text: qsTr("Apply embedded ICC color profiles")
-                    enabled: root.settingsController && root.settingsController.colorManagementAvailable
-                    checked: root.settingsController ? root.settingsController.applyEmbeddedColorProfiles : true
-                    onToggled: if (root.settingsController) root.settingsController.applyEmbeddedColorProfiles = checked
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Apply embedded ICC color profiles")
+                    description: root.settingsController && !root.settingsController.colorManagementAvailable ? qsTr("Color profile conversion is unavailable in this build.") : ""
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsApplyColorProfiles"
+                        text: qsTr("Apply embedded ICC color profiles")
+                        enabled: root.settingsController && root.settingsController.colorManagementAvailable
+                        checked: root.settingsController ? root.settingsController.applyEmbeddedColorProfiles : true
+                        onToggled: if (root.settingsController) root.settingsController.applyEmbeddedColorProfiles = checked
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Preserve high bit depth when available")
-                description: qsTr("Keep 16-bit and floating-point samples instead of using an 8-bit display buffer.")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsPreserveHighBitDepth"
-                    text: qsTr("Preserve high bit depth when available")
-                    checked: root.settingsController ? root.settingsController.preserveHighBitDepth : true
-                    onToggled: if (root.settingsController) root.settingsController.preserveHighBitDepth = checked
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Preserve high bit depth when available")
+                    description: qsTr("Keep 16-bit and floating-point samples instead of using an 8-bit display buffer.")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsPreserveHighBitDepth"
+                        text: qsTr("Preserve high bit depth when available")
+                        checked: root.settingsController ? root.settingsController.preserveHighBitDepth : true
+                        onToggled: if (root.settingsController) root.settingsController.preserveHighBitDepth = checked
+                    }
                 }
             }
             SettingsHeading { text: qsTr("Image presentation") }
-            SettingsRow {
-                title: qsTr("Thumbnail presentation")
-                controlWidth: 210
-                SettingsComboBox {
-                    objectName: "settingsThumbnailPresentation"
-                    width: parent.width
-                    Accessible.name: qsTr("Thumbnail presentation")
-                    model: [qsTr("Complete image"), qsTr("Fill preview frame")]
-                    currentIndex: root.settingsController && root.settingsController.thumbnailPresentation === "fill" ? 1 : 0
-                    onActivated: if (root.settingsController) root.settingsController.thumbnailPresentation = currentIndex === 1 ? "fill" : "fit"
+            SettingGroup {
+                SettingsRow {
+                    title: qsTr("Thumbnail presentation")
+                    controlWidth: 210
+                    SettingsComboBox {
+                        objectName: "settingsThumbnailPresentation"
+                        width: parent.width
+                        Accessible.name: qsTr("Thumbnail presentation")
+                        model: [qsTr("Complete image"), qsTr("Fill preview frame")]
+                        currentIndex: root.settingsController && root.settingsController.thumbnailPresentation === "fill" ? 1 : 0
+                        onActivated: if (root.settingsController) root.settingsController.thumbnailPresentation = currentIndex === 1 ? "fill" : "fit"
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Show thumbnail format badges")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsShowThumbnailFormatBadges"
-                    text: qsTr("Show thumbnail format badges")
-                    checked: root.settingsController ? root.settingsController.showThumbnailFormatBadges : true
-                    onToggled: if (root.settingsController) root.settingsController.showThumbnailFormatBadges = checked
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Show thumbnail format badges")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsShowThumbnailFormatBadges"
+                        text: qsTr("Show thumbnail format badges")
+                        checked: root.settingsController ? root.settingsController.showThumbnailFormatBadges : true
+                        onToggled: if (root.settingsController) root.settingsController.showThumbnailFormatBadges = checked
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Honor EXIF orientation")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsHonorExifOrientation"
-                    text: qsTr("Honor EXIF orientation")
-                    checked: root.settingsController ? root.settingsController.honorExifOrientation : true
-                    onToggled: if (root.settingsController) root.settingsController.honorExifOrientation = checked
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Honor EXIF orientation")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsHonorExifOrientation"
+                        text: qsTr("Honor EXIF orientation")
+                        checked: root.settingsController ? root.settingsController.honorExifOrientation : true
+                        onToggled: if (root.settingsController) root.settingsController.honorExifOrientation = checked
+                    }
                 }
-            }
-            SettingsRow {
-                title: qsTr("Smooth display")
-                controlWidth: 40
-                SettingsToggle {
-                    objectName: "settingsSmoothDisplay"
-                    text: qsTr("Smooth display")
-                    checked: root.settingsController ? root.settingsController.smoothDisplay : true
-                    onToggled: if (root.settingsController) root.settingsController.smoothDisplay = checked
+                Rectangle { x: 14; width: parent.width - 28; height: 1; color: Theme.borderSubtle }
+                SettingsRow {
+                    title: qsTr("Smooth display")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsSmoothDisplay"
+                        text: qsTr("Smooth display")
+                        checked: root.settingsController ? root.settingsController.smoothDisplay : true
+                        onToggled: if (root.settingsController) root.settingsController.smoothDisplay = checked
+                    }
                 }
             }
             Item { width: 1; height: 16 }
@@ -627,26 +595,10 @@ Popup {
                     Row {
                         width: parent.width
                         spacing: 8
-                        Rectangle {
+                        ShortcutKeycaps {
                             width: parent.width - editButton.width - (resetButton.visible ? resetButton.width + 8 : 0) - 8
-                            height: 32
-                            radius: Theme.radius
-                            color: Theme.paperWhite
-                            border.color: Theme.opticalGray
-                            clip: true
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                text: shortcutRow.modelData.nativeSequence
-                                color: Theme.graphiteInk
-                                font.family: Theme.monoFont
-                                font.pixelSize: 12
-                            }
+                            anchors.verticalCenter: parent.verticalCenter
+                            sequence: shortcutRow.modelData.nativeSequence
                         }
                         SettingsButton {
                             id: resetButton
@@ -664,7 +616,7 @@ Popup {
                         SettingsButton {
                             id: editButton
                             objectName: "editShortcut-" + shortcutRow.modelData.id
-                            text: qsTr("Change")
+                            text: qsTr("Record")
                             Accessible.name: qsTr("Change shortcut: %1").arg(shortcutRow.title)
                             onClicked: root.beginShortcut(shortcutRow.modelData.id, editButton)
                         }
@@ -739,7 +691,7 @@ Popup {
         contentItem: Column {
             id: recorderContent
             spacing: 14
-            Text { width: parent.width; text: root.shortcutLabel(root.recordingAction); color: Theme.graphiteInk; font.family: Theme.uiFont; font.pixelSize: Theme.titleFontSize; font.weight: Theme.emphasisFontWeight; wrapMode: Text.Wrap }
+            Text { width: parent.width; text: root.shortcutLabel(root.recordingAction); color: Theme.graphiteInk; font.family: Theme.uiFont; font.pixelSize: 18; font.weight: Theme.emphasisFontWeight; wrapMode: Text.Wrap }
             BodyText { text: qsTr("Press the keys you want to use, then click Save. Esc cancels.") }
             Rectangle {
                 id: captureArea

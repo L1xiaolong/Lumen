@@ -20,22 +20,7 @@ Dialog {
     closePolicy: Popup.CloseOnEscape
     // Keep the underlying image un-dimmed so real-time white balance / gamma edits stay accurate.
     Overlay.modal: Rectangle { color: "transparent" }
-    background: Rectangle {
-        color: Theme.paperWhite
-        radius: Theme.popupRadius
-        border.color: Theme.borderStrong
-        border.width: Theme.popupBorderWidth
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -3
-            z: -1
-            radius: Theme.popupRadius + 3
-            color: "transparent"
-            border.width: 3
-            border.color: Theme.elevationHalo
-        }
-    }
+    background: ElevatedSurface {}
     function openForPath(path) {
         content.finishEditing()
         if (controller) controller.loadPath(path)

@@ -28,31 +28,13 @@ Dialog {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
         }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
     }
-    background: Rectangle {
-        radius: Theme.radiusXl
-        color: Theme.raisedSurface
-        border.width: Theme.popupBorderWidth
-        border.color: Theme.borderStrong
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -3
-            z: -1
-            radius: Theme.radiusXl + 3
-            color: "transparent"
-            border.width: 3
-            border.color: Theme.elevationHalo
-        }
-    }
+    background: ElevatedSurface {}
 
     contentItem: Item {
         implicitWidth: 312

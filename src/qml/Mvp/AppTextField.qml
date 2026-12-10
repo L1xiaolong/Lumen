@@ -10,7 +10,7 @@ TextField {
 
     selectByMouse: true
     hoverEnabled: true
-    implicitHeight: 34
+    implicitHeight: 32
     leftPadding: 10
     rightPadding: 10
     opacity: enabled ? 1 : Theme.disabledOpacity
@@ -25,7 +25,16 @@ TextField {
     background: Rectangle {
         radius: Theme.radiusMd
         color: Theme.searchFieldSurface
-        border.width: (root.activeFocus || root.invalid) ? 2 : 1
+        border.width: 1
+        Rectangle {
+            visible: root.activeFocus
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: parent.radius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Qt.alpha(root.invalid ? Theme.danger : Theme.accent, 0.20)
+        }
         border.color: root.invalid ? Theme.danger
                     : root.activeFocus ? Theme.searchFieldFocusBorder
                     : root.hovered ? Theme.searchFieldHoverBorder : Theme.searchFieldBorder

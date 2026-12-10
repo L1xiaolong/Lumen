@@ -6,6 +6,9 @@ AppTextField 1.0 AppTextField.qml
 AppCheckBox 1.0 AppCheckBox.qml
 AppScrollBar 1.0 AppScrollBar.qml
 AppProgressBar 1.0 AppProgressBar.qml
+ElevatedSurface 1.0 ElevatedSurface.qml
+SelectionPreview 1.0 SelectionPreview.qml
+ShortcutKeycaps 1.0 ShortcutKeycaps.qml
 AppConfirmDialog 1.0 AppConfirmDialog.qml
 AboutDialog 1.0 AboutDialog.qml
 AppBrandMenu 1.0 AppBrandMenu.qml

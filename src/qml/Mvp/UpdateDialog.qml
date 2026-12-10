@@ -52,32 +52,14 @@ Dialog {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
         }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
     }
 
-    background: Rectangle {
-        radius: 14
-        color: Theme.raisedSurface
-        border.color: Theme.borderSubtle
-        border.width: 1
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -4
-            z: -1
-            radius: 18
-            color: "transparent"
-            border.width: 4
-            border.color: Theme.elevationHalo
-        }
-    }
+    background: ElevatedSurface {}
 
     contentItem: ColumnLayout {
         id: layout

@@ -12,14 +12,17 @@ AppMenu {
     enabled: controller.canTransform
 
     AppMenuItem {
+        iconName: "rotate-ccw-square"
         text: qsTr("Rotate 90° counterclockwise")
         onTriggered: root.controller.rotateSelectedCounterClockwise()
     }
     AppMenuItem {
+        iconName: "rotate-cw-square"
         text: qsTr("Rotate 90° clockwise")
         onTriggered: root.controller.rotateSelectedClockwise()
     }
     AppMenuItem {
+        iconName: "fit"
         text: root.multipleSelected ? qsTr("Resize images…") : qsTr("Resize image…")
         onTriggered: root.resizeRequested()
     }

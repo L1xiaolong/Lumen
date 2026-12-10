@@ -15,8 +15,8 @@ MenuSeparator {
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             height: 1
             color: Theme.borderSubtle
