@@ -178,7 +178,7 @@ Rectangle {
         }
     }
 
-        height: root.unifiedHeaderMode ? 42 : 36
+        height: root.unifiedHeaderMode ? Theme.toolbarHeight : 38
         color: root.multiplePanes ? (root.active ? Theme.canvasSurface : Theme.subtleSurface) : Theme.canvasSurface
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
 
@@ -251,8 +251,8 @@ Rectangle {
             Button {
                 id: paneCollapsedBrandButton
                 objectName: "paneBrandButton"
-                height: 26
-                width: paneBrandRow.implicitWidth + 10
+                height: 30
+                width: paneBrandRow.implicitWidth + 12
                 padding: 0
                 hoverEnabled: true
                 focusPolicy: Qt.StrongFocus
@@ -288,20 +288,20 @@ Rectangle {
                         spacing: 4
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 15
-                            height: 15
+                            width: 18
+                            height: 18
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(30, 30)
+                            sourceSize: Qt.size(36, 36)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
                         }
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 9
-                            height: 9
+                            width: 10
+                            height: 10
                             source: root.iconPrefix + "chevron-down.svg"
-                            sourceSize: Qt.size(18, 18)
+                            sourceSize: Qt.size(20, 20)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -313,8 +313,8 @@ Rectangle {
 
             AppIconButton {
                 objectName: "navigatorToggleButton"
-                controlSize: 26
-                renderedIconSize: 15
+                controlSize: 30
+                renderedIconSize: 16
                 iconSource: root.iconPrefix + "sidebar.svg"
                 toolTipText: qsTranslate("TopToolbar.ui", "Show sidebar")
                 shortcutText: root.navigatorShortcutText
@@ -322,8 +322,8 @@ Rectangle {
             }
             AppIconButton {
                 objectName: "openFolderButton"
-                controlSize: 26
-                renderedIconSize: 15
+                controlSize: 30
+                renderedIconSize: 16
                 iconSource: root.iconPrefix + "folder-open.svg"
                 toolTipText: qsTranslate("TopToolbar.ui", "Open folder")
                 shortcutText: root.openFolderShortcutText
@@ -331,8 +331,8 @@ Rectangle {
             }
             AppIconButton {
                 objectName: "folderCompareButton"
-                controlSize: 26
-                renderedIconSize: 15
+                controlSize: 30
+                renderedIconSize: 16
                 iconSource: root.iconPrefix + "folder-pane-plus.svg"
                 toolTipText: qsTranslate("TopToolbar.ui", "Add browser pane for cross-folder comparison")
                 onClicked: root.addPaneRequested()
@@ -340,7 +340,7 @@ Rectangle {
             Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 16
+                height: 18
                 color: Theme.borderSubtle
             }
         }
@@ -384,10 +384,10 @@ Rectangle {
 
             AppIconButton {
                 objectName: "paneBackButton-" + root.paneIndex
-                width: 26
-                height: 26
-                controlSize: 26
-                renderedIconSize: 15
+                width: 30
+                height: 30
+                controlSize: 30
+                renderedIconSize: 16
                 enabled: root.controller.canGoBack
                 iconSource: root.iconPrefix + "back.svg"
                 toolTipText: qsTranslate("BrowserPane", "Back")
@@ -398,10 +398,10 @@ Rectangle {
             }
             AppIconButton {
                 objectName: "paneForwardButton-" + root.paneIndex
-                width: 26
-                height: 26
-                controlSize: 26
-                renderedIconSize: 15
+                width: 30
+                height: 30
+                controlSize: 30
+                renderedIconSize: 16
                 enabled: root.controller.canGoForward
                 iconSource: root.iconPrefix + "forward.svg"
                 toolTipText: qsTranslate("BrowserPane", "Forward")
@@ -412,10 +412,10 @@ Rectangle {
             }
             AppIconButton {
                 objectName: "paneUpButton-" + root.paneIndex
-                width: 26
-                height: 26
-                controlSize: 26
-                renderedIconSize: 15
+                width: 30
+                height: 30
+                controlSize: 30
+                renderedIconSize: 16
                 enabled: root.controller.canGoUp
                 iconSource: root.iconPrefix + "up.svg"
                 toolTipText: qsTranslate("BrowserPane", "Parent folder")
@@ -443,7 +443,7 @@ Rectangle {
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: (searchTriggerButton.visible || formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 10
             anchors.verticalCenter: parent.verticalCenter
-            height: 26
+            height: 30
             radius: 6
             color: showTextInput ? Theme.searchFieldSurface
                  : (!root.multiplePanes && !locationHover.hovered && !locationPopup.opened)
@@ -506,8 +506,8 @@ Rectangle {
                                 id: crumbPill
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: crumbLabel.implicitWidth + 10
-                                height: 22
-                                radius: 4
+                                height: 24
+                                radius: 5
                                 color: crumbMouse.pressed ? Theme.pressedSurface
                                      : crumbMouse.containsMouse ? Theme.softHover : "transparent"
 
@@ -519,7 +519,7 @@ Rectangle {
                                            ? (root.multiplePanes && !root.active ? Theme.mutedInk : Theme.graphiteInk)
                                            : Theme.mutedInk
                                     font.family: Theme.uiFont
-                                    font.pixelSize: crumbDelegate.isLast && root.unifiedHeaderMode ? 13 : 12
+                                    font.pixelSize: root.unifiedHeaderMode ? 13 : 12
                                     font.weight: crumbDelegate.isLast ? Font.DemiBold : Font.Normal
                                 }
 
@@ -553,8 +553,8 @@ Rectangle {
                                           root.controller.currentSubfolders.length > 0)
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 18
-                                height: 22
-                                radius: 4
+                                height: 24
+                                radius: 5
                                 color: chevronMouse.pressed ? Theme.pressedSurface
                                      : chevronMouse.containsMouse ? Theme.softHover : "transparent"
 
@@ -563,7 +563,7 @@ Rectangle {
                                     text: "›"
                                     color: chevronMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
                                     font.family: Theme.uiFont
-                                    font.pixelSize: 12
+                                    font.pixelSize: 13
                                 }
 
                                 MouseArea {
@@ -585,7 +585,7 @@ Rectangle {
                         text: qsTr("%1 items").arg(root.folderImageCount)
                         color: Theme.faintInk
                         font.family: Theme.uiFont
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                     }
                 }
             }
@@ -647,10 +647,10 @@ Rectangle {
                 objectName: "paneLocationDropButton-" + root.paneIndex
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: 25
-                height: 26
-                controlSize: 25
-                renderedIconSize: 14
+                width: 28
+                height: 30
+                controlSize: 28
+                renderedIconSize: 15
                 visible: locationFrame.showTextInput && root.controller.recentLocations.length > 0
                 enabled: root.controller.recentLocations.length > 0
                 checked: locationPopup.opened
@@ -1029,9 +1029,9 @@ Rectangle {
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: (formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 8
             anchors.verticalCenter: parent.verticalCenter
-            width: chipMode ? Math.min(156, searchChipRow.implicitWidth + 14) : 26
-            height: 26
-            radius: 6
+            width: chipMode ? Math.min(168, searchChipRow.implicitWidth + 16) : 30
+            height: 30
+            radius: 7
             color: (chipMode || searchPopup.visible)
                    ? (searchTriggerMouse.containsMouse ? Theme.accentHoverSurface : Theme.accentSurface)
                    : (searchTriggerMouse.pressed ? Theme.pressedSurface
@@ -1073,10 +1073,10 @@ Rectangle {
 
                 Image {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 14
-                    height: 14
+                    width: 16
+                    height: 16
                     source: root.iconPrefix + "search.svg"
-                    sourceSize: Qt.size(28, 28)
+                    sourceSize: Qt.size(32, 32)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -1085,12 +1085,12 @@ Rectangle {
                 Text {
                     visible: searchTriggerButton.chipMode
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, 92)
+                    width: Math.min(implicitWidth, 96)
                     text: root.controller.filterText
                     elide: Text.ElideRight
                     color: Theme.accent
                     font.family: Theme.uiFont
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     font.weight: Theme.emphasisFontWeight
                 }
 
@@ -1142,9 +1142,9 @@ Rectangle {
             anchors.rightMargin: unifiedControlsRow.visible ? 8
                                : (selectionCount.visible || closeButton.visible) ? 6 : 8
             anchors.verticalCenter: parent.verticalCenter
-            width: filterTriggerRow.implicitWidth + (isFiltered ? 10 : 14)
-            height: 26
-            radius: 6
+            width: filterTriggerRow.implicitWidth + (isFiltered ? 12 : 16)
+            height: 28
+            radius: 7
             color: isFiltered ? Theme.accentSurface
                  : (filterBtnMouse.containsMouse || formatFilterPopup.visible ? Theme.softHover : "transparent")
             border.width: 1
@@ -1165,17 +1165,17 @@ Rectangle {
                           : qsTr("Filter")
                     color: formatFilterBar.isFiltered ? Theme.accent : Theme.mutedInk
                     font.family: Theme.uiFont
-                    font.pixelSize: 11
+                    font.pixelSize: 12
                     font.weight: formatFilterBar.isFiltered ? Theme.emphasisFontWeight : Font.Normal
                 }
 
                 Image {
                     visible: !formatFilterBar.isFiltered
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 10
-                    height: 10
+                    width: 11
+                    height: 11
                     source: root.iconPrefix + "chevron-down.svg"
-                    sourceSize: Qt.size(20, 20)
+                    sourceSize: Qt.size(22, 22)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -1356,8 +1356,10 @@ Rectangle {
             anchors.right: parent.right
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
-            width: 26
-            height: 26
+            width: 28
+            height: 28
+            controlSize: 28
+            renderedIconSize: 15
             iconSource: root.iconPrefix + "close.svg"
             toolTipText: qsTranslate("BrowserPane", "Close browser pane")
             onClicked: root.workspaceController.closePane(root.paneIndex)

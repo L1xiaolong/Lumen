@@ -37,14 +37,14 @@ Row {
     property alias inspectorControl: inspectorToggleButton
     property alias compareControl: galleryCompareButton
 
-    spacing: 5
-    height: 26
+    spacing: 6
+    height: 30
 
     Rectangle {
         visible: root.showLeadingDivider
         anchors.verticalCenter: parent.verticalCenter
         width: 1
-        height: 16
+        height: 18
         color: Theme.borderSubtle
     }
 
@@ -52,8 +52,8 @@ Row {
         id: viewModeSegmented
         anchors.verticalCenter: parent.verticalCenter
         width: viewModeRow.implicitWidth + 4
-        height: 26
-        radius: 7
+        height: 30
+        radius: 8
         color: Theme.softHover
         border.width: 1
         border.color: Theme.borderSubtle
@@ -67,7 +67,7 @@ Row {
             y: 2
             width: targetButton.width
             height: parent.height - 4
-            radius: 5
+            radius: 6
             color: Theme.raisedSurface
             border.width: 1
             border.color: Theme.borderSubtle
@@ -84,8 +84,8 @@ Row {
             AppIconButton {
                 id: gridModeButton
                 objectName: "gridModeButton"
-                controlSize: 22
-                renderedIconSize: 14
+                controlSize: 26
+                renderedIconSize: 16
                 suppressCheckedBackground: true
                 toggleSemantic: true
                 activeState: root.displayMode === 0
@@ -99,8 +99,8 @@ Row {
             AppIconButton {
                 id: listModeButton
                 objectName: "listModeButton"
-                controlSize: 22
-                renderedIconSize: 14
+                controlSize: 26
+                renderedIconSize: 16
                 suppressCheckedBackground: true
                 toggleSemantic: true
                 activeState: root.displayMode === 1
@@ -113,8 +113,8 @@ Row {
                 id: galleryModeButton
                 objectName: "galleryModeButton"
                 visible: root.galleryEnabled
-                controlSize: 22
-                renderedIconSize: 14
+                controlSize: 26
+                renderedIconSize: 16
                 suppressCheckedBackground: true
                 toggleSemantic: true
                 activeState: root.displayMode === 2
@@ -130,8 +130,8 @@ Row {
         id: sortButton
         objectName: "sortButton"
         anchors.verticalCenter: parent.verticalCenter
-        controlSize: 26
-        renderedIconSize: 15
+        controlSize: 30
+        renderedIconSize: 16
         enabled: root.activePaneAvailable && root.activeDirectoryAvailable
         iconSource: root.iconPrefix + "sort.svg"
         toolTipText: [qsTranslate("TopToolbar.ui", "Sort by name"),
@@ -143,15 +143,15 @@ Row {
 
     Item {
         anchors.verticalCenter: parent.verticalCenter
-        width: 26
-        height: 26
+        width: 30
+        height: 30
 
         AppIconButton {
             id: inspectorToggleButton
             objectName: "inspectorToggleButton"
             anchors.fill: parent
-            controlSize: 26
-            renderedIconSize: 15
+            controlSize: 30
+            renderedIconSize: 16
             toggleSemantic: true
             activeState: root.inspectorVisible
             enabled: root.activePaneAvailable && root.activeDirectoryAvailable
@@ -180,15 +180,15 @@ Row {
         objectName: root.compareObjectName
         visible: root.displayMode === 2 && root.compareEnabled
         anchors.verticalCenter: parent.verticalCenter
-        height: 26
-        width: galleryCompareBtnRow.implicitWidth + 16
+        height: 30
+        width: galleryCompareBtnRow.implicitWidth + 18
         padding: 0
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
         Accessible.name: qsTranslate("TopToolbar.ui", "Compare (%1)").arg(root.compareSelectionCount)
         onClicked: root.compareRequested()
         background: Rectangle {
-            radius: 6
+            radius: 7
             color: galleryCompareButton.down ? Theme.primaryButtonPressed
                  : galleryCompareButton.hovered ? Theme.primaryButtonHover : Theme.primaryButton
             Rectangle {
@@ -208,10 +208,10 @@ Row {
                 spacing: 4
                 Image {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 13
-                    height: 13
+                    width: 14
+                    height: 14
                     source: "qrc:/icons/ui-dark/compare.svg"
-                    sourceSize: Qt.size(26, 26)
+                    sourceSize: Qt.size(28, 28)
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -229,13 +229,13 @@ Row {
     Item {
         visible: root.showTrailingDivider
         anchors.verticalCenter: parent.verticalCenter
-        width: 7
-        height: 16
+        width: 8
+        height: 18
         Rectangle {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             width: 1
-            height: 16
+            height: 18
             color: Theme.borderSubtle
         }
     }

@@ -12,8 +12,8 @@ Rectangle {
     height: Theme.toolbarHeight
     color: Theme.shellSurface
 
-    readonly property int toolbarButtonSize: 26
-    readonly property int toolbarIconSize: 15
+    readonly property int toolbarButtonSize: 30
+    readonly property int toolbarIconSize: 16
 
     property var settingsController: null
     property string iconPrefix: Theme.iconPrefix
@@ -75,7 +75,7 @@ Rectangle {
             objectName: "topToolbarBrandButton"
             visible: !root.navigatorVisible
             Layout.preferredHeight: root.toolbarButtonSize
-            Layout.preferredWidth: collapsedBrandRow.implicitWidth + 10
+            Layout.preferredWidth: collapsedBrandRow.implicitWidth + 12
             padding: 0
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
@@ -111,12 +111,12 @@ Rectangle {
                     spacing: 4
                     Item {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 15
-                        height: 15
+                        width: 18
+                        height: 18
                         Image {
                             anchors.fill: parent
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(30, 30)
+                            sourceSize: Qt.size(36, 36)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -135,10 +135,10 @@ Rectangle {
                     }
                     Image {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 9
-                        height: 9
+                        width: 10
+                        height: 10
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(18, 18)
+                        sourceSize: Qt.size(20, 20)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -209,7 +209,7 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         color: Theme.faintInk
         font.family: Theme.uiFont
-        font.pixelSize: Theme.captionFontSize
+        font.pixelSize: 13
         font.weight: Font.Medium
     }
 

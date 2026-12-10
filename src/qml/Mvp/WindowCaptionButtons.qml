@@ -8,7 +8,7 @@ Row {
     property bool maximized: false
     property bool forceDark: false
     readonly property string effectiveIconPrefix: forceDark ? "qrc:/icons/ui-dark/" : Theme.iconPrefix
-    height: 40
+    height: 44
     width: 138
     Repeater {
         model: 3
@@ -43,9 +43,9 @@ Row {
                 Image {
                     objectName: "windowCaptionGlyph"
                     anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    sourceSize: Qt.size(28, 28)
+                    width: 15
+                    height: 15
+                    sourceSize: Qt.size(30, 30)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true

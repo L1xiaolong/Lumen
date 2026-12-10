@@ -257,7 +257,7 @@ Item {
             Button {
                 id: backButton
                 objectName: "compareBackButton"
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 30
                 Layout.preferredWidth: backRow.implicitWidth + 16
                 padding: 0
                 hoverEnabled: true
@@ -279,10 +279,10 @@ Item {
                         spacing: 5
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 15
-                            height: 15
+                            width: 16
+                            height: 16
                             source: root.studioIconPrefix + "back.svg"
-                            sourceSize: Qt.size(30, 30)
+                            sourceSize: Qt.size(32, 32)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -346,9 +346,9 @@ Item {
             spacing: 6
 
             Rectangle {
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 30
                 Layout.preferredWidth: modeSegRow.implicitWidth + 4
-                radius: 7
+                radius: 8
                 color: "#1D1D23"
                 border.width: 1
                 border.color: "#2B2B34"
@@ -361,7 +361,7 @@ Item {
                     Button {
                         id: sideBySideBtn
                         readonly property bool active: root.controller.presentationMode === 0
-                        height: 24
+                        height: 26
                         width: sbsRow.implicitWidth + 14
                         padding: 0
                         hoverEnabled: true
@@ -387,9 +387,9 @@ Item {
                                 spacing: 5
                                 Image {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 14; height: 14
+                                    width: 15; height: 15
                                     source: root.studioIconPrefix + "side-by-side.svg"
-                                    sourceSize: Qt.size(28, 28)
+                                    sourceSize: Qt.size(30, 30)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -407,7 +407,7 @@ Item {
                     Button {
                         id: splitModeBtn
                         readonly property bool active: root.controller.presentationMode === 1
-                        height: 24
+                        height: 26
                         width: splitRow.implicitWidth + 14
                         padding: 0
                         enabled: root.paths.length === 2
@@ -434,9 +434,9 @@ Item {
                                 spacing: 5
                                 Image {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 14; height: 14
+                                    width: 15; height: 15
                                     source: root.studioIconPrefix + "split-vertical.svg"
-                                    sourceSize: Qt.size(28, 28)
+                                    sourceSize: Qt.size(30, 30)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -454,7 +454,7 @@ Item {
                     Button {
                         id: holdCandidateBtn
                         readonly property bool active: root.controller.holdCandidate
-                        height: 24
+                        height: 26
                         width: holdRow.implicitWidth + 14
                         padding: 0
                         enabled: root.paths.length === 2 && root.controller.presentationMode === 0
@@ -483,9 +483,9 @@ Item {
                                 spacing: 5
                                 Image {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 14; height: 14
+                                    width: 15; height: 15
                                     source: root.studioIconPrefix + "cover.svg"
-                                    sourceSize: Qt.size(28, 28)
+                                    sourceSize: Qt.size(30, 30)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -504,13 +504,13 @@ Item {
 
             Rectangle {
                 implicitWidth: 1
-                implicitHeight: 16
+                implicitHeight: 18
                 color: Theme.studioDivider
             }
 
             AppIconButton {
-                controlSize: 28
-                renderedIconSize: 15
+                controlSize: 30
+                renderedIconSize: 16
                 forceDark: true
                 iconSource: root.studioIconPrefix + "fit.svg"
                 toolTipText: qsTr("Fit all images")
@@ -518,8 +518,8 @@ Item {
                 onClicked: root.controller.fitAll()
             }
             AppIconButton {
-                controlSize: 28
-                renderedIconSize: 15
+                controlSize: 30
+                renderedIconSize: 16
                 forceDark: true
                 iconSource: root.studioIconPrefix + "actual-size.svg"
                 toolTipText: qsTr("100% (1:1)")
@@ -531,7 +531,7 @@ Item {
                 id: syncButton
                 objectName: "compareSynchronizedButton"
                 readonly property bool active: root.controller.synchronized
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 30
                 Layout.preferredWidth: syncRow.implicitWidth + 14
                 padding: 0
                 hoverEnabled: true
@@ -558,9 +558,9 @@ Item {
                         spacing: 5
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 14; height: 14
+                            width: 15; height: 15
                             source: root.studioIconPrefix + "sync.svg"
-                            sourceSize: Qt.size(28, 28)
+                            sourceSize: Qt.size(30, 30)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -586,7 +586,7 @@ Item {
             Button {
                 id: hudMenuButton
                 objectName: "compareHudMenuButton"
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 30
                 Layout.preferredWidth: hudBtnRow.implicitWidth + 16
                 padding: 0
                 hoverEnabled: true
@@ -615,9 +615,9 @@ Item {
                         spacing: 5
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 14; height: 14
+                            width: 15; height: 15
                             source: root.studioIconPrefix + "histogram.svg"
-                            sourceSize: Qt.size(28, 28)
+                            sourceSize: Qt.size(30, 30)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter

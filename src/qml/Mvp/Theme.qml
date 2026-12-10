@@ -134,7 +134,7 @@ QtObject {
     readonly property int space4: 16
     readonly property int space5: 20
     readonly property int space6: 24
-    readonly property int toolbarHeight: 38
+    readonly property int toolbarHeight: 44
     readonly property int sidebarWidth: 208
     readonly property int radiusSm: 4
     readonly property int radiusMd: 6
