@@ -43,9 +43,9 @@ Row {
                 Image {
                     objectName: "windowCaptionGlyph"
                     anchors.centerIn: parent
-                    width: 16
-                    height: 16
-                    sourceSize: Qt.size(32, 32)
+                    width: 14
+                    height: 14
+                    sourceSize: Qt.size(28, 28)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
