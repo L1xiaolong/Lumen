@@ -21,6 +21,7 @@ Rectangle {
     readonly property bool hasItem: !!controller && controller.path.length > 0
     readonly property bool blockingPopupVisible: presetNameDialog.visible || deletePresetDialog.visible
     readonly property bool inputFocused: ownsFocus(root.Window.window ? root.Window.window.activeFocusItem : null)
+    readonly property bool demosaicEnabled: Boolean(value("demosaic", false))
     signal closeRequested()
     signal headerDragStarted(point position)
     signal headerDragMoved(point position)
@@ -310,7 +311,16 @@ RawParameterRow { label: qsTr("CFA sampling"); separator: true
     editor: RawParameterComboBox { objectName: "rawField-bayerSampling"; model: root.bayerSamplingNames; currentIndex: Number(root.value("bayerSampling", 0)); onActivated: function(index) { root.controller.setValue("bayerSampling", index) } }
 }
 RawParameterRow { label: qsTr("Demosaic"); separator: true
-    editor: SettingsToggle { font.family: Theme.uiFont; font.pixelSize: 12; objectName: "rawField-demosaic"; checked: Boolean(root.value("demosaic", false)); Accessible.name: qsTr("Demosaic"); onToggled: root.controller.setValue("demosaic", checked) }
+    editor: SettingsToggle { font.family: Theme.uiFont; font.pixelSize: 12; objectName: "rawField-demosaic"; checked: root.demosaicEnabled; Accessible.name: qsTr("Demosaic"); onToggled: root.controller.setValue("demosaic", checked) }
+}
+RawParameterRow {
+    label: qsTr("Color rendering")
+    editor: SettingsToggle {
+        objectName: "rawField-colorRendering"
+        enabled: !root.demosaicEnabled
+        checked: Boolean(root.value("colorRendering", true))
+        onToggled: root.controller.setValue("colorRendering", checked)
+    }
 }
 RawParameterRow { label: qsTr("Black level"); separator: true
     editor: RawNumberField { objectName: "rawField-blackLevel"; controller: root.controller; parameterKey: "blackLevel"; parameterValue: root.value("blackLevel", 0);  }

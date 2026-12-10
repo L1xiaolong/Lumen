@@ -423,8 +423,9 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
         frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
         frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("None");
         applyDisplayColor(frame->descriptor.displayColor, true);
-        frame->descriptor.displayColor.matrixCoefficients =
-            QStringLiteral("CFA false-colour channel mapping");
+        frame->descriptor.displayColor.matrixCoefficients = parameters.colorRendering
+            ? QStringLiteral("CFA false-colour channel mapping")
+            : QStringLiteral("CFA grayscale mapping");
     }
     frame->metadata.path = info.absoluteFilePath();
     frame->metadata.fileName = info.fileName();

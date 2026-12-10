@@ -229,6 +229,7 @@ QColor bayerDisplayColor(const RawImageParameters& parameters,
                 ? sample->value / static_cast<double>(parameters.maximumSampleValue())
                 : 0.0;
         const int encoded = toByte(normalized);
+        if (!parameters.colorRendering) return QColor::fromRgb(encoded, encoded, encoded);
         switch (sample ? sample->channel : center.channel) {
         case BayerSampleChannel::Red:
             return QColor::fromRgb(encoded, 0, 0);

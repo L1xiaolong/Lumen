@@ -234,6 +234,7 @@ QString RawImageParameters::cacheKey() const {
         result += QLatin1Char('|') + QString::number(coefficient, 'g', 17);
     }
     result += QLatin1Char('|') + QString::number(displayGamma, 'g', 17);
+    if (!colorRendering) result += QStringLiteral("|gray");
     return result;
 }
 
