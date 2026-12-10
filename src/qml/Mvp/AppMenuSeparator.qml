@@ -1,15 +1,25 @@
 import QtQuick
 import QtQuick.Controls
+import "."
 
 MenuSeparator {
     // Mirror AppMenuItem: an invisible row must collapse instead of reserving space.
-    implicitHeight: visible ? 6 : 0
-    height: visible ? 6 : 0
+    implicitHeight: visible ? 9 : 0
+    height: visible ? 9 : 0
     topPadding: 0
     bottomPadding: 0
     leftPadding: 0
     rightPadding: 0
     contentItem: Item {
-        implicitHeight: 6
+        implicitHeight: 9
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            height: 1
+            color: Theme.borderSubtle
+        }
     }
 }

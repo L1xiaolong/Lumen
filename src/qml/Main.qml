@@ -65,6 +65,11 @@ ApplicationWindow {
          diagnosticsController.previousExit.length > 0) ||
         appSettings.automaticUpdateAvailable
     readonly property bool modalVisible: updateDialog.visible || (settingsCard && settingsCard.visible)
+    readonly property bool pageModalVisible:
+        Boolean(browsePage && browsePage.visible && browsePage.hasBlockingModal) ||
+        Boolean(fullScreenPage && fullScreenPage.visible && fullScreenPage.hasBlockingModal) ||
+        Boolean(comparePage && comparePage.visible && comparePage.hasBlockingModal)
+    readonly property bool anyModalVisible: modalVisible || pageModalVisible
     property var pendingComparePaths: []
     property int pendingSettingsSection: 0
     property var settingsReturnFocus: null
@@ -309,7 +314,7 @@ ApplicationWindow {
         anchors.fill: parent
         active: window.browseActivated
         asynchronous: typeof uiTestSynchronousStartup === "undefined" || !uiTestSynchronousStartup
-        visible: !window.showingCompare && (!window.showingFullScreen || window.fullScreenUsesWindow)
+        visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
         sourceComponent: Component {
             BrowsePage {
                 id: browsePage
@@ -322,12 +327,12 @@ ApplicationWindow {
                 propertiesController: imagePropertiesController
                 rawController: rawParametersController
                 settingsController: appSettings
-                visible: !window.showingCompare && (!window.showingFullScreen || window.fullScreenUsesWindow)
+                visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
                 externalModalVisible: window.modalVisible
                 onFullScreenRequested: function(paths, initialIndex) {
                     window.openFullScreen(paths, initialIndex)
                 }
-                onSettingsRequested: window.openSettings()
+                onSettingsRequested: function(section) { window.openSettings(section) }
             }
         }
     }
@@ -343,12 +348,17 @@ ApplicationWindow {
         forceDark: window.showingCompare
         visible: windowChrome.supported && window.visibility !== Window.FullScreen
     }
+    Rectangle {
+        anchors.fill: parent
+        visible: browseLoader.status !== Loader.Ready && !window.showingCompare && !window.showingFullScreen
+        color: Theme.shellSurface
+    }
     Loader {
         id: compareLoader
         anchors.fill: parent
         active: false
         asynchronous: true
-        visible: window.showingCompare && !window.showingFullScreen
+        visible: window.showingCompare && compareLoader.status === Loader.Ready && !window.showingFullScreen
         onLoaded: {
             if (window.pendingComparePaths.length >= 2) {
                 item.open(window.pendingComparePaths)
@@ -408,16 +418,17 @@ ApplicationWindow {
         objectName: "applicationNotices"
         parent: window.presentationWindow.contentItem
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
+        anchors.top: parent.top
         anchors.rightMargin: 16
-        anchors.bottomMargin: 48
+        anchors.topMargin: (window.unifiedTitleBarHeight || Theme.toolbarHeight) + 14
         width: Math.min(380, parent.width - 32)
         z: 100
         active: window.noticeContentPossible
         visible: active && !window.fullScreenTransitioning
         sourceComponent: Component {
             ApplicationNotices {
-                updatesVisible: !window.showingFullScreen && !window.modalVisible
+                updatesVisible: !window.showingFullScreen && !window.anyModalVisible
+                noticesVisible: !window.showingFullScreen && !window.anyModalVisible
                 settingsController: appSettings
                 diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
                 onDiagnosticsRequested: window.openSettings(3)
@@ -459,7 +470,7 @@ ApplicationWindow {
     Shortcut {
         context: Qt.ApplicationShortcut
         enabled: window.presentationWindow.active &&
-                  !window.modalVisible && !shortcutContext.textInputFocused
+                  !window.anyModalVisible && !shortcutContext.textInputFocused
         sequence: {
             const revision = appSettings.shortcutsRevision
             return appSettings.shortcutFor("settings")

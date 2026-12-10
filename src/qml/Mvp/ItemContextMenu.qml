@@ -73,11 +73,10 @@ AppMenu {
         onTriggered: root.controller.pasteItemsInto(root.itemPath)
     }
     AppMenuItem {
-        objectName: "itemPinFolderAction"
-        visible: root.isFolder && !!root.workspaceController && !!root.workspaceController.favoriteFolderModel
-        text: root.folderIsFavorite ? qsTranslate("FolderNavigator", "Unpin from Favorites")
-                                    : qsTranslate("FolderNavigator", "Pin to Favorites")
-        onTriggered: root.workspaceController.setFolderFavorite(root.itemPath, !root.folderIsFavorite)
+        objectName: "itemAddProjectAction"
+        visible: root.isFolder && !!root.workspaceController && root.workspaceController.addProject !== undefined
+        text: qsTr("Add to Projects")
+        onTriggered: root.workspaceController.addProject(root.itemPath, true)
     }
     AppMenuSeparator {}
     AppMenuItem {

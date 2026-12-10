@@ -22,8 +22,6 @@ Row {
             hoverEnabled: true
             readonly property bool visualHover: hovered || root.controller.hoveredCaptionButton === index
             readonly property bool visualPressed: down || root.controller.pressedCaptionButton === index
-            readonly property color glyphColor: index === 2 && (visualHover || visualPressed)
-                                               ? "white" : Theme.graphiteInk
             text: index === 0 ? qsTr("Minimize") : index === 1
                   ? (root.maximized ? qsTr("Restore") : qsTr("Maximize")) : qsTr("Close")
             Accessible.name: text
@@ -35,7 +33,7 @@ Row {
                 color: captionButton.index === 2
                     ? captionButton.visualPressed ? "#A82319" : captionButton.visualHover ? "#C42B1C" : "transparent"
                     : root.forceDark
-                      ? (captionButton.visualPressed ? "#303037" : captionButton.visualHover ? "#28282E" : "transparent")
+                      ? (captionButton.visualPressed ? Theme.studioPressed : captionButton.visualHover ? Theme.studioHover : "transparent")
                       : (captionButton.visualPressed ? Theme.explorerSelectionBg
                          : captionButton.visualHover ? Theme.softHover : "transparent")
                 border.width: captionButton.visualFocus ? 1 : 0

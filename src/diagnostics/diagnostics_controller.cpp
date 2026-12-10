@@ -44,7 +44,7 @@ QString DiagnosticsController::error() const { return error_.isEmpty() ? service
 QString DiagnosticsController::previousExit() const { return service_.previousExit(); }
 bool DiagnosticsController::crashActive() const { return service_.crashEnabled(); }
 QString DiagnosticsController::retentionSummary() const {
-    return tr("Logs: %1 days / %2 MiB. Crash reports: %3 days / %4 reports / %5 MiB. "
+    return tr("Logs: %1 days / %2 MB. Crash reports: %3 days / %4 reports / %5 MB. "
               "Active sessions are protected.")
         .arg(diagnostics::limits::normalRetentionDays)
         .arg(diagnostics::limits::sessionLogBytes / (1024 * 1024))

@@ -4,10 +4,12 @@ ImageCanvas {
     id: root
     property var controller: null
     property var settingsController: null
+    property bool pixelValueEnabled: true
     signal contextMenuRequested(point position)
     signal closeRequested()
     presentationMode: 0
     viewSynchronized: false
+    pixelInspectionEnabled: pixelValueEnabled
     backgroundColor: Theme.canvasBackground
     smoothDisplay: !settingsController || settingsController.smoothDisplay === undefined
                    ? true : settingsController.smoothDisplay
@@ -37,6 +39,7 @@ ImageCanvas {
 
     // Deliver the scene's pointer position to the pixel probe alongside the canvas hover events.
     HoverHandler {
+        enabled: root.pixelValueEnabled
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onPointChanged: root.probePixelAt(point.position)
         onHoveredChanged: {

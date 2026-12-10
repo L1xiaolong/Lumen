@@ -31,6 +31,8 @@ class QmlImageCanvas : public QQuickRhiItem {
                    backgroundColorChanged)
     Q_PROPERTY(
         bool smoothDisplay READ smoothDisplay WRITE setSmoothDisplay NOTIFY smoothDisplayChanged)
+    Q_PROPERTY(bool pixelInspectionEnabled READ pixelInspectionEnabled WRITE
+                   setPixelInspectionEnabled NOTIFY pixelInspectionEnabledChanged)
 
   public:
     explicit QmlImageCanvas(QQuickItem* parent = nullptr);
@@ -44,6 +46,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     int navigationRevision() const { return navigationRevision_; }
     QColor backgroundColor() const { return backgroundColor_; }
     bool smoothDisplay() const { return smoothDisplay_; }
+    bool pixelInspectionEnabled() const { return pixelInspectionEnabled_; }
     bool viewportTextureEnabled() const { return viewportTextureEnabled_; }
     const QVector<ImageFramePtr>& frames() const { return frames_; }
 
@@ -53,6 +56,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setHoldCandidate(bool active);
     void setBackgroundColor(const QColor& color);
     void setSmoothDisplay(bool enabled);
+    void setPixelInspectionEnabled(bool enabled);
     void setViewportTextureEnabled(bool enabled);
     void setFrames(const QVector<ImageFramePtr>& frames, int changedSlot = -1,
                    bool resetChangedView = false);
@@ -65,6 +69,7 @@ class QmlImageCanvas : public QQuickRhiItem {
 
     Q_INVOKABLE void fitAll();
     Q_INVOKABLE void actualPixelsAll();
+    Q_INVOKABLE void zoomBy(qreal factor, int slot = 0);
     Q_INVOKABLE QVariantMap navigationState(int slot) const;
     // The fullscreen HoverHandler forwards positions here for the same validation as canvas events.
     Q_INVOKABLE void probePixelAt(const QPointF& position);
@@ -81,6 +86,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void navigationRevisionChanged();
     void backgroundColorChanged();
     void smoothDisplayChanged();
+    void pixelInspectionEnabledChanged();
     void viewStateChanged(int slot, const mvpview::ViewState& state);
     void pixelHovered(int sourceSlot, const QPoint& pixel, const QString& valueText, bool valid);
     // Emitted when a probe needs source samples that only a full decode provides.
@@ -115,6 +121,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     int navigationRevision_ = 0;
     QColor backgroundColor_{160, 160, 160};
     bool smoothDisplay_ = true;
+    bool pixelInspectionEnabled_ = true;
     bool viewportTextureEnabled_ = false;
     QTimer hoverProbeTimer_;
     QPointer<QWindow> hoverWindow_;

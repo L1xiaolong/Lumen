@@ -9,8 +9,9 @@ Column {
     property bool diagnosticDismissed: false
     property string dismissedVersion: ""
     property bool updatesVisible: true
+    property bool noticesVisible: updatesVisible
     property bool updatedNoticeDismissed: false
-    readonly property bool hasDiagnostic: !diagnosticDismissed && diagnostics
+    readonly property bool hasDiagnostic: noticesVisible && !diagnosticDismissed && diagnostics
                                           && diagnostics.previousExit.length > 0
     readonly property bool hasUpdate: updatesVisible && settingsController &&
                                       settingsController.automaticUpdateAvailable &&
@@ -19,17 +20,45 @@ Column {
     signal updatesRequested()
     spacing: 8
 
-    SettingsNotice {
+    Rectangle {
         id: updatedNotice
         objectName: "updateInstalledNotice"
-        severity: "success"
+        width: root.width
+        height: updatedNoticeText.implicitHeight + 24
         radius: Theme.popupRadius
+        color: Theme.successSurface
+        border.color: Theme.successBorder
         border.width: Theme.popupBorderWidth
-        text: visible ? qsTr("Updated to Lumen %1.").arg(root.settingsController.installedUpdateVersion) : ""
         visible: root.updatesVisible && !root.updatedNoticeDismissed &&
                  root.settingsController && root.settingsController.installedUpdateVersion.length > 0
+
+        Text {
+            id: updatedNoticeText
+            x: 14
+            y: 12
+            width: parent.width - 44
+            text: updatedNotice.visible
+                  ? qsTr("Updated to Lumen %1.").arg(root.settingsController.installedUpdateVersion) : ""
+            color: Theme.graphiteInk
+            font.family: Theme.uiFont
+            font.pixelSize: 12
+            wrapMode: Text.Wrap
+            lineHeight: Theme.descriptionLineHeight
+        }
+        AppIconButton {
+            objectName: "dismissUpdatedNotice"
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: 6
+            controlSize: 24
+            renderedIconSize: 14
+            iconSource: Theme.iconPrefix + "close.svg"
+            toolTipText: qsTr("Dismiss")
+            onClicked: root.updatedNoticeDismissed = true
+        }
+        HoverHandler { id: updatedNoticeHover }
         Timer {
-            running: updatedNotice.visible
+            running: updatedNotice.visible && !updatedNoticeHover.hovered
             interval: 6000
             onTriggered: root.updatedNoticeDismissed = true
         }

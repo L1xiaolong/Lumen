@@ -53,6 +53,8 @@ qt_add_qml_module(LumenQml
         Mvp/AppIconButton.qml
         Mvp/AppTextField.qml
         Mvp/AppCheckBox.qml
+        Mvp/AppScrollBar.qml
+        Mvp/AppProgressBar.qml
         Mvp/AppTextInputDialog.qml
         Mvp/AppConfirmDialog.qml
         Mvp/UpdateDialog.qml
@@ -91,6 +93,7 @@ qt_add_qml_module(LumenQml
         Mvp/ApplicationNotices.qml
         Mvp/ThumbnailViewport.qml
         Mvp/NavigationThumbnail.qml
+        Mvp/ViewportMinimap.qml
         Mvp/FileToolTip.qml
         Mvp/ThumbnailTile.qml
         Mvp/ThumbnailBadge.qml

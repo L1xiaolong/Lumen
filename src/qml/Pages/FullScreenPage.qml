@@ -82,7 +82,7 @@ Item {
     }
     readonly property string resolutionText:
         controller.imageSize && controller.imageSize.width > 0 && controller.imageSize.height > 0
-            ? controller.imageSize.width + "*" + controller.imageSize.height : "—*—"
+            ? controller.imageSize.width + " × " + controller.imageSize.height : "— × —"
     readonly property string zoomText: panoramaActive
         ? (panoramaCanvas ? Math.round(panoramaCanvas.horizontalFieldOfView) + "° × "
                             + Math.round(panoramaCanvas.verticalFieldOfView) + "°" : "")
@@ -129,10 +129,12 @@ Item {
     }
 
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
+    readonly property bool hasBlockingModal:
+        propertiesDialog.visible || renameDialog.visible || trashDialog.visible ||
+        Boolean(rawDialogLoader.item && rawDialogLoader.item.visible) ||
+        frameExportDialog.blockingPopupVisible
     readonly property bool imageShortcutsEnabled: root.visible && !externalModalVisible &&
-        !propertiesDialog.visible && !renameDialog.visible && !trashDialog.visible &&
-        !(rawDialogLoader.item && rawDialogLoader.item.visible) && !frameExportDialog.blockingPopupVisible &&
-        !fullScreenContextMenu.visible && !shortcutContext.textInputFocused
+        !hasBlockingModal && !fullScreenContextMenu.visible && !shortcutContext.textInputFocused
 
     function editRawParameters() {
         if (!rawController || !root.controller.rawFile) return
@@ -202,8 +204,22 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled && !root.panoramaActive; sequence: "1"; onActivated: root.controller.actualPixels() }
     Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "Up"; onActivated: root.panoramaCanvas.turn(0, 1) }
     Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "Down"; onActivated: root.panoramaCanvas.turn(0, -1) }
-    Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequences: ["+", "="]; onActivated: root.panoramaCanvas.zoom(1) }
-    Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "-"; onActivated: root.panoramaCanvas.zoom(-1) }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled
+        sequences: ["+", "="]
+        onActivated: {
+            if (root.panoramaActive && root.panoramaCanvas) root.panoramaCanvas.zoom(1)
+            else if (root.imageCanvas) root.imageCanvas.zoomBy(1.25, 0)
+        }
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled
+        sequence: "-"
+        onActivated: {
+            if (root.panoramaActive && root.panoramaCanvas) root.panoramaCanvas.zoom(-1)
+            else if (root.imageCanvas) root.imageCanvas.zoomBy(0.8, 0)
+        }
+    }
     Shortcut { enabled: root.imageShortcutsEnabled && root.controller.panoramaAvailable; sequence: "V";
         onActivated: root.controller.setPanoramaEnabled(!root.panoramaActive) }
 
@@ -217,6 +233,7 @@ Item {
         onLoaded: if (item) {
             item.controller = root.controller
             item.settingsController = root.settingsController
+            item.pixelValueEnabled = Qt.binding(function() { return root.pixelValueVisible })
         }
     }
 
@@ -672,7 +689,7 @@ Item {
                 const heading = position.length > 0 ? "[" + position + "] " + fileName : fileName
                 return [heading, root.resolutionText, root.controller.fileSizeText, root.zoomText]
                     .filter(function(part) { return part && String(part).length > 0 })
-                    .join(", ")
+                    .join(" · ")
             }
             elide: Text.ElideRight
         }
@@ -687,7 +704,8 @@ Item {
                   : root.hasPixelReadout)
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 16
+        anchors.rightMargin: 16
+        anchors.bottomMargin: root.panoramaActive && root.width < 920 ? 64 : 16
         width: Math.min(pixelLabel.implicitWidth, Math.max(0, parent.width - 32))
         height: pixelLabel.implicitHeight
         z: 25
@@ -705,13 +723,10 @@ Item {
         }
     }
 
-    Rectangle {
+    ViewportMinimap {
         id: navigationOverlay
         objectName: "fullScreenNavigationOverlay"
         readonly property bool panorama: root.panoramaActive
-        readonly property var viewportRectangles: panorama
-            ? (root.panoramaCanvas ? root.panoramaCanvas.navigationRectangles : [])
-            : [root.navigationData.viewport || Qt.rect(0, 0, 0, 0)]
         visible: root.thumbnailVisible && (panorama
                  ? root.panoramaCanvas && root.panoramaCanvas.navigationReady
                  : root.navigationData.visible === true)
@@ -720,52 +735,17 @@ Item {
         anchors.margins: 16
         width: panorama ? 96 : (root.navigationData.width || 0)
         height: panorama ? 51 : (root.navigationData.height || 0)
-        radius: 3
-        color: "#991E2227"
-        border.width: 1
-        border.color: "#80FFFFFF"
         z: 25
-
-        NavigationThumbnail {
-            id: navigationImage
-            anchors.fill: parent
-            anchors.margins: 3
-            path: root.controller.currentPath || ""
-            frameIndex: root.frameCount > 1 ? root.frameIndex : -1
-            sourceSize: Qt.size(90, 65)
-            fillMode: Image.Stretch
-            smooth: root.smoothDisplay
-            mipmap: root.smoothDisplay
-            opacity: 0.72
-        }
-        Repeater {
-            model: 2
-            Rectangle {
-                required property int index
-                readonly property rect viewport: navigationOverlay.viewportRectangles[index] || Qt.rect(0, 0, 0, 0)
-                visible: width > 0 && height > 0
-                x: navigationImage.x + viewport.x * navigationImage.width
-                y: navigationImage.y + viewport.y * navigationImage.height
-                width: viewport.width * navigationImage.width
-                height: viewport.height * navigationImage.height
-                color: "#18FFFFFF"
-                border.width: 1
-                border.color: "white"
-            }
-        }
-        HoverHandler {
-            id: navigationHover
-            parent: navigationImage
-            enabled: navigationOverlay.visible && navigationOverlay.panorama
-            cursorShape: Qt.PointingHandCursor
-        }
-        TapHandler {
-            parent: navigationImage
-            enabled: navigationHover.enabled
-            onTapped: function(eventPoint) {
-                const position = eventPoint.position
-                root.panoramaCanvas.lookAtSource(position.x / navigationImage.width,
-                                                 position.y / navigationImage.height)
+        path: root.controller.currentPath || ""
+        frameIndex: root.frameCount > 1 ? root.frameIndex : -1
+        smoothDisplay: root.smoothDisplay
+        viewportRectangles: panorama
+            ? (root.panoramaCanvas ? root.panoramaCanvas.navigationRectangles : [])
+            : [root.navigationData.viewport || Qt.rect(0, 0, 0, 0)]
+        interactiveLook: panorama
+        onLookAtRequested: function(nx, ny) {
+            if (root.panoramaCanvas) {
+                root.panoramaCanvas.lookAtSource(nx, ny)
                 root.forceActiveFocus()
             }
         }
@@ -938,6 +918,7 @@ Item {
         acceptText: qsTr("Rename")
         selectFileBaseName: true
         onSubmitted: function(text) { complete(root.controller.renameCurrentTo(text)) }
+        onClosed: Qt.callLater(function() { if (root.visible) root.forceActiveFocus() })
     }
 
     AppConfirmDialog {
@@ -949,6 +930,7 @@ Item {
         confirmText: qsTr("Move")
         destructive: true
         onConfirmed: complete(root.controller.moveCurrentToTrash())
+        onClosed: Qt.callLater(function() { if (root.visible) root.forceActiveFocus() })
     }
 
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgUp"; onActivated: root.controller.showPrevious() }

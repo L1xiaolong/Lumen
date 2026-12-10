@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <deque>
+#include <atomic>
 #include <functional>
 
 QT_BEGIN_NAMESPACE
@@ -72,6 +73,7 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QVariantList currentSubfolders READ currentSubfolders NOTIFY currentSubfoldersChanged)
     Q_PROPERTY(int sortMode READ sortMode NOTIFY sortModeChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending NOTIFY sortModeChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(QVariantMap detailsColumnWidths READ detailsColumnWidths NOTIFY detailsColumnWidthsChanged)
     Q_PROPERTY(int displayMode READ displayMode WRITE setDisplayMode NOTIFY displayModeChanged)
     Q_PROPERTY(int gridCellWidth READ gridCellWidth WRITE setGridCellWidth NOTIFY gridCellWidthChanged)
@@ -126,6 +128,7 @@ class BrowseController final : public QObject {
     [[nodiscard]] QVariantList currentSubfolders() const;
     [[nodiscard]] int sortMode() const;
     [[nodiscard]] bool sortDescending() const;
+    [[nodiscard]] bool scanning() const { return scanning_; }
     [[nodiscard]] QVariantMap detailsColumnWidths() const { return detailsColumnWidths_; }
     [[nodiscard]] int displayMode() const { return displayMode_; }
     [[nodiscard]] int gridCellWidth() const { return gridCellWidth_; }
@@ -156,6 +159,7 @@ class BrowseController final : public QObject {
     void setSharedRecentLocations(const QStringList& paths);
 
     Q_INVOKABLE void openDirectory(const QString& path);
+    Q_INVOKABLE void clearDirectory();
     Q_INVOKABLE void navigateToDirectory(const QString& path);
     Q_INVOKABLE void openRecentDirectory(const QString& path);
     [[nodiscard]] bool lastNavigationWasExplicit() const { return !suppressProjectAutoRegister_; }
@@ -228,6 +232,7 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void openImageExportPicker(const QStringList& sources, QWindow* parentWindow);
     Q_INVOKABLE QString startImageExport(const QStringList& sources, const QUrl& destination,
                                           const QString& format, bool overwrite);
+    Q_INVOKABLE void cancelImageExport();
     Q_INVOKABLE QString restoreSelected();
     Q_INVOKABLE void undoOperation();
     Q_INVOKABLE void setGalleryPath(const QString& path);
@@ -246,6 +251,7 @@ class BrowseController final : public QObject {
     void navigationStateChanged();
     void clipboardStateChanged();
     void sortModeChanged();
+    void scanningChanged();
     void detailsColumnWidthsChanged();
     void filterTextChanged();
     void formatFilterChanged();
@@ -296,6 +302,7 @@ class BrowseController final : public QObject {
     void registerPendingDirectoryWatcher();
     void rememberRecentImageFolder(const QVector<ImageFileRecord>& files);
     void persistViewportScrollPositions();
+    void setScanning(bool scanning);
     void setStatusText(const QString& text);
     void beginImageOperation(QStringList paths, const QString& status);
     void finishImageOperation();
@@ -352,6 +359,7 @@ class BrowseController final : public QObject {
     int navigationHistoryIndex_ = -1;
     quint64 scanGeneration_ = 0;
     quint64 directoryRequestGeneration_ = 0;
+    bool scanning_ = false;
     bool incrementalScan_ = false;
     // Snapshot restore state: rows stream in from the snapshot first, then one reconcile scan
     // replaces stale entries. A rescan requested mid-drain waits instead of merging against a
@@ -382,6 +390,7 @@ class BrowseController final : public QObject {
     bool galleryFullRequested_ = false;
     bool galleryFullResolution_ = false;
     bool suppressProjectAutoRegister_ = false;
+    std::shared_ptr<std::atomic<bool>> exportCancel_;
 };
 
 } // namespace mvpview

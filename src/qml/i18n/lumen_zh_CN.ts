@@ -598,6 +598,14 @@ Returned to the previous folder.</source>
         <source>Create a folder in %1</source>
         <translation>在 %1 中新建文件夹</translation>
     </message>
+    <message>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Display color space · Click to configure</source>
+        <translation>显示色彩空间 · 点击配置</translation>
+    </message>
 </context>
 <context>
     <name>BrowseWorkspaceController</name>
@@ -865,364 +873,134 @@ Choose another folder or drop images here</source>
         <source>Click to open · Alt+Click for split pane</source>
         <translation>点击打开 · Alt+点击在分屏中打开</translation>
     </message>
-</context>
-<context>
-    <name>CommandPalette</name>
     <message>
-        <location filename="../Mvp/CommandPalette.qml" line="96"/>
-        <location filename="../Mvp/CommandPalette.qml" line="107"/>
-        <location filename="../Mvp/CommandPalette.qml" line="118"/>
-        <location filename="../Mvp/CommandPalette.qml" line="128"/>
-        <location filename="../Mvp/CommandPalette.qml" line="138"/>
-        <location filename="../Mvp/CommandPalette.qml" line="150"/>
-        <location filename="../Mvp/CommandPalette.qml" line="162"/>
-        <location filename="../Mvp/CommandPalette.qml" line="174"/>
-        <source>Image</source>
-        <translation>图像</translation>
+        <source>Scanning folder…</source>
+        <translation>正在扫描文件夹…</translation>
     </message>
     <message>
-        <location filename="../Mvp/CommandPalette.qml" line="97"/>
-        <source>Compare selected images</source>
-        <translation>对比所选图片</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="108"/>
-        <source>View full screen</source>
-        <translation>全屏查看</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="119"/>
-        <source>Rotate 90° clockwise</source>
-        <translation>顺时针旋转 90°</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="129"/>
-        <source>Rotate 90° counter-clockwise</source>
-        <translation>逆时针旋转 90°</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="139"/>
-        <source>Resize image…</source>
-        <translation>调整图片大小…</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="151"/>
-        <source>Export as…</source>
-        <translation>导出为…</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="163"/>
-        <source>Inspect EXIF &amp; properties</source>
-        <translation>查看 EXIF 与属性</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="175"/>
-        <source>Edit RAW parameters</source>
-        <translation>编辑 RAW 参数</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="195"/>
-        <source>Favorite</source>
-        <translation>收藏夹</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="212"/>
-        <source>Recent</source>
-        <translation>最近使用</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="226"/>
-        <location filename="../Mvp/CommandPalette.qml" line="238"/>
-        <location filename="../Mvp/CommandPalette.qml" line="250"/>
-        <location filename="../Mvp/CommandPalette.qml" line="295"/>
-        <source>View</source>
-        <translation>视图</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="227"/>
-        <source>Switch to Grid view</source>
-        <translation>切换到网格视图</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="239"/>
-        <source>Switch to List view</source>
-        <translation>切换到列表视图</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="251"/>
-        <source>Switch to Gallery view</source>
-        <translation>切换到画廊视图</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="262"/>
-        <location filename="../Mvp/CommandPalette.qml" line="274"/>
-        <location filename="../Mvp/CommandPalette.qml" line="285"/>
-        <source>Layout</source>
-        <translation>布局</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="263"/>
-        <source>Add browser pane</source>
-        <translation>新增浏览窗格</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="275"/>
-        <source>Close current pane</source>
-        <translation>关闭当前窗格</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="286"/>
-        <source>Hide sidebar</source>
-        <translation>隐藏侧栏</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="286"/>
-        <source>Show sidebar</source>
-        <translation>显示侧栏</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="296"/>
-        <source>Disable smooth display</source>
-        <translation>取消平滑显示</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="296"/>
-        <source>Enable smooth display</source>
-        <translation>平滑显示</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="306"/>
-        <location filename="../Mvp/CommandPalette.qml" line="317"/>
-        <source>Folder</source>
-        <translation>文件夹</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="307"/>
-        <source>New folder…</source>
-        <translation>新建文件夹…</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="318"/>
-        <source>Open folder…</source>
-        <translation>打开文件夹…</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="330"/>
-        <location filename="../Mvp/CommandPalette.qml" line="348"/>
-        <source>Appearance</source>
-        <translation>外观</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="331"/>
-        <source>Switch to Light theme</source>
-        <translation>切换到浅色主题</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="331"/>
-        <source>Switch to Dark theme</source>
-        <translation>切换到深色主题</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="339"/>
-        <source>Canvas background: Dark gray</source>
-        <translation>画布背景：深灰</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="340"/>
-        <source>Canvas background: Pure black</source>
-        <translation>画布背景：纯黑</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="341"/>
-        <source>Canvas background: Neutral gray</source>
-        <translation>画布背景：中灰</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="342"/>
-        <source>Canvas background: Pure white</source>
-        <translation>画布背景：纯白</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="360"/>
-        <source>Application</source>
-        <translation>应用</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="361"/>
-        <source>Open settings</source>
-        <translation>打开设置</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="449"/>
-        <source>Type a command or jump to folder…</source>
-        <translation>输入命令或跳转到文件夹…</translation>
-    </message>
-    <message>
-        <location filename="../Mvp/CommandPalette.qml" line="523"/>
-        <source>No matching commands or folders</source>
-        <translation>没有匹配的命令或文件夹</translation>
-    </message>
-    <message>
-        <source>Compare Pair</source>
-        <translation>对比组</translation>
-    </message>
-    <message>
-        <source>Pinned</source>
-        <translation>已固定</translation>
-    </message>
-    <message>
-        <source>Split</source>
-        <translation>分屏</translation>
-    </message>
-    <message>
-        <source>Project</source>
-        <translation>项目</translation>
+        <source>Undo</source>
+        <translation>撤销</translation>
     </message>
 </context>
 <context>
     <name>ComparePage</name>
     <message>
-        <location filename="../ComparePage.qml" line="154"/>
         <location filename="../Pages/ComparePage.qml" line="153"/>
         <source>Save comparison screenshot</source>
         <translation>保存对比截图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="276"/>
         <location filename="../Pages/ComparePage.qml" line="271"/>
         <source>Vertical split</source>
         <translation>垂直分割</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="287"/>
         <location filename="../Pages/ComparePage.qml" line="281"/>
         <source>Hold B to inspect the candidate</source>
         <translation>按住 B 检查候选图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="306"/>
         <location filename="../Pages/ComparePage.qml" line="299"/>
         <source>Fit all images</source>
         <translation>适应全部图片</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="327"/>
         <location filename="../Pages/ComparePage.qml" line="318"/>
         <source>Synchronize zoom and pan · Hold %1 to adjust one image</source>
         <translation>同步缩放和平移 · 按住 %1 可单独调整一张图片</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="339"/>
         <location filename="../Pages/ComparePage.qml" line="329"/>
         <source>Smooth display</source>
         <translation>平滑显示</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="349"/>
         <location filename="../Pages/ComparePage.qml" line="338"/>
         <source>Rotate selected image 90° counterclockwise</source>
         <translation>将所选图片逆时针旋转 90°</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="363"/>
         <location filename="../Pages/ComparePage.qml" line="351"/>
         <source>Rotate selected image 90° clockwise</source>
         <translation>将所选图片顺时针旋转 90°</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="386"/>
         <location filename="../Pages/ComparePage.qml" line="373"/>
         <source>File information</source>
         <translation>文件信息</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="396"/>
         <location filename="../Pages/ComparePage.qml" line="382"/>
         <source>EXIF information</source>
         <translation>EXIF 信息</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="406"/>
         <location filename="../Pages/ComparePage.qml" line="391"/>
         <source>Luma histogram</source>
         <translation>亮度直方图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="416"/>
         <location filename="../Pages/ComparePage.qml" line="400"/>
         <source>Pixel values</source>
         <translation>像素值</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="428"/>
         <location filename="../Pages/ComparePage.qml" line="411"/>
         <source>Thumbnail</source>
         <translation>缩略图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="446"/>
         <location filename="../Pages/ComparePage.qml" line="428"/>
         <source>Save screenshot</source>
         <translation>保存截图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="598"/>
         <location filename="../Pages/ComparePage.qml" line="578"/>
         <source>B · Candidate</source>
         <translation>B · 对比图</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="65"/>
         <location filename="../Pages/ComparePage.qml" line="64"/>
         <source>Move over an image</source>
         <translation>将指针移到图片上</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="353"/>
-        <location filename="../ComparePage.qml" line="367"/>
         <location filename="../Pages/ComparePage.qml" line="342"/>
         <location filename="../Pages/ComparePage.qml" line="355"/>
         <source>Image rotated and saved</source>
         <translation>图片已旋转并保存</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="88"/>
         <location filename="../Pages/ComparePage.qml" line="87"/>
         <source>Screenshot saved</source>
         <translation>截图已保存</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="101"/>
         <location filename="../Pages/ComparePage.qml" line="100"/>
         <source>Loading…</source>
         <translation>正在加载…</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="246"/>
         <location filename="../Pages/ComparePage.qml" line="243"/>
         <source>Back to browse</source>
         <translation>返回浏览</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="264"/>
         <location filename="../Pages/ComparePage.qml" line="260"/>
         <source>Side by side · Hold %1 while zooming or panning to adjust one image</source>
         <translation>并排显示 · 缩放或平移时按住 %1 可单独调整一张图片</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="315"/>
         <location filename="../Pages/ComparePage.qml" line="307"/>
         <source>100% (1:1)</source>
         <translation>100%（1:1）</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="90"/>
         <location filename="../Pages/ComparePage.qml" line="89"/>
         <source>Unable to save screenshot. Choose another location and try again.</source>
         <translation>无法保存截图，请选择其他位置后重试。</translation>
     </message>
     <message>
-        <location filename="../ComparePage.qml" line="94"/>
         <location filename="../Pages/ComparePage.qml" line="93"/>
         <source>Unable to capture comparison. Wait for the images to load and try again.</source>
         <translation>无法截取对比画面，请等待图片加载完成后重试。</translation>
@@ -1278,6 +1056,26 @@ Choose another folder or drop images here</source>
     <message>
         <source>PNG image (*.png)</source>
         <translation>PNG 图片 (*.png)</translation>
+    </message>
+    <message>
+        <source>This format is read-only and cannot be rotated</source>
+        <translation>此格式为只读，无法旋转</translation>
+    </message>
+    <message>
+        <source>Hold to preview</source>
+        <translation>按住预览</translation>
+    </message>
+    <message>
+        <source>Hold to preview the second image</source>
+        <translation>按住预览第二张图片</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>预览</translation>
+    </message>
+    <message>
+        <source>Rotate selected image</source>
+        <translation>旋转选中图片</translation>
     </message>
 </context>
 <context>
@@ -1516,6 +1314,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Fatal</source>
         <translation>严重 (Fatal)</translation>
+    </message>
+    <message>
+        <source>Storage used: %1 MB</source>
+        <translation>已用空间：%1 MB</translation>
     </message>
 </context>
 <context>
@@ -2075,6 +1877,18 @@ Choose another folder or drop images here</source>
         <source>Open in split pane (Alt+Click)</source>
         <translation>在分屏中打开 (Alt+点击)</translation>
     </message>
+    <message>
+        <source>More actions</source>
+        <translation>更多操作</translation>
+    </message>
+    <message>
+        <source>Drop folders here or click to open</source>
+        <translation>将文件夹拖到此处，或点击打开</translation>
+    </message>
+    <message>
+        <source>Drop to add to Projects</source>
+        <translation>松开以添加到项目</translation>
+    </message>
 </context>
 <context>
     <name>FullScreenPage</name>
@@ -2107,24 +1921,17 @@ Choose another folder or drop images here</source>
         <translation>第 %1 / %2 帧</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="179"/>
-        <location filename="../FullScreenPage.qml" line="425"/>
         <location filename="../Pages/FullScreenPage.qml" line="176"/>
         <location filename="../Pages/FullScreenPage.qml" line="410"/>
         <source>View in 360°</source>
         <translation>以 360° 查看</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="425"/>
         <location filename="../Pages/FullScreenPage.qml" line="410"/>
         <source>Switch to flat view</source>
         <translation>切换至平面视图</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="19"/>
-        <location filename="../FullScreenPage.qml" line="86"/>
-        <location filename="../FullScreenPage.qml" line="191"/>
-        <location filename="../FullScreenPage.qml" line="273"/>
         <location filename="../Pages/FullScreenPage.qml" line="19"/>
         <location filename="../Pages/FullScreenPage.qml" line="84"/>
         <location filename="../Pages/FullScreenPage.qml" line="188"/>
@@ -2133,145 +1940,121 @@ Choose another folder or drop images here</source>
         <translation>将指针移到图片上</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="394"/>
         <location filename="../Pages/FullScreenPage.qml" line="379"/>
         <source>Cut</source>
         <translation>剪切</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="395"/>
         <location filename="../Pages/FullScreenPage.qml" line="380"/>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="396"/>
         <location filename="../Pages/FullScreenPage.qml" line="381"/>
         <source>Rename…</source>
         <translation>重命名…</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="397"/>
         <location filename="../Pages/FullScreenPage.qml" line="382"/>
         <source>Move to Trash</source>
         <translation>移入回收站</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="402"/>
         <location filename="../Pages/FullScreenPage.qml" line="387"/>
         <source>Display</source>
         <translation>显示</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="407"/>
         <location filename="../Pages/FullScreenPage.qml" line="392"/>
         <source>Hide file information</source>
         <translation>隐藏文件信息</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="408"/>
         <location filename="../Pages/FullScreenPage.qml" line="393"/>
         <source>Show file information</source>
         <translation>显示文件信息</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="413"/>
         <location filename="../Pages/FullScreenPage.qml" line="398"/>
         <source>Hide thumbnail</source>
         <translation>隐藏缩略图</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="413"/>
         <location filename="../Pages/FullScreenPage.qml" line="398"/>
         <source>Show thumbnail</source>
         <translation>显示缩略图</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="418"/>
         <location filename="../Pages/FullScreenPage.qml" line="403"/>
         <source>Hide pixel value</source>
         <translation>隐藏像素值</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="419"/>
         <location filename="../Pages/FullScreenPage.qml" line="404"/>
         <source>Show pixel value</source>
         <translation>显示像素值</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="431"/>
         <location filename="../Pages/FullScreenPage.qml" line="416"/>
         <source>Scale</source>
         <translation>比例</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="436"/>
         <location filename="../Pages/FullScreenPage.qml" line="421"/>
         <source>Fit to window</source>
         <translation>适应窗口</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="450"/>
         <location filename="../Pages/FullScreenPage.qml" line="435"/>
         <source>Properties</source>
         <translation>属性</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="459"/>
         <location filename="../Pages/FullScreenPage.qml" line="444"/>
         <source>Rename image</source>
         <translation>重命名图片</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="460"/>
         <location filename="../Pages/FullScreenPage.qml" line="445"/>
         <source>Enter a new name for the current image</source>
         <translation>输入当前图片的新名称</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="461"/>
         <location filename="../Pages/FullScreenPage.qml" line="446"/>
         <source>Rename</source>
         <translation>重命名</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="469"/>
         <location filename="../Pages/FullScreenPage.qml" line="454"/>
         <source>Move to Trash?</source>
         <translation>移入回收站？</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="470"/>
         <location filename="../Pages/FullScreenPage.qml" line="455"/>
         <source>The current image will be moved to the system Trash.</source>
         <translation>当前图片将被移入系统回收站。</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="471"/>
         <location filename="../Pages/FullScreenPage.qml" line="456"/>
         <source>Move</source>
         <translation>移动</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="442"/>
         <location filename="../Pages/FullScreenPage.qml" line="427"/>
         <source>100% (1:1)</source>
         <translation>100%（1:1）</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="399"/>
         <location filename="../Pages/FullScreenPage.qml" line="384"/>
         <source>Reveal in Finder</source>
         <translation>在 Finder 中显示</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="399"/>
         <location filename="../Pages/FullScreenPage.qml" line="384"/>
         <source>Show in File Explorer</source>
         <translation>在文件资源管理器中显示</translation>
     </message>
     <message>
-        <location filename="../FullScreenPage.qml" line="374"/>
         <location filename="../Pages/FullScreenPage.qml" line="359"/>
         <source>Loading %1…</source>
         <translation>正在加载 %1…</translation>
@@ -2338,6 +2121,18 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/ImageExportDialog.qml" line="136"/>
         <source>Export progress</source>
         <translation>导出进度</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>正在取消…</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Open folder</source>
+        <translation>打开文件夹</translation>
     </message>
 </context>
 <context>
@@ -3508,6 +3303,26 @@ Choose another folder or drop images here</source>
         <source>Processing…</source>
         <translation>正在处理…</translation>
     </message>
+    <message>
+        <source>Enter a percentage between 0.01% and 1000%.</source>
+        <translation>请输入 0.01% 到 1000% 之间的百分比。</translation>
+    </message>
+    <message>
+        <source>Max width</source>
+        <translation>最大宽度</translation>
+    </message>
+    <message>
+        <source>Max height</source>
+        <translation>最大高度</translation>
+    </message>
+    <message>
+        <source>Fit each image within these dimensions. Originals are updated in place (undoable).</source>
+        <translation>将每张图片等比缩放到此尺寸范围内。原文件将原地更新（可撤销）。</translation>
+    </message>
+    <message>
+        <source>Interpolation: bicubic · Updates original in place (undoable)</source>
+        <translation>插值算法：双三次（Bicubic）· 原地更新原文件（可撤销）</translation>
+    </message>
 </context>
 <context>
     <name>InspectorHeader</name>
@@ -3594,6 +3409,10 @@ Choose another folder or drop images here</source>
         <source>Properties</source>
         <translation>属性</translation>
     </message>
+    <message>
+        <source>Add to Projects</source>
+        <translation>添加到项目</translation>
+    </message>
 </context>
 <context>
     <name>Main</name>
@@ -3633,6 +3452,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>%1 items</source>
         <translation>%1 项</translation>
+    </message>
+    <message>
+        <source>Filtering: “%1”</source>
+        <translation>正在筛选：“%1”</translation>
     </message>
 </context>
 <context>
@@ -4088,6 +3911,30 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/RawParametersContent.qml" line="417"/>
         <source>Save this preset, then apply its parameters to matching files in the folder</source>
         <translation>保存预设，并将参数应用到文件夹中匹配的文件</translation>
+    </message>
+    <message>
+        <source>Preset</source>
+        <translation>预设</translation>
+    </message>
+    <message>
+        <source>Changes apply to the current image automatically.</source>
+        <translation>修改将自动应用到当前图像。</translation>
+    </message>
+    <message>
+        <source>Delete preset?</source>
+        <translation>删除预设？</translation>
+    </message>
+    <message>
+        <source>Delete the saved preset “%1”?</source>
+        <translation>确定删除已保存的预设“%1”？</translation>
+    </message>
+    <message>
+        <source>Delete the selected preset?</source>
+        <translation>确定删除所选预设？</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>删除</translation>
     </message>
 </context>
 <context>
@@ -4994,6 +4841,10 @@ Choose another folder or drop images here</source>
         <source>Updating requires your confirmation.</source>
         <translation>安装更新前会先征得您的确认。</translation>
     </message>
+    <message>
+        <source>Default settings restored.</source>
+        <translation>已恢复默认设置。</translation>
+    </message>
 </context>
 <context>
     <name>SortMenu</name>
@@ -5021,6 +4872,14 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/SortMenu.qml" line="38"/>
         <source>File type</source>
         <translation>文件类型</translation>
+    </message>
+    <message>
+        <source>Ascending</source>
+        <translation>升序</translation>
+    </message>
+    <message>
+        <source>Descending</source>
+        <translation>降序</translation>
     </message>
 </context>
 <context>
@@ -5453,6 +5312,10 @@ Choose another folder or drop images here</source>
         <source>%1 saved, %2 failed</source>
         <translation>已保存 %1 帧，%2 帧失败</translation>
     </message>
+    <message>
+        <source>Export cancelled · %1 saved, %2 failed</source>
+        <translation>已取消导出 · 已保存 %1 项，失败 %2 项</translation>
+    </message>
 </context>
 <context>
     <name>ImageExport</name>
@@ -5558,6 +5421,10 @@ Choose another folder or drop images here</source>
     <message>
         <source>Select 1 more</source>
         <translation>再选 1 张即可对比</translation>
+    </message>
+    <message>
+        <source>Remove %1 from compare queue</source>
+        <translation>从对比队列移除 %1</translation>
     </message>
 </context>
 <context>
@@ -5789,6 +5656,10 @@ Returned to the previous folder.</source>
         <source>The clipboard does not contain files</source>
         <translation>剪贴板中没有文件</translation>
     </message>
+    <message>
+        <source>Export cancelled · %1 saved, %2 failed</source>
+        <translation>已取消导出 · 已保存 %1 项，失败 %2 项</translation>
+    </message>
 </context>
 <context>
     <name>mvpview::PanoramaCanvas</name>
@@ -5929,6 +5800,17 @@ Returned to the previous folder.</source>
     <message>
         <source>Logs: %1 days / %2 MiB. Crash reports: %3 days / %4 reports / %5 MiB. Active sessions are protected.</source>
         <translation>保留策略：日志 %1 天 / %2 MiB；崩溃报告 %3 天 / %4 份 / %5 MiB。正在运行的会话受保护不会被清理。</translation>
+    </message>
+    <message>
+        <source>Logs: %1 days / %2 MB. Crash reports: %3 days / %4 reports / %5 MB. Active sessions are protected.</source>
+        <translation>保留策略：日志 %1 天 / %2 MB；崩溃报告 %3 天 / %4 份 / %5 MB。正在运行的会话受保护不会被清理。</translation>
+    </message>
+</context>
+<context>
+    <name>CompareLumaHistogram</name>
+    <message>
+        <source>Loading…</source>
+        <translation>加载中…</translation>
     </message>
 </context>
 </TS>

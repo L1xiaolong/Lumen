@@ -9,6 +9,7 @@ ImageCanvas {
     presentationMode: controller ? controller.presentationMode : 0
     compareAmount: controller ? controller.splitAmount : 0.5
     viewSynchronized: true
+    pixelInspectionEnabled: controller ? controller.pixelValueVisible : false
     backgroundColor: Theme.canvasBackground
     smoothDisplay: !settingsController || settingsController.smoothDisplay === undefined
                    ? true : settingsController.smoothDisplay

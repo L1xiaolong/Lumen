@@ -25,6 +25,8 @@ Button {
     implicitWidth: compact ? controlSize : contentRow.implicitWidth + 20
     implicitHeight: controlSize
     padding: 0
+    hoverEnabled: true
+    focusPolicy: Qt.StrongFocus
     opacity: enabled ? 1 : Theme.disabledOpacity
     scale: control.down ? 0.93 : 1.0
     Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
@@ -32,14 +34,23 @@ Button {
     background: Rectangle {
         color: (control.visualActive && !control.suppressCheckedBackground)
                ? (control.forceDark
-                  ? (control.down || control.hovered ? "#383852" : "#2D2D43")
+                  ? (control.down || control.hovered ? Theme.studioActiveHover : Theme.studioActiveSurface)
                   : (control.down || control.hovered ? Theme.accentHoverSurface : Theme.accentSurface))
                : control.forceDark
-                 ? (control.down ? "#303037" : control.hovered ? "#28282E" : "transparent")
+                 ? (control.down ? Theme.studioPressed : control.hovered ? Theme.studioHover : "transparent")
                  : (control.down ? Theme.pressedSurface : control.hovered ? Theme.softHover : "transparent")
-        radius: 6
-        border.width: control.visualFocus ? 1 : 0
-        border.color: Theme.probeBlue
+        radius: Theme.radiusMd
+        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+
+        Rectangle {
+            visible: control.visualFocus
+            anchors.fill: parent
+            anchors.margins: -2
+            radius: parent.radius + 2
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.focusRing
+        }
     }
 
     contentItem: Item {
@@ -62,17 +73,32 @@ Button {
                 visible: !control.compact
                 text: control.text
                 color: control.forceDark
-                       ? (control.visualActive ? "#A5A5FF" : "#DDDDE2")
+                       ? (control.visualActive ? Theme.studioAccentText : Theme.studioInk)
                        : (control.visualActive ? Theme.accent : Theme.graphiteInk)
                 font.family: Theme.uiFont
-                font.pixelSize: 13
+                font.pixelSize: Theme.bodyFontSize
                 font.weight: Font.Medium
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
     }
 
-    ToolTip.visible: (hovered || visualFocus) && toolTipText.length > 0
-    ToolTip.text: toolTipText + (shortcutText.length > 0 ? " · " + shortcutText : "")
-    ToolTip.delay: 500
+    ToolTip {
+        id: buttonTip
+        visible: (control.hovered || control.visualFocus) && control.toolTipText.length > 0
+        text: control.toolTipText + (control.shortcutText.length > 0 ? " · " + control.shortcutText : "")
+        delay: 500
+        contentItem: Text {
+            text: buttonTip.text
+            color: control.forceDark ? Theme.inspectionText : Theme.graphiteInk
+            font.family: Theme.uiFont
+            font.pixelSize: Theme.captionFontSize
+        }
+        background: Rectangle {
+            color: control.forceDark ? Theme.inspectionOverlay : Theme.raisedSurface
+            radius: Theme.radiusMd
+            border.width: 1
+            border.color: control.forceDark ? Theme.inspectionOverlayBorder : Theme.borderStrong
+        }
+    }
 }

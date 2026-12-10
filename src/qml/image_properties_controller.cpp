@@ -1,6 +1,7 @@
 #include "qml/image_properties_controller.h"
 
 #include "core/display_histogram.h"
+#include "core/format_utils.h"
 #include "core/raw_plane_access.h"
 #include "core/raw_plane_histogram.h"
 #include "io/image_loader.h"
@@ -66,8 +67,7 @@ void appendNativeProperties(QVariantList& groups, const ImageMetadata& metadata)
 }
 
 QString byteSizeText(qint64 bytes) {
-    return QLocale().formattedDataSize(std::max<qint64>(0, bytes), 2,
-                                      QLocale::DataSizeTraditionalFormat);
+    return formatFileSizeDecimal(bytes);
 }
 
 QString exposureText(double seconds) {

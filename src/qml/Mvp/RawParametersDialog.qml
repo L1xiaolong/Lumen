@@ -18,12 +18,23 @@ Dialog {
     y: parent ? Math.round((parent.height - height) / 2) : 0
     padding: Theme.popupBorderWidth
     closePolicy: Popup.CloseOnEscape
-    Overlay.modal: Rectangle { color: Theme.overlay }
+    // Keep the underlying image un-dimmed so real-time white balance / gamma edits stay accurate.
+    Overlay.modal: Rectangle { color: "transparent" }
     background: Rectangle {
         color: Theme.paperWhite
         radius: Theme.popupRadius
         border.color: Theme.borderStrong
         border.width: Theme.popupBorderWidth
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            z: -1
+            radius: Theme.popupRadius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Theme.elevationHalo
+        }
     }
     function openForPath(path) {
         content.finishEditing()

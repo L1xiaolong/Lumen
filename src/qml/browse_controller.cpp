@@ -3,6 +3,7 @@
 #include "qml/folder_tree_branch_model.h"
 
 #include "core/comparison_pixel_probe.h"
+#include "core/format_utils.h"
 #include "core/raw_plane_access.h"
 #include "io/directory_scanner.h"
 #include "io/drop_copy_operation.h"
@@ -531,6 +532,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                     snapshotStore_->saveAsync(directory, files);
                 }
                 registerPendingDirectoryWatcher();
+                setScanning(false);
                 emit contentSettled();
                 if (!incrementalScan_) {
                     bool galleryFileChanged = false;
@@ -787,6 +789,53 @@ QSize BrowseController::selectedImageSize() const {
 void BrowseController::openDirectory(const QString& path) {
     suppressProjectAutoRegister_ = false;
     openDirectoryInternal(path, true);
+}
+
+void BrowseController::clearDirectory() {
+    networkDirectoryTimer_->stop();
+    pendingNetworkPath_.clear();
+    ++directoryRequestGeneration_;
+    ++scanGeneration_;
+    scanner_->cancel();
+    scanBatchTimer_->stop();
+    pendingScanFiles_.clear();
+    pendingScanOffset_ = 0;
+    pendingScanBatchEnds_.clear();
+    snapshotReconcilePending_ = false;
+    rescanAfterDrain_ = false;
+    setScanning(false);
+    for (const auto& owner : viewportOwners_) loader_->updateViewport(owner, {}, false);
+    setGalleryPath({});
+    if (!directoryWatcher_->directories().isEmpty()) {
+        directoryWatcher_->removePaths(directoryWatcher_->directories());
+    }
+    if (!directoryWatcher_->files().isEmpty()) {
+        directoryWatcher_->removePaths(directoryWatcher_->files());
+    }
+    pendingWatcherDirectory_.clear();
+    pendingActivationPath_.clear();
+    currentDirectory_.clear();
+    navigationHistory_.clear();
+    navigationHistoryIndex_ = -1;
+    confirmedHistoryIndex_ = -1;
+    if (!filterText_.isEmpty()) {
+        filterTimer_->stop();
+        filterText_.clear();
+        filterModel_->setFilterFixedString({});
+        emit filterTextChanged();
+    }
+    if (formatFilter_ != QStringLiteral("all")) {
+        formatFilter_ = QStringLiteral("all");
+        filterModel_->setFormatFilter(formatFilter_);
+        emit formatFilterChanged();
+    }
+    clearSelection();
+    thumbnailModel_->setFiles({});
+    setStatusText(QCoreApplication::translate("BrowseController", "Choose a folder for this pane"));
+    emit currentDirectoryChanged();
+    emit navigationStateChanged();
+    emit availableFormatFiltersChanged();
+    emit currentSubfoldersChanged();
 }
 
 void BrowseController::navigateToDirectory(const QString& path) {
@@ -1424,18 +1473,22 @@ void BrowseController::sortByColumn(int mode) {
 }
 
 void BrowseController::setDetailsColumnWidth(int column, int width) {
-    if (column < static_cast<int>(BrowserSortMode::Name) ||
-        column > static_cast<int>(BrowserSortMode::Type) || width <= 0) {
+    if (column < static_cast<int>(BrowserSortMode::Name) || column > 4) {
         return;
     }
     const QString columnKey = QString::number(column);
-    if (detailsColumnWidths_.value(columnKey).toInt() == width) return;
-
-    detailsColumnWidths_.insert(columnKey, width);
+    if (width <= 0) {
+        if (!detailsColumnWidths_.contains(columnKey)) return;
+        detailsColumnWidths_.remove(columnKey);
+    } else {
+        if (detailsColumnWidths_.value(columnKey).toInt() == width) return;
+        detailsColumnWidths_.insert(columnKey, width);
+    }
     QSettings settings;
     const QString settingsKey = QStringLiteral("browser/detailsColumnWidths");
     auto savedWidths = settings.value(settingsKey).toMap();
-    savedWidths.insert(columnKey, width);
+    if (width <= 0) savedWidths.remove(columnKey);
+    else savedWidths.insert(columnKey, width);
     settings.setValue(settingsKey, savedWidths);
     emit detailsColumnWidthsChanged();
 }
@@ -1999,40 +2052,51 @@ QString BrowseController::startImageExport(const QStringList& paths, const QUrl&
     processingPaths.append(target);
     if (conflictsWithTransform(processingPaths)) return transformInProgress();
     exportBusy_ = true;
+    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+    exportCancel_ = cancelFlag;
     beginImageOperation(std::move(processingPaths), batch ? tr("Exporting %1 images…").arg(paths.size())
                                           : tr("Saving %1…").arg(QFileInfo(target).fileName()));
 
     const QPointer<BrowseController> self(this);
-    transformPool_.start([self, sources = std::move(sources), target, format, batch, overwrite] {
+    transformPool_.start([self, sources = std::move(sources), target, format, batch, overwrite, cancelFlag] {
         const auto reportProgress = [self](qsizetype completed) {
             if (!self) return;
             QMetaObject::invokeMethod(self, [self, completed] {
                 if (self) emit self->imageExportProgress(static_cast<int>(completed));
             }, Qt::QueuedConnection);
         };
-        ImageExportResult result = mvpview::exportImages(sources, target, format, batch, overwrite, reportProgress);
+        ImageExportResult result = mvpview::exportImages(sources, target, format, batch, overwrite,
+                                                         reportProgress, cancelFlag.get());
         if (!self) return;
-        QMetaObject::invokeMethod(self, [self, batch, result = std::move(result)] {
+        QMetaObject::invokeMethod(self, [self, batch, cancelFlag, result = std::move(result)] {
             if (!self) return;
+            if (self->exportCancel_ == cancelFlag) self->exportCancel_.reset();
             self->finishImageOperation();
             if (!result.savedPaths.isEmpty() &&
                 QFileInfo(result.savedPaths.first()).absolutePath() == self->currentDirectory_) {
                 self->rescanCurrentDirectory();
             }
             QString summary;
-            if (batch) {
+            if (result.cancelled) {
+                summary = tr("Export cancelled · %1 saved, %2 failed")
+                              .arg(result.savedPaths.size()).arg(result.errors.size());
+            } else if (batch) {
                 summary = tr("%1 saved, %2 failed").arg(result.savedPaths.size()).arg(result.errors.size());
             } else if (result.errors.isEmpty()) {
                 summary = tr("Saved %1").arg(QFileInfo(result.savedPaths.first()).fileName());
             } else {
                 summary = tr("Could not save image");
             }
-            self->setStatusText(batch || result.errors.isEmpty() ? summary : result.errors.first());
+            self->setStatusText(batch || result.cancelled || result.errors.isEmpty() ? summary : result.errors.first());
             notifyTransformAvailability();
             emit self->imageExportFinished(summary, result.errors);
         }, Qt::QueuedConnection);
     });
     return {};
+}
+
+void BrowseController::cancelImageExport() {
+    if (exportCancel_) exportCancel_->store(true, std::memory_order_relaxed);
 }
 
 void BrowseController::refreshTransformedPaths(const QStringList& paths) {
@@ -2154,7 +2218,7 @@ void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullRe
                 .arg(nativeSize.height())
                 .arg(bits)
                 .arg(frame->metadata.format.toUpper())
-                .arg(QLocale().formattedDataSize(frame->metadata.fileSize));
+                .arg(formatFileSizeDecimal(frame->metadata.fileSize));
     }
     emit galleryImageChanged();
 }
@@ -2383,6 +2447,7 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
         // scan uses, then reconcile it with one real scan once the batches have drained.
         scanner_->cancel();
         ++scanGeneration_; // Invalidate batches from the previous folder.
+        setScanning(false);
         snapshotReconcilePending_ = true;
         pendingScanFiles_ = *snapshotFiles;
         scanBatchTimer_->start(0);
@@ -2391,6 +2456,7 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
             diagnostics::startupContext({{"items", pendingScanFiles_.size()}}), true);
     } else {
         scanGeneration_ = scanner_->scanAsync(currentDirectory_);
+        setScanning(true);
     }
     if (!initialSelection.isEmpty()) updateSelection(initialSelection);
 }
@@ -2481,6 +2547,13 @@ void BrowseController::persistViewportScrollPositions() {
         stored.insert(it.key(), it.value());
     }
     QSettings().setValue(QStringLiteral("browser/scrollPositions"), stored);
+}
+
+void BrowseController::setScanning(bool scanning) {
+    if (scanning_ == scanning)
+        return;
+    scanning_ = scanning;
+    emit scanningChanged();
 }
 
 void BrowseController::setStatusText(const QString& text) {

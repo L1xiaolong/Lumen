@@ -7,7 +7,8 @@ PanoramaCanvas {
 
     property var controller: null
     property bool pixelInspectionEnabled: true
-    property string iconPrefix: Theme.iconPrefix
+    property string iconPrefix: "qrc:/icons/ui-dark/"
+    backgroundColor: Theme.canvasBackground
     signal contextMenuRequested(point position)
     signal closeRequested()
 
@@ -70,7 +71,7 @@ PanoramaCanvas {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             text: axis.vertical ? qsTr("V") : qsTr("H")
-            color: Theme.mutedInk
+            color: Theme.inspectionMutedText
             font.family: Theme.uiFont
             font.pixelSize: 11
         }
@@ -83,7 +84,7 @@ PanoramaCanvas {
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: TextInput.AlignHCenter
             selectByMouse: true
-            color: Theme.graphiteInk
+            color: Theme.inspectionText
             font.family: Theme.monoFont
             font.pixelSize: 12
             inputMethodHints: Qt.ImhDigitsOnly
@@ -107,10 +108,10 @@ PanoramaCanvas {
             }
             validator: IntValidator { bottom: axis.vertical ? 5 : 15; top: axis.vertical ? 150 : 120 }
             background: Rectangle {
-                color: field.activeFocus ? Theme.accentSurface : Theme.softHover
+                color: field.activeFocus ? "#2B2F52" : "#24FFFFFF"
                 radius: 4
                 border.width: field.activeFocus ? 1 : 0
-                border.color: Theme.probeBlue
+                border.color: Theme.accent
             }
             onActiveFocusChanged: if (activeFocus) selectAll()
             onAccepted: canvas.forceActiveFocus()
@@ -137,14 +138,15 @@ PanoramaCanvas {
             visible: canvas.detailMessage.length > 0
             width: detailText.implicitWidth + 20
             height: detailText.implicitHeight + 12
-            color: Qt.rgba(Theme.raisedSurface.r, Theme.raisedSurface.g, Theme.raisedSurface.b, 0.92)
-            border.color: Theme.opticalGray
+            color: Theme.inspectionOverlay
+            border.width: 1
+            border.color: Theme.inspectionOverlayBorder
             radius: 6
             Text {
                 id: detailText
                 anchors.centerIn: parent
                 text: canvas.detailMessage
-                color: Theme.graphiteInk
+                color: Theme.inspectionText
                 font.family: Theme.uiFont
                 font.pixelSize: 12
             }
@@ -153,9 +155,13 @@ PanoramaCanvas {
         Rectangle {
             width: controls.implicitWidth + 12
             height: controls.implicitHeight + 8
-            color: Qt.rgba(Theme.raisedSurface.r, Theme.raisedSurface.g, Theme.raisedSurface.b, 0.92)
-            border.color: Theme.opticalGray
+            color: Theme.inspectionOverlay
+            border.width: 1
+            border.color: Theme.inspectionOverlayBorder
             radius: 8
+
+            // Absorb clicks/double-clicks on bar padding so they do not exit full screen.
+            TapHandler { acceptedButtons: Qt.LeftButton }
 
             Row {
                 id: controls
@@ -164,29 +170,37 @@ PanoramaCanvas {
 
                 AppIconButton {
                     objectName: "panoramaTurnLeft"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "back.svg"
                     toolTipText: qsTr("Look left")
+                    shortcutText: "←"
                     autoRepeat: true
                     onClicked: canvas.turn(-1, 0)
                 }
                 AppIconButton {
                     objectName: "panoramaTurnRight"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "forward.svg"
                     toolTipText: qsTr("Look right")
+                    shortcutText: "→"
                     autoRepeat: true
                     onClicked: canvas.turn(1, 0)
                 }
                 AppIconButton {
                     objectName: "panoramaTiltUp"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "up.svg"
                     toolTipText: qsTr("Look up")
+                    shortcutText: "↑"
                     autoRepeat: true
                     onClicked: canvas.turn(0, 1)
                 }
                 AppIconButton {
                     objectName: "panoramaTiltDown"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "down.svg"
                     toolTipText: qsTr("Look down")
+                    shortcutText: "↓"
                     autoRepeat: true
                     onClicked: canvas.turn(0, -1)
                 }
@@ -195,20 +209,22 @@ PanoramaCanvas {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 1
                     height: 16
-                    color: Theme.opticalGray
+                    color: Theme.studioDivider
                 }
 
                 AppIconButton {
                     objectName: "panoramaZoomOut"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "zoom-out.svg"
                     toolTipText: qsTr("Zoom out")
+                    shortcutText: "-"
                     autoRepeat: true
                     onClicked: canvas.zoom(-1)
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     text: "FOV"
-                    color: Theme.mutedInk
+                    color: Theme.inspectionMutedText
                     font.family: Theme.uiFont
                     font.pixelSize: 11
                 }
@@ -216,21 +232,27 @@ PanoramaCanvas {
                 FovField { anchors.verticalCenter: parent.verticalCenter; vertical: true }
                 AppIconButton {
                     objectName: "panoramaZoomIn"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "zoom-in.svg"
                     toolTipText: qsTr("Zoom in")
+                    shortcutText: "+"
                     autoRepeat: true
                     onClicked: canvas.zoom(1)
                 }
                 AppIconButton {
                     objectName: "panoramaResetView"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "fit.svg"
                     toolTipText: qsTr("Reset view")
+                    shortcutText: "F"
                     onClicked: canvas.resetView()
                 }
                 AppIconButton {
                     objectName: "panoramaExitProjection"
+                    forceDark: true
                     iconSource: canvas.iconPrefix + "panorama.svg"
                     toolTipText: qsTr("Switch to flat view")
+                    shortcutText: "V"
                     onClicked: if (canvas.controller) canvas.controller.setPanoramaEnabled(false)
                 }
             }

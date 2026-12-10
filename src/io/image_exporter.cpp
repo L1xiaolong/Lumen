@@ -238,7 +238,8 @@ QStringList frameExportFormats(const QString& sourceFormat) {
 
 ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
                                   const QString& destination, const QString& format,
-                                  const std::function<void(qsizetype)>& progress) {
+                                  const std::function<void(qsizetype)>& progress,
+                                  const std::atomic<bool>* cancel) {
     ImageExportResult result;
     const QDir directory(destination);
     const QFileInfo sourceInfo(source.path);
@@ -254,6 +255,10 @@ ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
     }
     QByteArray buffer(preserveRaw ? std::min<qsizetype>(rawBytes, 1024 * 1024) : 0, Qt::Uninitialized);
     for (int index = 0; index < count; ++index) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            result.cancelled = true;
+            break;
+        }
         QString error;
         QString path;
         const auto number = QStringLiteral("%1").arg(index + 1, 4, 10, QLatin1Char('0'));
@@ -324,10 +329,15 @@ QString imageExportDestinationError(const QString& source, const QString& destin
 
 ImageExportResult exportImages(const QVector<ImageExportSource>& sources, const QString& destination,
                                const QString& format, bool batch, bool overwrite,
-                               const std::function<void(qsizetype)>& progress) {
+                               const std::function<void(qsizetype)>& progress,
+                               const std::atomic<bool>* cancel) {
     ImageExportResult result;
     const auto decoder = createDefaultImageDecoder();
     for (const auto& source : sources) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            result.cancelled = true;
+            break;
+        }
         QString error;
         QString savedPath;
         try {

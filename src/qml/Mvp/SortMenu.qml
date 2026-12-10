@@ -9,11 +9,16 @@ AppMenu {
     required property var controller
     property var workspaceController: null
 
-    function applySort(mode) {
-        if (root.workspaceController && root.workspaceController.setWorkspaceSortMode !== undefined)
+    function applySort(mode, descending) {
+        const desc = descending === undefined
+            ? (root.controller ? root.controller.sortDescending : false)
+            : descending
+        if (root.workspaceController && root.workspaceController.setWorkspaceSortOrder !== undefined)
+            root.workspaceController.setWorkspaceSortOrder(mode, desc)
+        else if (root.workspaceController && root.workspaceController.setWorkspaceSortMode !== undefined)
             root.workspaceController.setWorkspaceSortMode(mode)
         else if (root.controller)
-            root.controller.setSortMode(mode)
+            root.controller.setSortOrder(mode, desc)
     }
 
     title: qsTr("Sort by")
@@ -45,5 +50,20 @@ AppMenu {
         checkedMark: root.controller.sortMode === 3
         text: qsTr("File type")
         onTriggered: root.applySort(3)
+    }
+    AppMenuSeparator {}
+    AppMenuItem {
+        objectName: "sortAscendingAction"
+        showCheckSlot: true
+        checkedMark: !root.controller.sortDescending
+        text: qsTr("Ascending")
+        onTriggered: root.applySort(root.controller.sortMode, false)
+    }
+    AppMenuItem {
+        objectName: "sortDescendingAction"
+        showCheckSlot: true
+        checkedMark: root.controller.sortDescending
+        text: qsTr("Descending")
+        onTriggered: root.applySort(root.controller.sortMode, true)
     }
 }

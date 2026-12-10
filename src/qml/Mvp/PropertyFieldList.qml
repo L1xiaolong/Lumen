@@ -58,11 +58,11 @@ Column {
                     readOnly: true
                     selectByMouse: true
                     activeFocusOnTab: true
-                    wrapMode: TextEdit.Wrap
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
                     color: Theme.graphiteInk
                     selectionColor: Theme.explorerSelectionBg
                     selectedTextColor: Theme.graphiteInk
-                    font.family: Theme.uiFont
+                    font.family: row.modelData.mono ? Theme.monoFont : Theme.uiFont
                     font.pixelSize: 12
                     Accessible.name: (row.modelData.label || "") + ": " + text
                     Keys.onEscapePressed: root.forceActiveFocus()
@@ -84,7 +84,7 @@ Column {
                             verticalAlignment: Text.AlignVCenter
                             height: Math.max(18, implicitHeight)
                             color: Theme.graphiteInk
-                            font.family: Theme.uiFont
+                            font.family: Theme.monoFont
                             font.pixelSize: 12
                         }
                     }

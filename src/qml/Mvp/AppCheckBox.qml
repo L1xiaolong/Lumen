@@ -22,17 +22,38 @@ CheckBox {
         y: parent.height / 2 - height / 2
         radius: 4
         color: root.checked ? Theme.primaryButton : Theme.searchFieldSurface
-        border.width: root.visualFocus ? 2 : 1
-        border.color: root.visualFocus ? Theme.probeBlue
-                    : root.checked ? Theme.primaryButton
+        border.width: 1
+        border.color: root.checked ? Theme.primaryButton
                     : root.hovered ? Theme.searchFieldHoverBorder : Theme.searchFieldBorder
         Rectangle {
+            visible: root.visualFocus
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: parent.radius + 3
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.accent
+        }
+        Canvas {
             anchors.centerIn: parent
             visible: root.checked
-            width: 6
-            height: 6
-            radius: 3
-            color: Theme.primaryButtonText
+            width: 12
+            height: 12
+            antialiasing: true
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.strokeStyle = Theme.primaryButtonText
+                ctx.lineWidth = 2
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                ctx.beginPath()
+                ctx.moveTo(2.2, 6.2)
+                ctx.lineTo(4.9, 9.0)
+                ctx.lineTo(9.8, 3.2)
+                ctx.stroke()
+            }
         }
     }
 

@@ -17,15 +17,13 @@ Dialog {
 
     modal: true
     focus: true
-    width: 380
+    width: Math.min(400, parent ? parent.width - 48 : 400)
     // The content column decides the height, so long descriptions and error
     // messages wrap and grow the dialog instead of clipping or overlapping.
     height: contentLayout.implicitHeight + topPadding + bottomPadding
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    padding: 22
-    topPadding: 20
-    bottomPadding: 20
+    padding: 20
     closePolicy: Popup.CloseOnEscape
 
     function openWith(value) {
@@ -62,11 +60,34 @@ Dialog {
         color: Theme.overlay
     }
 
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
+        }
+    }
+
     background: Rectangle {
-        color: Theme.paperWhite
+        color: Theme.raisedSurface
         radius: Theme.popupRadius
         border.color: Theme.borderStrong
         border.width: Theme.popupBorderWidth
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            z: -1
+            radius: Theme.popupRadius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Theme.elevationHalo
+        }
     }
 
     contentItem: ColumnLayout {
@@ -96,6 +117,7 @@ Dialog {
             id: inputField
             objectName: "appTextInputField"
             Layout.fillWidth: true
+            invalid: errorLabel.text.length > 0
             onAccepted: root.submit()
             onTextEdited: errorLabel.text = ""
         }

@@ -140,6 +140,7 @@ class AppSettings final : public QObject {
     Q_INVOKABLE QString standardShortcutText(int standardKey) const;
     Q_INVOKABLE QVariantMap shortcutSequenceForKey(int key, int modifiers) const;
     Q_INVOKABLE QString shortcutFor(const QString& action) const;
+    Q_INVOKABLE QString validateShortcut(const QString& action, const QString& sequence) const;
     Q_INVOKABLE QString setShortcut(const QString& action, const QString& sequence);
     Q_INVOKABLE void resetShortcut(const QString& action);
     Q_INVOKABLE void resetShortcuts();

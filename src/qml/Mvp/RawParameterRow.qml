@@ -28,6 +28,11 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 32
         sourceComponent: root.editor
+        onLoaded: {
+            if (item && root.label.length > 0 && (!item.Accessible.name || item.Accessible.name.length === 0)) {
+                item.Accessible.name = Qt.binding(function() { return root.label })
+            }
+        }
     }
     Rectangle {
         visible: root.separator

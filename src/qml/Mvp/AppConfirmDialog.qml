@@ -20,6 +20,12 @@ Dialog {
     y: parent ? Math.round((parent.height - height) / 2) : 0
     padding: 20
     closePolicy: Popup.CloseOnEscape
+    onOpened: {
+        if (destructive && showCancelButton && !completedWithError)
+            cancelButton.forceActiveFocus()
+        else
+            confirmButton.forceActiveFocus()
+    }
     function showConfirmation() {
         completedWithError = false
         errorLabel.text = ""
@@ -69,6 +75,18 @@ Dialog {
     contentItem: Column {
         id: dialogContent
         spacing: 16
+        Keys.onReturnPressed: function(event) {
+            if (root.completedWithError || !root.destructive) {
+                event.accepted = true
+                root.confirmAction()
+            }
+        }
+        Keys.onEnterPressed: function(event) {
+            if (root.completedWithError || !root.destructive) {
+                event.accepted = true
+                root.confirmAction()
+            }
+        }
         Text {
             width: parent.width
             text: root.completedWithError ? qsTr("Operation incomplete") : root.dialogTitle
@@ -89,21 +107,21 @@ Dialog {
             lineHeight: Theme.descriptionLineHeight
         }
         Text { id: errorLabel; visible: false }
-        Flow {
-            width: parent.width
-            layoutDirection: Qt.RightToLeft
+        Row {
+            anchors.right: parent.right
             spacing: 8
             SettingsButton {
-                text: root.completedWithError ? qsTr("Close") : root.confirmText
-                focus: !root.showCancelButton
-                primary: !root.destructive || root.completedWithError
-                destructive: root.destructive && !root.completedWithError
-                onClicked: root.confirmAction()
-            }
-            SettingsButton {
+                id: cancelButton
                 visible: root.showCancelButton && !root.completedWithError
                 text: qsTr("Cancel")
                 onClicked: root.close()
+            }
+            SettingsButton {
+                id: confirmButton
+                text: root.completedWithError ? qsTr("Close") : root.confirmText
+                primary: !root.destructive || root.completedWithError
+                destructive: root.destructive && !root.completedWithError
+                onClicked: root.confirmAction()
             }
         }
     }

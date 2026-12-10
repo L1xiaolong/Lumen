@@ -9,9 +9,11 @@ Rectangle {
     readonly property color plotFillColor: "#40E8ECEF"
     readonly property color plotStrokeColor: "#E6F4F4F6"
     readonly property color gridColor: "#14FFFFFF"
-    property var histogramData: {
-        const revision = root.controller.histogramRevision
-        return root.controller.histogram(root.slot)
+    property var histogramData: root.controller ? root.controller.histogram(root.slot) : ({})
+    readonly property bool isLoading: !!root.controller && root.controller.slotLoading(root.slot)
+    readonly property bool hasBins: {
+        const channels = histogramData && histogramData.channels ? histogramData.channels : []
+        return channels.length > 0 && channels[0] && channels[0].bins && channels[0].bins.length > 0
     }
 
     implicitWidth: 164
@@ -22,15 +24,43 @@ Rectangle {
     border.color: Theme.inspectionOverlayBorder
     clip: true
 
-    function request() {
-        root.controller.requestHistogram(root.slot)
+    function refreshHistogram() {
+        histogramData = root.controller ? root.controller.histogram(root.slot) : ({})
+        graph.requestPaint()
     }
 
-    onHistogramDataChanged: graph.requestPaint()
+    function request() {
+        if (root.controller)
+            root.controller.requestHistogram(root.slot)
+    }
+
+    Connections {
+        target: root.controller
+        ignoreUnknownSignals: true
+        function onHistogramChanged(changedSlot) {
+            if (changedSlot < 0 || changedSlot === root.slot)
+                root.refreshHistogram()
+        }
+        function onPathsChanged() {
+            root.refreshHistogram()
+        }
+    }
+
     onSlotChanged: {
-        graph.requestPaint()
+        refreshHistogram()
         if (visible && root.controller)
             request()
+    }
+    onWidthChanged: graph.requestPaint()
+    onHeightChanged: graph.requestPaint()
+
+    Text {
+        anchors.centerIn: parent
+        visible: !root.hasBins
+        text: root.isLoading ? qsTr("Loading…") : "—"
+        color: Theme.inspectionMutedText
+        font.family: Theme.monoFont
+        font.pixelSize: Theme.metadataFontSize
     }
 
     Canvas {

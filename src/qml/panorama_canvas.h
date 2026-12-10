@@ -32,6 +32,7 @@ class PanoramaCanvas : public QQuickRhiItem {
     Q_PROPERTY(bool loading READ loading NOTIFY statusChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
     Q_PROPERTY(QString detailMessage READ detailMessage NOTIFY statusChanged)
+    Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
 
 public:
     explicit PanoramaCanvas(QQuickItem* parent = nullptr);
@@ -47,8 +48,10 @@ public:
     [[nodiscard]] bool loading() const { return loading_; }
     [[nodiscard]] QString errorText() const { return errorText_; }
     [[nodiscard]] QString detailMessage() const { return detailMessage_; }
+    [[nodiscard]] QColor backgroundColor() const { return backgroundColor_; }
     void setFieldOfView(double degrees);
     void setVerticalFieldOfView(double degrees);
+    void setBackgroundColor(const QColor& color);
 
     Q_INVOKABLE void turn(int horizontal, int vertical);
     Q_INVOKABLE void drag(double x, double y);
@@ -63,6 +66,7 @@ signals:
     void navigationChanged();
     void pixelReadoutChanged();
     void statusChanged();
+    void backgroundColorChanged();
     void imageFrameRendered();
 
 protected:
@@ -96,6 +100,7 @@ private:
     QString path_;
     QString errorText_;
     QString detailMessage_;
+    QColor backgroundColor_{QStringLiteral("#17191d")};
     quint64 generation_ = 0;
     double yaw_ = 0;
     double pitch_ = 0;

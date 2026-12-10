@@ -3,6 +3,7 @@
 #include "qml/full_screen_controller.h"
 
 #include "core/comparison_pixel_probe.h"
+#include "core/format_utils.h"
 #include "io/image_exporter.h"
 #include "io/image_loader.h"
 #include "io/raw_preset_store.h"
@@ -67,15 +68,7 @@ QString FullScreenController::fileSizeText() const {
     if (!frame_ && !panoramaEnabled_) return {};
 
     const auto bytes = frame_ ? frame_->metadata.fileSize : QFileInfo(currentPath()).size();
-    QString text = QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
-    // QLocale separates the number and unit with locale-dependent whitespace (often a normal,
-    // non-breaking, or narrow non-breaking space). The fullscreen HUD intentionally keeps the
-    // compact "100MB" form regardless of the active locale.
-    for (qsizetype index = text.size(); index > 0; --index) {
-        if (text.at(index - 1).isSpace())
-            text.remove(index - 1, 1);
-    }
-    return text;
+    return formatFileSizeDecimal(bytes);
 }
 
 QSize FullScreenController::imageSize() const {
@@ -274,24 +267,35 @@ QString FullScreenController::startFrameExport(const QString& path, const QUrl& 
         return tr("Choose a local export folder.");
 
     exportBusy_ = true;
+    auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
+    exportCancel_ = cancelFlag;
     const QPointer<FullScreenController> self(this);
     auto* app = QCoreApplication::instance();
     QThreadPool::globalInstance()->start([self, app, source = ImageExportSource{path, rawFrameParameters_},
-                                         count = frameCount_, folder = destination.toLocalFile(), format] {
+                                         count = frameCount_, folder = destination.toLocalFile(), format, cancelFlag] {
         auto result = splitImageFrames(source, count, folder, format, [self, app](qsizetype completed) {
             QMetaObject::invokeMethod(app, [self, completed] {
                 if (self) emit self->imageExportProgress(int(completed));
             }, Qt::QueuedConnection);
-        });
-        QMetaObject::invokeMethod(app, [self, result = std::move(result)] {
+        }, cancelFlag.get());
+        QMetaObject::invokeMethod(app, [self, cancelFlag, result = std::move(result)] {
             if (!self) return;
+            if (self->exportCancel_ == cancelFlag) self->exportCancel_.reset();
             self->exportBusy_ = false;
             if (!result.savedPaths.isEmpty()) emit self->filesystemChanged();
-            emit self->imageExportFinished(tr("%1 saved, %2 failed")
-                .arg(result.savedPaths.size()).arg(result.errors.size()), result.errors);
+            const QString summary = result.cancelled
+                ? tr("Export cancelled · %1 saved, %2 failed")
+                      .arg(result.savedPaths.size()).arg(result.errors.size())
+                : tr("%1 saved, %2 failed")
+                      .arg(result.savedPaths.size()).arg(result.errors.size());
+            emit self->imageExportFinished(summary, result.errors);
         }, Qt::QueuedConnection);
     });
     return {};
+}
+
+void FullScreenController::cancelImageExport() {
+    if (exportCancel_) exportCancel_->store(true, std::memory_order_relaxed);
 }
 
 void FullScreenController::fitImage() {

@@ -2,12 +2,18 @@ module Mvp
 ShortcutContext 1.0 ShortcutContext.qml
 singleton Theme 1.0 Theme.qml
 AppIconButton 1.0 AppIconButton.qml
+AppTextField 1.0 AppTextField.qml
+AppCheckBox 1.0 AppCheckBox.qml
+AppScrollBar 1.0 AppScrollBar.qml
+AppProgressBar 1.0 AppProgressBar.qml
 AppConfirmDialog 1.0 AppConfirmDialog.qml
 UpdateDialog 1.0 UpdateDialog.qml
 AppMenu 1.0 AppMenu.qml
 AppMenuItem 1.0 AppMenuItem.qml
 AppMenuSeparator 1.0 AppMenuSeparator.qml
 AppTextInputDialog 1.0 AppTextInputDialog.qml
+ItemContextMenu 1.0 ItemContextMenu.qml
+SortMenu 1.0 SortMenu.qml
 BrowserPane 1.0 BrowserPane.qml
 PaneHeader 1.0 PaneHeader.qml
 CompareStagingDock 1.0 CompareStagingDock.qml
@@ -17,6 +23,7 @@ ImagePropertiesContent 1.0 ImagePropertiesContent.qml
 ImagePropertiesPanel 1.0 ImagePropertiesPanel.qml
 ImagePropertiesDialog 1.0 ImagePropertiesDialog.qml
 ImageOperationsMenu 1.0 ImageOperationsMenu.qml
+ImageResizeDialog 1.0 ImageResizeDialog.qml
 ImageExportDialog 1.0 ImageExportDialog.qml
 ImageReadout 1.0 ImageReadout.qml
 PropertiesHistogram 1.0 PropertiesHistogram.qml
@@ -26,21 +33,25 @@ RawParameterComboBox 1.0 RawParameterComboBox.qml
 RawParametersDialog 1.0 RawParametersDialog.qml
 ProductionCompareCanvas 1.0 ProductionCompareCanvas.qml
 ProductionFullScreenCanvas 1.0 ProductionFullScreenCanvas.qml
+ProductionPanoramaCanvas 1.0 ProductionPanoramaCanvas.qml
 TopToolbar 1.0 TopToolbar.ui.qml
+WindowCaptionButtons 1.0 WindowCaptionButtons.qml
+ApplicationNotices 1.0 ApplicationNotices.qml
+ThumbnailViewport 1.0 ThumbnailViewport.qml
+NavigationThumbnail 1.0 NavigationThumbnail.qml
+ViewportMinimap 1.0 ViewportMinimap.qml
+FileToolTip 1.0 FileToolTip.qml
 ThumbnailTile 1.0 ThumbnailTile.qml
 ThumbnailBadge 1.0 ThumbnailBadge.qml
-FileToolTip 1.0 FileToolTip.qml
 PanoramaBadge 1.0 PanoramaBadge.qml
-
-ThumbnailViewport 1.0 ThumbnailViewport.qml
-
 SettingsButton 1.0 SettingsButton.qml
 SettingsToggle 1.0 SettingsToggle.qml
 SettingsRow 1.0 SettingsRow.qml
 SettingsHeading 1.0 SettingsHeading.qml
 SettingsNotice 1.0 SettingsNotice.qml
 SettingsComboBox 1.0 SettingsComboBox.qml
-
+SettingsCard 1.0 SettingsCard.qml
+DiagnosticsPage 1.0 DiagnosticsPage.qml
 InspectorHeader 1.0 InspectorHeader.qml
 InspectorTabs 1.0 InspectorTabs.qml
 RawParameterRow 1.0 RawParameterRow.qml

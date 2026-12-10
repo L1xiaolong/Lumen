@@ -63,14 +63,33 @@ QtObject {
 
     // Studio inspection chrome and floating HUD overlays stay dark and translucent.
     readonly property color studioToolbar: "#141417"
+    readonly property color studioSurface: "#141417"
+    readonly property color studioElevated: "#1C1C21"
+    readonly property color studioHover: "#28282E"
+    readonly property color studioPressed: "#303037"
+    readonly property color studioActiveSurface: "#2D2D43"
+    readonly property color studioActiveHover: "#383852"
+    readonly property color studioBorder: "#1EFFFFFF"
     readonly property color studioToolbarBorder: "#18FFFFFF"
     readonly property color studioDivider: "#26262D"
+    readonly property color studioInk: "#E6E6EB"
+    readonly property color studioMutedInk: "#9E9EA8"
+    readonly property color studioAccentText: "#B4BAFF"
     readonly property color inspectionOverlay: "#D4121216"
     readonly property color inspectionOverlayMuted: "#DF121216"
     readonly property color inspectionOverlayBorder: "#20FFFFFF"
     readonly property color inspectionText: "#F4F4F6"
     readonly property color inspectionMutedText: "#9E9EA8"
     readonly property color inspectionAccentText: "#B4BAFF"
+    readonly property color dropHighlightOverlay: darkMode ? "#1E8E97FF" : "#144C58C0"
+    readonly property color dropHighlightBorder: accent
+    readonly property color focusRing: accent
+
+    function slotAccent(index) {
+        const colors = ["#5B6AE6", "#168F76", "#D97706", "#C84B93"]
+        const idx = Number.isFinite(index) ? Math.max(0, Math.min(colors.length - 1, Math.floor(index))) : 0
+        return colors[idx]
+    }
 
     // Compact file-type badges used by image metadata rows.
     readonly property color encodedBadgeSurface: darkMode ? "#21263B" : "#ECEEFF"
@@ -85,7 +104,7 @@ QtObject {
 
     // Restrained neutral selection in sidebar & lists keeps accent special for CTAs.
     readonly property color sidebarActionInk: darkMode ? "#D4D4DC" : "#2E2E36"
-    readonly property color explorerSelectionBg: darkMode ? "#1AFFFFFF" : "#0D000000"
+    readonly property color explorerSelectionBg: darkMode ? "#20FFFFFF" : "#14000000"
     readonly property color explorerHoverBg: softHover
     readonly property color explorerIndentGuide: darkMode ? "#16FFFFFF" : "#10000000"
     readonly property string iconPrefix: darkMode ? "qrc:/icons/ui-dark/" : "qrc:/icons/ui/"
@@ -109,19 +128,29 @@ QtObject {
     readonly property color activePaneAccent: accent
 
     readonly property int unit: 4
+    readonly property int space1: 4
+    readonly property int space2: 8
+    readonly property int space3: 12
+    readonly property int space4: 16
+    readonly property int space5: 20
+    readonly property int space6: 24
     readonly property int toolbarHeight: 38
-    readonly property int sidebarWidth: 224
-    readonly property int workspaceRadius: 10
-    readonly property int radius: 6
-    readonly property int popupRadius: 10
+    readonly property int sidebarWidth: 208
+    readonly property int radiusSm: 4
+    readonly property int radiusMd: 6
+    readonly property int radiusLg: 10
+    readonly property int radiusXl: 14
+    readonly property int workspaceRadius: radiusLg
+    readonly property int radius: radiusMd
+    readonly property int popupRadius: radiusLg
     readonly property int popupBorderWidth: 1
     readonly property int iconSize: 20
     readonly property int touchTarget: 32
-    readonly property int fast: 120
-    readonly property int normal: 180
     readonly property int motionFast: 110
     readonly property int motionNormal: 180
     readonly property int motionSlow: 240
+    readonly property int fast: motionFast
+    readonly property int normal: motionNormal
     readonly property string uiFont:
         typeof systemUiFontFamily !== "undefined" ? systemUiFontFamily : ""
     readonly property string monoFont:
