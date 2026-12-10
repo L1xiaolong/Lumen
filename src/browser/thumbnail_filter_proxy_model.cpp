@@ -36,14 +36,22 @@ void ThumbnailFilterProxyModel::setFormatFilter(const QString& filter) {
     if (formatFilter_ == normalized) return;
     beginFilterChange();
     formatFilter_ = normalized;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+    invalidateRowsFilter();
+#endif
 }
 
 void ThumbnailFilterProxyModel::setDirectoriesHidden(bool hidden) {
     if (directoriesHidden_ == hidden) return;
     beginFilterChange();
     directoriesHidden_ = hidden;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+    invalidateRowsFilter();
+#endif
 }
 
 bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
