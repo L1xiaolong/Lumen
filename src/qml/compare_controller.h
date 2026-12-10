@@ -51,6 +51,9 @@ class CompareController final : public QObject {
     int histogramRevision() const { return histogramRevision_; }
     Q_INVOKABLE QString fileText(int slot) const;
     Q_INVOKABLE QString cameraText(int slot) const;
+    Q_INVOKABLE QString slotError(int slot) const;
+    Q_INVOKABLE bool slotLoading(int slot) const;
+    Q_INVOKABLE bool canRotateSlot(int slot) const;
 
     Q_INVOKABLE void setPaths(const QStringList& paths);
     Q_INVOKABLE void closeSession();

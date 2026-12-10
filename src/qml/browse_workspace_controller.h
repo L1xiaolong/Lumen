@@ -45,6 +45,7 @@ class BrowseWorkspaceController final : public QObject {
     Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
     Q_PROPERTY(int projectCount READ projectCount NOTIFY projectsChanged)
     Q_PROPERTY(QString lastRemovedProjectName READ lastRemovedProjectName NOTIFY lastRemovedProjectChanged)
+    Q_PROPERTY(int thumbnailRevision READ thumbnailRevision NOTIFY thumbnailRevisionChanged)
 
   public:
     BrowseWorkspaceController(std::shared_ptr<const IImageDecoder> decoder,
@@ -74,6 +75,8 @@ class BrowseWorkspaceController final : public QObject {
     [[nodiscard]] QVariantList projects() const;
     [[nodiscard]] int projectCount() const;
     [[nodiscard]] QString lastRemovedProjectName() const;
+    [[nodiscard]] int thumbnailRevision() const { return thumbnailRevision_; }
+    Q_INVOKABLE QString thumbnailUrlForPath(const QString& path) const;
     void retranslate();
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
 
@@ -94,6 +97,7 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void setActiveDisplayMode(int mode);
     Q_INVOKABLE void setWorkspaceSortMode(int mode);
+    Q_INVOKABLE void setWorkspaceSortOrder(int mode, bool descending);
     Q_INVOKABLE void compareSelected();
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void startDeferredInitialDirectory();
@@ -126,6 +130,7 @@ class BrowseWorkspaceController final : public QObject {
     void paneDirectoriesChanged();
     void projectsChanged();
     void lastRemovedProjectChanged();
+    void thumbnailRevisionChanged();
     void projectChildrenLoaded(const QString& path, const QVariantList& children, bool available);
     void favoriteChildrenLoaded(const QString& path, const QStringList& children, bool available);
     void compareRequested(const QStringList& paths);
@@ -177,6 +182,7 @@ class BrowseWorkspaceController final : public QObject {
     QSet<QString> loadingProjectChildren_;
     QVector<ProjectEntry> projects_;
     std::optional<QPair<ProjectEntry, int>> lastRemovedProject_;
+    QVector<QPair<QPointer<BrowseController>, QString>> lastRemovedPaneDirectories_;
     bool projectProbeRunning_ = false;
     QString workspaceRoot_;
     QList<QPair<QString, QString>> recentComparePairs_;
@@ -187,6 +193,7 @@ class BrowseWorkspaceController final : public QObject {
     bool synchronizingRecentLocations_ = false;
     bool synchronizingSortOrder_ = false;
     bool synchronizingGridWidth_ = false;
+    int thumbnailRevision_ = 0;
     BrowseController* pendingTransferPane_ = nullptr;
 };
 

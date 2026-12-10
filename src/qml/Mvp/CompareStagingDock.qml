@@ -24,15 +24,23 @@ Rectangle {
 
     visible: selectedCount > 0
     width: Math.min(parent ? parent.width - 32 : 760, dockRow.implicitWidth + 18)
+    readonly property bool compactMode: (parent ? parent.width - 32 : 760) < 460
+    readonly property bool ultraCompactMode: (parent ? parent.width - 32 : 760) < 360
+    readonly property int maxVisibleSlots: ultraCompactMode ? 2 : 4
     height: 46
     radius: 23
     color: Theme.dockSurface
     border.width: 1
     border.color: Theme.dockBorder
+    clip: true
     z: 40
 
     function thumbnailSource(path) {
-        return "image://thumbnail/" + encodeURIComponent(String(path)) + "?v=0&shape=grid-fill"
+        const rev = workspaceController && workspaceController.thumbnailRevision !== undefined
+            ? workspaceController.thumbnailRevision : 0
+        if (workspaceController && workspaceController.thumbnailUrlForPath !== undefined)
+            return workspaceController.thumbnailUrlForPath(String(path))
+        return "image://thumbnail/" + encodeURIComponent(String(path)) + "?v=" + rev + "&shape=grid-fill"
     }
 
     function fileNameOf(path) {
@@ -50,13 +58,15 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 5
             Repeater {
-                model: root.selectedPaths.slice(0, 4)
+                model: root.selectedPaths.slice(0, root.maxVisibleSlots)
                 delegate: Item {
                     id: slotItem
                     required property string modelData
                     required property int index
                     width: 32
                     height: 32
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Remove %1 from compare queue").arg(root.fileNameOf(modelData))
 
                     Rectangle {
                         anchors.fill: parent
@@ -132,7 +142,7 @@ Rectangle {
             }
 
             Rectangle {
-                visible: root.selectedCount > 4
+                visible: root.selectedCount > root.maxVisibleSlots
                 width: 28
                 height: 28
                 anchors.verticalCenter: parent.verticalCenter
@@ -142,7 +152,7 @@ Rectangle {
                 border.color: Theme.borderSubtle
                 Text {
                     anchors.centerIn: parent
-                    text: "+" + (root.selectedCount - 4)
+                    text: "+" + (root.selectedCount - root.maxVisibleSlots)
                     color: Theme.mutedInk
                     font.family: Theme.monoFont
                     font.pixelSize: 10
@@ -197,7 +207,7 @@ Rectangle {
         // Swap A <-> B order
         Button {
             id: swapBtn
-            visible: root.selectedCount >= 2 && root.selectedCount <= 4
+            visible: !root.compactMode && root.selectedCount >= 2 && root.selectedCount <= 4
             anchors.verticalCenter: parent.verticalCenter
             height: 28
             leftPadding: 8
@@ -274,7 +284,7 @@ Rectangle {
                     font.weight: Theme.emphasisFontWeight
                 }
                 Rectangle {
-                    visible: root.canCompare && root.compareShortcutText.length > 0
+                    visible: !root.compactMode && root.canCompare && root.compareShortcutText.length > 0
                     anchors.verticalCenter: parent.verticalCenter
                     width: keyLabel.implicitWidth + 8
                     height: 16

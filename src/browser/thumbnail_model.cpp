@@ -1,5 +1,6 @@
 #include "browser/thumbnail_model.h"
 
+#include "core/format_utils.h"
 #include "io/image_loader.h"
 #include "io/panorama_source.h"
 #include "io/raw_preset_store.h"
@@ -19,12 +20,7 @@
 namespace mvpview {
 namespace {
 QString formattedFileSize(qint64 bytes) {
-    constexpr qint64 mebibyte = 1024LL * 1024LL;
-    if (bytes >= mebibyte) {
-        return QStringLiteral("%1 MB")
-            .arg(QLocale().toString(static_cast<double>(bytes) / mebibyte, 'f', 1));
-    }
-    return QStringLiteral("%1 KB").arg(QLocale().toString(qMax<qint64>(1, bytes / 1024)));
+    return formatFileSizeDecimal(bytes);
 }
 
 QString platformFolderIconName() {

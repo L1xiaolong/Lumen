@@ -12,6 +12,10 @@ MenuItem {
     // QQuickMenu still accounts for an invisible item's implicit size when calculating its
     // content height. Conditional actions must collapse completely instead of leaving a blank row.
     implicitHeight: visible ? 28 : 0
+    implicitWidth: visible
+        ? Math.ceil(leftPadding + rightPadding + (showCheckSlot ? 18 : 0) + titleLabel.implicitWidth
+                    + (subMenu ? 24 : (shortcutText.length > 0 ? shortcutLabel.implicitWidth + 16 : 0)))
+        : 0
     height: implicitHeight
     leftPadding: 10
     rightPadding: 10
@@ -52,6 +56,7 @@ MenuItem {
         }
 
         Text {
+            id: titleLabel
             anchors.left: parent.left
             anchors.leftMargin: control.showCheckSlot ? 18 : 0
             anchors.right: parent.right

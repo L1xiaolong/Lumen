@@ -198,13 +198,22 @@ Rectangle {
                 Repeater {
                     model: root.exposurePills
                     delegate: Rectangle {
+                        id: exposurePill
                         required property var modelData
+                        readonly property string formattedPillText:
+                            modelData.id === "iso" && !String(modelData.value).toUpperCase().startsWith("ISO")
+                            ? "ISO " + modelData.value : String(modelData.value)
                         width: pillRow.implicitWidth + 16
                         height: 26
                         radius: 6
                         color: Theme.subtleSurface
                         border.width: 1
                         border.color: Theme.borderSubtle
+                        Accessible.name: (modelData.label ? modelData.label + ": " : "") + formattedPillText
+                        HoverHandler { id: pillHover }
+                        ToolTip.visible: pillHover.hovered && Boolean(modelData.label)
+                        ToolTip.delay: 400
+                        ToolTip.text: (modelData.label || "") + ": " + formattedPillText
                         Row {
                             id: pillRow
                             anchors.centerIn: parent
@@ -214,20 +223,42 @@ Rectangle {
                                 width: 6
                                 height: 6
                                 radius: 3
-                                color: modelData.id === "aperture" ? Theme.accent
-                                     : modelData.id === "exposure" ? Theme.encodedBadgeText
-                                     : modelData.id === "iso" ? Theme.rawBadgeText
+                                color: exposurePill.modelData.id === "aperture" ? Theme.accent
+                                     : exposurePill.modelData.id === "exposure" ? Theme.encodedBadgeText
+                                     : exposurePill.modelData.id === "iso" ? Theme.rawBadgeText
                                      : Theme.yuvBadgeText
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.value
+                                text: exposurePill.formattedPillText
                                 color: Theme.graphiteInk
                                 font.family: Theme.monoFont
                                 font.pixelSize: 11
                                 font.weight: Theme.emphasisFontWeight
                             }
                         }
+                    }
+                }
+            }
+            Repeater {
+                model: root.hasItem && root.effectiveTab === 2 ? root.controller.warnings : []
+                delegate: Rectangle {
+                    required property string modelData
+                    width: body.width
+                    height: warning.implicitHeight + 24
+                    radius: Theme.radius
+                    color: Theme.dangerSurface
+                    border.color: Theme.dangerBorder
+                    Text {
+                        id: warning
+                        x: 12; y: 12
+                        width: parent.width - 24
+                        text: parent.modelData
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        color: Theme.danger
                     }
                 }
             }
@@ -325,28 +356,6 @@ Rectangle {
                 height: visible ? implicitHeight : 0
                 active: visible && root.inspectionActive
                 controller: root.controller
-            }
-            Repeater {
-                model: root.hasItem && root.effectiveTab === 2 ? root.controller.warnings : []
-                delegate: Rectangle {
-                    required property string modelData
-                    width: body.width
-                    height: warning.implicitHeight + 24
-                    radius: Theme.radius
-                    color: Theme.dangerSurface
-                    border.color: Theme.dangerBorder
-                    Text {
-                        id: warning
-                        x: 12; y: 12
-                        width: parent.width - 24
-                        text: parent.modelData
-                        textFormat: Text.PlainText
-                        wrapMode: Text.WrapAnywhere
-                        font.family: Theme.uiFont
-                        font.pixelSize: 12
-                        color: Theme.danger
-                    }
-                }
             }
 
         }

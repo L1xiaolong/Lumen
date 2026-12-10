@@ -28,8 +28,12 @@ Item {
     readonly property bool detailsMode: displayMode === 1
     readonly property bool macStyle: Qt.platform.os === "osx"
     readonly property int detailsRowRadius: macStyle ? Theme.radius : 2
-    readonly property string modifiedText: detailsMode && !isNaN(modifiedAt.getTime())
-                                          ? modifiedAt.toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+    readonly property string modifiedText: {
+        if (!detailsMode || isNaN(modifiedAt.getTime())) return ""
+        const pad = function(n) { return n < 10 ? "0" + n : String(n) }
+        return modifiedAt.getFullYear() + "-" + pad(modifiedAt.getMonth() + 1) + "-" + pad(modifiedAt.getDate())
+            + " " + pad(modifiedAt.getHours()) + ":" + pad(modifiedAt.getMinutes())
+    }
     property bool requestThumbnail: true
     property bool componentReady: false
     property bool visualStarted: false
@@ -124,11 +128,8 @@ Item {
                 id: technicalText
                 objectName: metadataStrip.labelObjectName
                 Layout.fillWidth: true
-                readonly property string compactSize:
-                    metadataStrip.sizeText
-                        .replace(" MiB", "M").replace(" KiB", "K").replace(" GiB", "G")
-                        .replace(" MB", "M").replace(" KB", "K").replace(" GB", "G")
-                readonly property bool showBitDepth: metadataStrip.width >= 150
+                readonly property string compactSize: metadataStrip.sizeText
+                readonly property bool showBitDepth: metadataStrip.width >= 164
                 text: metadataStrip.directory
                       ? qsTr("Folder")
                       : root.rawParametersRequired
@@ -529,28 +530,33 @@ Item {
         }
     }
 
-    DropArea {
-        id: folderDropArea
+    Loader {
         anchors.fill: parent
-        enabled: root.directory
-        onEntered: function(drag) {
-            if (drag.hasUrls)
-                drag.acceptProposedAction()
-        }
-        onDropped: function(drop) {
-            if (!drop.hasUrls)
-                return
-            root.controller.copyDroppedUrlsInto(drop.urls, root.path)
-            drop.acceptProposedAction()
-        }
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: 3
-            visible: folderDropArea.containsDrag
-            radius: Theme.radius
-            color: "#197893A6"
-            border.color: Theme.primaryButton
-            border.width: 2
+        active: root.directory
+        sourceComponent: Component {
+            DropArea {
+                id: folderDropArea
+                anchors.fill: parent
+                onEntered: function(drag) {
+                    if (drag.hasUrls)
+                        drag.acceptProposedAction()
+                }
+                onDropped: function(drop) {
+                    if (!drop.hasUrls)
+                        return
+                    root.controller.copyDroppedUrlsInto(drop.urls, root.path)
+                    drop.acceptProposedAction()
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    visible: folderDropArea.containsDrag
+                    radius: Theme.radius
+                    color: Theme.dropHighlightOverlay
+                    border.color: Theme.dropHighlightBorder
+                    border.width: 2
+                }
+            }
         }
     }
 

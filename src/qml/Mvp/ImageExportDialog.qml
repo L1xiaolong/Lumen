@@ -15,10 +15,21 @@ Item {
     readonly property int itemCount: frameCount > 1 ? frameCount : sourcePaths.length
     property bool selecting: false
     property bool running: false
+    property bool cancelling: false
     property bool finishing: false
     property int completed: 0
     property string feedbackTitle: ""
     property string feedbackDetails: ""
+    property string destinationFolderPath: ""
+    property url destinationFolderUrl: ""
+
+    function folderUrlFromDestination(destination, isBatch) {
+        const raw = destination ? destination.toString() : ""
+        if (raw.length === 0) return ""
+        if (isBatch) return raw
+        const slash = raw.lastIndexOf("/")
+        return slash > 0 ? raw.slice(0, slash) : raw
+    }
 
     function openForSelection(controller) {
         if (blockingPopupVisible) return
@@ -60,7 +71,10 @@ Item {
                 return
             }
             if (!format) return
+            root.destinationFolderUrl = root.folderUrlFromDestination(destination, root.batch)
+            root.destinationFolderPath = decodeURIComponent(root.destinationFolderUrl.toString().replace(/^file:\/\//, ""))
             root.completed = 0
+            root.cancelling = false
             root.running = true
             const startError = root.frameCount > 1
                 ? root.targetController.startFrameExport(root.sourcePaths[0], destination, format)
@@ -78,7 +92,7 @@ Item {
         function onImageExportFinished(summary, errors) {
             if (!root.running || root.finishing) return
             root.finishing = true
-            root.completed = root.itemCount
+            if (!root.cancelling) root.completed = root.itemCount
             root.feedbackTitle = root.batch || errors.length > 0 ? summary : ""
             root.feedbackDetails = errors.join("\n")
             finishAnimation.restart()
@@ -90,6 +104,7 @@ Item {
         interval: Theme.motionSlow + 16
         onTriggered: {
             root.running = false
+            root.cancelling = false
             root.finishing = false
             if (root.feedbackTitle.length > 0) closeButton.forceActiveFocus()
             else exportDialog.close()
@@ -110,11 +125,33 @@ Item {
         onOpened: if (!root.running) closeButton.forceActiveFocus()
 
         Overlay.modal: Rectangle { color: Theme.overlay }
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
+                NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
+            }
+        }
         background: Rectangle {
             color: Theme.raisedSurface
             radius: Theme.popupRadius
             border.color: Theme.borderStrong
             border.width: Theme.popupBorderWidth
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: -3
+                z: -1
+                radius: Theme.popupRadius + 3
+                color: "transparent"
+                border.width: 3
+                border.color: Theme.elevationHalo
+            }
         }
         contentItem: Column {
             spacing: 12
@@ -135,7 +172,8 @@ Item {
                 width: parent.width
                 spacing: 8
                 Label {
-                    text: root.batch ? qsTr("%1 of %2 processed").arg(root.completed).arg(root.itemCount)
+                    text: root.cancelling ? qsTr("Cancelling…")
+                        : root.batch ? qsTr("%1 of %2 processed").arg(root.completed).arg(root.itemCount)
                                      : qsTr("Saving image…")
                     color: Theme.mutedInk
                     font.family: Theme.uiFont
@@ -216,16 +254,49 @@ Item {
                     background: null
                 }
             }
+            Text {
+                visible: !root.running && root.destinationFolderPath.length > 0 && root.feedbackTitle.length > 0
+                width: parent.width
+                text: root.destinationFolderPath
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                color: Theme.mutedInk
+                font.family: Theme.monoFont
+                font.pixelSize: Theme.metadataFontSize
+            }
+            Flow {
+                visible: root.running && root.batch
+                width: parent.width
+                layoutDirection: Qt.RightToLeft
+                spacing: 8
+                SettingsButton {
+                    objectName: "imageExportCancel"
+                    text: root.cancelling ? qsTr("Cancelling…") : qsTr("Cancel")
+                    enabled: !root.cancelling && !root.finishing
+                    onClicked: {
+                        root.cancelling = true
+                        if (root.targetController && root.targetController.cancelImageExport)
+                            root.targetController.cancelImageExport()
+                    }
+                }
+            }
             Flow {
                 visible: !root.running
                 width: parent.width
                 layoutDirection: Qt.RightToLeft
+                spacing: 8
                 SettingsButton {
                     id: closeButton
                     objectName: "imageExportClose"
                     primary: true
                     text: qsTr("Close")
                     onClicked: exportDialog.close()
+                }
+                SettingsButton {
+                    objectName: "imageExportOpenFolder"
+                    visible: root.destinationFolderUrl.toString().length > 0 && root.feedbackTitle.length > 0
+                    text: qsTr("Open folder")
+                    onClicked: Qt.openUrlExternally(root.destinationFolderUrl)
                 }
             }
         }

@@ -15,6 +15,7 @@ Item {
     Row {
         anchors.fill: parent
         Repeater {
+            id: tabRepeater
             model: root.labels
             delegate: Button {
                 id: tab
@@ -43,8 +44,20 @@ Item {
                     border.width: tab.visualFocus ? 2 : 0
                     border.color: Theme.probeBlue
                 }
-                Keys.onLeftPressed: root.selected((root.currentIndex + root.labels.length - 1) % root.labels.length)
-                Keys.onRightPressed: root.selected((root.currentIndex + 1) % root.labels.length)
+                Keys.onLeftPressed: function(event) {
+                    const next = (root.currentIndex + root.labels.length - 1) % root.labels.length
+                    root.selected(next)
+                    const target = tabRepeater.itemAt(next)
+                    if (target) target.forceActiveFocus()
+                    event.accepted = true
+                }
+                Keys.onRightPressed: function(event) {
+                    const next = (root.currentIndex + 1) % root.labels.length
+                    root.selected(next)
+                    const target = tabRepeater.itemAt(next)
+                    if (target) target.forceActiveFocus()
+                    event.accepted = true
+                }
             }
         }
     }

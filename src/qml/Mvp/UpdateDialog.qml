@@ -22,7 +22,7 @@ Dialog {
     modal: true
     focus: true
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
-    onOpened: if (closeButton.visible) closeButton.forceActiveFocus()
+    onOpened: Qt.callLater(root.focusStateAction)
     onStateNameChanged: {
         if (showNotes)
             notesFlickable.contentY = 0
@@ -34,10 +34,14 @@ Dialog {
             return
         if (cancelButton.visible)
             cancelButton.forceActiveFocus()
+        else if (installButton.visible)
+            installButton.forceActiveFocus()
         else if (openInstallerButton.visible)
             openInstallerButton.forceActiveFocus()
         else if (retryButton.visible)
             retryButton.forceActiveFocus()
+        else if (laterButton.visible)
+            laterButton.forceActiveFocus()
         else if (closeButton.visible)
             closeButton.forceActiveFocus()
         else
@@ -83,16 +87,34 @@ Dialog {
             Layout.fillWidth: true
             spacing: 12
 
+            Rectangle {
+                visible: root.isError
+                Layout.preferredWidth: 28
+                Layout.preferredHeight: 28
+                Layout.alignment: Qt.AlignVCenter
+                radius: 14
+                color: Theme.dangerSurface
+                border.width: 1
+                border.color: Theme.dangerBorder
+                Text {
+                    anchors.centerIn: parent
+                    text: "!"
+                    color: Theme.danger
+                    font.family: Theme.uiFont
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                }
+            }
+
             Image {
+                visible: !root.isError
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
                 Layout.alignment: Qt.AlignVCenter
                 sourceSize.width: 56
                 sourceSize.height: 56
                 smooth: true
-                source: root.isError
-                        ? (Theme.iconPrefix + "close.svg")
-                        : "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none'><path fill='%235B5BD6' d='M244 64C250 61 256 65 256 72V246H220V358L84 428C73 434 64 428 64 415V168C64 150 73 136 90 128L244 64Z'/><path fill='%23A5A5FF' d='M428 86C438 81 448 88 448 100V356C448 374 439 387 422 393L256 448C246 452 238 448 238 438V270H274V158L428 86Z'/></svg>"
+                source: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none'><path fill='%235B5BD6' d='M244 64C250 61 256 65 256 72V246H220V358L84 428C73 434 64 428 64 415V168C64 150 73 136 90 128L244 64Z'/><path fill='%23A5A5FF' d='M428 86C438 81 448 88 448 100V356C448 374 439 387 422 393L256 448C246 452 238 448 238 438V270H274V158L428 86Z'/></svg>"
             }
 
             ColumnLayout {
@@ -104,6 +126,8 @@ Dialog {
                     spacing: 8
 
                     Text {
+                        Layout.fillWidth: !root.showNotes
+                        Layout.maximumWidth: root.showNotes ? 340 : 480
                         text: {
                             switch (root.stateName) {
                             case "available": return qsTr("Lumen %1 is available").arg(root.controller.latestVersion)
@@ -408,6 +432,7 @@ Dialog {
             }
 
             SettingsButton {
+                id: installButton
                 objectName: "installInAppUpdateButton"
                 visible: root.showNotes && root.controller.canStartUpdate
                 text: qsTr("Update now")

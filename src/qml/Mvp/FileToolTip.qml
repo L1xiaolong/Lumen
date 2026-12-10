@@ -33,9 +33,9 @@ ToolTip {
             text: control.fileName
             textFormat: Text.PlainText
             elide: Text.ElideMiddle
-            color: Theme.inspectionText
+            color: Theme.darkMode ? Theme.inspectionText : Theme.graphiteInk
             font.family: Theme.uiFont
-            font.pixelSize: 12
+            font.pixelSize: Theme.captionFontSize
             font.weight: Font.Medium
         }
         Text {
@@ -45,9 +45,9 @@ ToolTip {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             visible: text.length > 0
-            color: Theme.inspectionMutedText
+            color: Theme.darkMode ? Theme.inspectionMutedText : Theme.mutedInk
             font.family: Theme.uiFont
-            font.pixelSize: 11
+            font.pixelSize: Theme.metadataFontSize
         }
     }
     enter: Transition {
@@ -60,9 +60,9 @@ ToolTip {
         NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
     }
     background: Rectangle {
-        color: "#EB18181B"
-        radius: 6
+        color: Theme.darkMode ? Theme.inspectionOverlay : Theme.raisedSurface
+        radius: Theme.radiusMd
         border.width: 1
-        border.color: "#24FFFFFF"
+        border.color: Theme.darkMode ? Theme.inspectionOverlayBorder : Theme.borderStrong
     }
 }

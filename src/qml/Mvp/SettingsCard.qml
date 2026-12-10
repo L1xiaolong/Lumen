@@ -49,6 +49,7 @@ Popup {
     property string candidateLabel: ""
     property string shortcutError: ""
     property string shortcutMessage: ""
+    property string generalMessage: ""
     readonly property var sections: [
         { label: qsTr("General"), description: qsTr("Language, startup, file operations, and updates.") },
         { label: qsTr("Display"), description: qsTr("Theme, canvas background, color management, and image presentation.") },
@@ -139,17 +140,23 @@ Popup {
         shortcutRecorder.open()
         captureArea.forceActiveFocus()
     }
+    function shortcutValidationMessage(result) {
+        if (result === "invalid" || result === "unknown")
+            return qsTr("Press a valid keyboard shortcut.")
+        if (result === "reserved")
+            return qsTr("This shortcut is reserved for an existing action.")
+        if (result.length > 0)
+            return qsTr("This shortcut is already assigned to “%1”.").arg(root.shortcutLabel(result))
+        return ""
+    }
     function saveShortcut() {
         if (!root.settingsController || root.candidateSequence.length === 0)
             return
         const result = root.settingsController.setShortcut(root.recordingAction, root.candidateSequence)
-        if (result === "invalid" || result === "unknown")
-            root.shortcutError = qsTr("Press a valid keyboard shortcut.")
-        else if (result === "reserved")
-            root.shortcutError = qsTr("This shortcut is reserved for an existing action.")
-        else if (result.length > 0)
-            root.shortcutError = qsTr("This shortcut is already assigned to “%1”.").arg(root.shortcutLabel(result))
-        else {
+        const error = root.shortcutValidationMessage(result)
+        if (error.length > 0) {
+            root.shortcutError = error
+        } else {
             root.shortcutMessage = qsTr("Shortcut saved.")
             shortcutRecorder.close()
         }
@@ -182,6 +189,7 @@ Popup {
         scrollPositions = [0, 0, 0, 0]
         loadedSection = -1
         shortcutMessage = ""
+        generalMessage = ""
         pageFlickable.contentY = 0
     }
     onClosed: {
@@ -273,11 +281,11 @@ Popup {
                 focusPolicy: Qt.StrongFocus
                 onClicked: if (root.settingsController) root.settingsController.openRepository()
                 contentItem: Text {
-                    text: projectLink.text
-                    color: Theme.probeBlue
+                    text: projectLink.text + " ↗"
+                    color: projectLink.hovered ? Theme.accent : Theme.mutedInk
                     font.family: Theme.uiFont
                     font.pixelSize: 11
-                    font.underline: true
+                    font.weight: Font.Medium
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
@@ -307,7 +315,7 @@ Popup {
         Column {
             id: headerLabels
             x: 24; y: 22
-            width: parent.width - 48
+            width: parent.width - 72
             spacing: 6
             Text {
                 text: root.sections[root.currentSection].label
@@ -317,6 +325,19 @@ Popup {
                 font.weight: Theme.emphasisFontWeight
             }
             BodyText { text: root.sections[root.currentSection].description }
+        }
+        AppIconButton {
+            objectName: "settingsHeaderCloseButton"
+            anchors.right: parent.right
+            anchors.rightMargin: 16
+            anchors.top: parent.top
+            anchors.topMargin: 18
+            controlSize: 28
+            renderedIconSize: 14
+            iconSource: Theme.iconPrefix + "close.svg"
+            toolTipText: qsTr("Close")
+            shortcutText: "Esc"
+            onClicked: root.close()
         }
         Rectangle { x: 24; width: parent.width - 48; anchors.bottom: parent.bottom; height: 1; color: Theme.borderSubtle }
     }
@@ -331,7 +352,20 @@ Popup {
         contentHeight: Math.max(height, pageLoader.y + (pageLoader.pageItem ? pageLoader.pageItem.implicitHeight : 0) + 24)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: ScrollBar {
+            id: settingsScrollBar
+            policy: pageFlickable.contentHeight > pageFlickable.height + 1
+                    ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            implicitWidth: 8
+            padding: 2
+            contentItem: Rectangle {
+                implicitWidth: 4
+                radius: 2
+                color: settingsScrollBar.pressed ? Theme.mutedInk : Theme.faintInk
+                opacity: settingsScrollBar.active || settingsScrollBar.hovered ? 0.85 : 0.42
+                Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
+            }
+        }
         Loader {
             id: pageLoader
             objectName: "settingsPageLoader"
@@ -362,7 +396,6 @@ Popup {
             anchors.rightMargin: 24
             anchors.verticalCenter: parent.verticalCenter
             text: qsTr("Close")
-            primary: true
             onClicked: root.close()
         }
     }
@@ -424,7 +457,7 @@ Popup {
                 severity: root.settingsController && root.settingsController.updateState === "error" ? "error" : root.settingsController && ["latest", "ready", "downloaded"].indexOf(root.settingsController.updateState) >= 0 ? "success" : "info"
             }
             Item { width: 1; height: 10 }
-            ProgressBar {
+            AppProgressBar {
                 objectName: "settingsUpdateProgress"
                 width: parent.width
                 visible: root.settingsController && ["checking", "downloading", "verifying", "installing"].indexOf(root.settingsController.updateState) >= 0
@@ -456,6 +489,8 @@ Popup {
                 text: qsTr("Restore default settings…")
                 onClicked: restoreDialog.showConfirmation()
             }
+            Item { width: 1; height: root.generalMessage.length > 0 ? 12 : 0 }
+            SettingsNotice { text: root.generalMessage; severity: "success" }
         }
     }
     Component {
@@ -524,6 +559,7 @@ Popup {
                 controlWidth: 210
                 SettingsComboBox {
                     objectName: "settingsThumbnailPresentation"
+                    width: parent.width
                     Accessible.name: qsTr("Thumbnail presentation")
                     model: [qsTr("Complete image"), qsTr("Fill preview frame")]
                     currentIndex: root.settingsController && root.settingsController.thumbnailPresentation === "fill" ? 1 : 0
@@ -598,7 +634,20 @@ Popup {
                             radius: Theme.radius
                             color: Theme.paperWhite
                             border.color: Theme.opticalGray
-                            Text { anchors.centerIn: parent; text: shortcutRow.modelData.nativeSequence; color: Theme.graphiteInk; font.family: Theme.monoFont; font.pixelSize: 12 }
+                            clip: true
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                horizontalAlignment: Text.AlignHCenter
+                                elide: Text.ElideRight
+                                text: shortcutRow.modelData.nativeSequence
+                                color: Theme.graphiteInk
+                                font.family: Theme.monoFont
+                                font.pixelSize: 12
+                            }
                         }
                         SettingsButton {
                             id: resetButton
@@ -675,6 +724,7 @@ Popup {
         focus: true
         padding: 20
         closePolicy: Popup.CloseOnEscape
+        Overlay.modal: Rectangle { color: Theme.overlay }
         background: Rectangle {
             color: Theme.paperWhite
             radius: Theme.popupRadius
@@ -713,13 +763,20 @@ Popup {
                         shortcutRecorder.close()
                         return
                     }
+                    // Allow Tab / Shift+Tab focus traversal out of the capture area so keyboard users are not trapped.
+                    if ((event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) &&
+                            (event.modifiers & ~(Qt.ShiftModifier | Qt.KeypadModifier)) === 0) {
+                        event.accepted = false
+                        return
+                    }
                     event.accepted = true
                     if (event.isAutoRepeat || !root.settingsController) return
                     const candidate = root.settingsController.shortcutSequenceForKey(event.key, event.modifiers)
                     if (!candidate.sequence) return
                     root.candidateSequence = candidate.sequence
                     root.candidateLabel = candidate.nativeSequence
-                    root.shortcutError = ""
+                    const validation = root.settingsController.validateShortcut(root.recordingAction, candidate.sequence)
+                    root.shortcutError = root.shortcutValidationMessage(validation)
                 }
             }
             SettingsNotice { text: root.shortcutError; severity: "error" }
@@ -727,7 +784,13 @@ Popup {
                 anchors.right: parent.right
                 spacing: 8
                 SettingsButton { text: qsTr("Cancel"); onClicked: shortcutRecorder.close() }
-                SettingsButton { objectName: "saveShortcutButton"; text: qsTr("Save"); primary: true; enabled: root.candidateSequence.length > 0; onClicked: root.saveShortcut() }
+                SettingsButton {
+                    objectName: "saveShortcutButton"
+                    text: qsTr("Save")
+                    primary: true
+                    enabled: root.candidateSequence.length > 0 && root.shortcutError.length === 0
+                    onClicked: root.saveShortcut()
+                }
             }
         }
     }
@@ -751,6 +814,10 @@ Popup {
         dialogTitle: qsTr("Restore default settings?")
         message: qsTr("Language, theme, color, shortcuts, updates, diagnostics, startup, and file operation preferences will be reset. Your image files are not changed.")
         confirmText: qsTr("Restore")
-        onConfirmed: { if (root.settingsController) root.settingsController.restoreDefaults(); close() }
+        onConfirmed: {
+            if (root.settingsController) root.settingsController.restoreDefaults()
+            root.generalMessage = qsTr("Default settings restored.")
+            close()
+        }
     }
 }

@@ -41,13 +41,11 @@ Dialog {
 
     modal: true
     focus: true
-    width: 430
+    width: Math.min(430, parent ? parent.width - 48 : 430)
     height: contentLayout.implicitHeight + topPadding + bottomPadding
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    padding: 22
-    topPadding: 18
-    bottomPadding: 18
+    padding: 20
     closePolicy: awaitingResize ? Popup.NoAutoClose : Popup.CloseOnEscape
 
     function openForSelection(sourceController) {
@@ -75,6 +73,7 @@ Dialog {
         if (percentageMode === percentage)
             return
         percentageMode = percentage
+        errorText = ""
         updatingFields = true
         if (percentage) {
             widthField.text = "100"
@@ -118,6 +117,10 @@ Dialog {
             errorText = qsTr("Enter positive numeric values.")
             return
         }
+        if (batch && percentageMode && (targetWidth > 1000 || targetHeight > 1000)) {
+            errorText = qsTr("Enter a percentage between 0.01% and 1000%.")
+            return
+        }
         if (!batch && percentageMode) {
             targetWidth = Math.max(1, Math.round(sourceWidth * targetWidth / 100))
             targetHeight = Math.max(1, Math.round(sourceHeight * targetHeight / 100))
@@ -140,11 +143,33 @@ Dialog {
     }
 
     Overlay.modal: Rectangle { color: Theme.overlay }
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
+        }
+    }
     background: Rectangle {
         radius: Theme.popupRadius
-        color: Theme.paperWhite
+        color: Theme.raisedSurface
         border.width: Theme.popupBorderWidth
         border.color: Theme.borderStrong
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -3
+            z: -1
+            radius: Theme.popupRadius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Theme.elevationHalo
+        }
     }
 
     contentItem: ColumnLayout {
@@ -163,8 +188,20 @@ Dialog {
         Text {
             Layout.fillWidth: true
             visible: !root.batch
+            readonly property int previewWidth: {
+                const w = Number(widthField.text)
+                if (!Number.isFinite(w) || w <= 0 || root.sourceWidth <= 0) return 0
+                return root.percentageMode ? Math.max(1, Math.round(root.sourceWidth * w / 100)) : Math.round(w)
+            }
+            readonly property int previewHeight: {
+                const h = Number(heightField.text)
+                if (!Number.isFinite(h) || h <= 0 || root.sourceHeight <= 0) return 0
+                return root.percentageMode ? Math.max(1, Math.round(root.sourceHeight * h / 100)) : Math.round(h)
+            }
             text: root.sourceWidth > 0
-                  ? qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight)
+                  ? (root.percentageMode && previewWidth > 0 && previewHeight > 0
+                     ? qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight) + "  →  " + previewWidth + " × " + previewHeight + " px"
+                     : qsTr("Original: %1 × %2 px").arg(root.sourceWidth).arg(root.sourceHeight))
                   : qsTr("Image dimensions unavailable")
             color: Theme.mutedInk
             font.family: Theme.monoFont
@@ -262,13 +299,26 @@ Dialog {
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.metadataFontSize
             }
+            IntValidator { id: pixelValidator; bottom: 1; top: 100000 }
+            DoubleValidator {
+                id: percentValidator
+                locale: "C"
+                bottom: 0.01
+                top: 1000
+                decimals: 2
+                notation: DoubleValidator.StandardNotation
+            }
             AppTextField {
                 id: widthField
                 objectName: "resizeWidthField"
                 Layout.fillWidth: true
+                placeholderText: root.batch && !root.percentageMode ? qsTr("Max width") : ""
                 inputMethodHints: Qt.ImhFormattedNumbersOnly
-                validator: DoubleValidator { bottom: 0.01; top: 100000 }
-                onTextEdited: root.updateLinkedField(true)
+                validator: root.percentageMode ? percentValidator : pixelValidator
+                onTextEdited: {
+                    root.errorText = ""
+                    root.updateLinkedField(true)
+                }
                 onAccepted: root.applyResize()
             }
             Text {
@@ -283,9 +333,13 @@ Dialog {
                 id: heightField
                 objectName: "resizeHeightField"
                 Layout.fillWidth: true
+                placeholderText: root.batch && !root.percentageMode ? qsTr("Max height") : ""
                 inputMethodHints: Qt.ImhFormattedNumbersOnly
-                validator: DoubleValidator { bottom: 0.01; top: 100000 }
-                onTextEdited: root.updateLinkedField(false)
+                validator: root.percentageMode ? percentValidator : pixelValidator
+                onTextEdited: {
+                    root.errorText = ""
+                    root.updateLinkedField(false)
+                }
                 onAccepted: root.applyResize()
             }
         }
@@ -298,7 +352,7 @@ Dialog {
             checked: root.keepAspectRatio
             onToggled: {
                 root.keepAspectRatio = checked
-                if (root.batch && checked) root.updateLinkedField(true)
+                if (checked) root.updateLinkedField(true)
             }
         }
 
@@ -306,8 +360,9 @@ Dialog {
             Layout.fillWidth: true
             visible: !root.resultSummary
             text: root.awaitingResize ? qsTr("Processing…") : root.errorText.length > 0 ? root.errorText
-                : root.batch && !root.percentageMode && root.keepAspectRatio ? qsTr("Fit each image within these dimensions.")
-                : qsTr("Interpolation: bicubic")
+                : root.batch && !root.percentageMode && root.keepAspectRatio
+                  ? qsTr("Fit each image within these dimensions. Originals are updated in place (undoable).")
+                  : qsTr("Interpolation: bicubic · Updates original in place (undoable)")
             color: root.errorText.length > 0 ? Theme.danger : Theme.mutedInk
             textFormat: Text.PlainText
             wrapMode: Text.Wrap

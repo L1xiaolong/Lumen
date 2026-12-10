@@ -580,7 +580,7 @@ QVariantMap AppSettings::shortcutSequenceForKey(int key, int modifiers) const {
             {QStringLiteral("nativeSequence"), sequence.toString(QKeySequence::NativeText)}};
 }
 
-QString AppSettings::setShortcut(const QString& action, const QString& sequence) {
+QString AppSettings::validateShortcut(const QString& action, const QString& sequence) const {
     if (!shortcutDefinition(action))
         return QStringLiteral("unknown");
     const QString normalized = normalizedShortcut(sequence);
@@ -592,6 +592,14 @@ QString AppSettings::setShortcut(const QString& action, const QString& sequence)
         if (it.key() != action && shortcutsOverlap(it.value(), normalized))
             return it.key();
     }
+    return {};
+}
+
+QString AppSettings::setShortcut(const QString& action, const QString& sequence) {
+    const QString validation = validateShortcut(action, sequence);
+    if (!validation.isEmpty())
+        return validation;
+    const QString normalized = normalizedShortcut(sequence);
     if (shortcutFor(action) == normalized)
         return {};
     shortcuts_.insert(action, normalized);

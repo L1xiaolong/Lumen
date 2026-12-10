@@ -5,6 +5,7 @@
 
 #include "core/comparison_pixel_probe.h"
 #include "core/display_histogram.h"
+#include "core/format_utils.h"
 #include "core/raw_plane_access.h"
 #include "io/image_loader.h"
 #include "io/raw_preset_store.h"
@@ -70,16 +71,6 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
             {QStringLiteral("channels"), channels}};
 }
 
-QString compactDataSize(qint64 bytes) {
-    QString text =
-        QLocale().formattedDataSize(bytes, 1, QLocale::DataSizeTraditionalFormat);
-    for (qsizetype index = text.size(); index > 0; --index) {
-        if (text.at(index - 1).isSpace())
-            text.remove(index - 1, 1);
-    }
-    return text;
-}
-
 } // namespace
 
 CompareController::CompareController(ImageLoader* loader, QObject* parent)
@@ -104,6 +95,20 @@ ImageFramePtr CompareController::frame(int slot) const {
     return slot >= 0 && slot < frames_.size() ? frames_.at(slot) : ImageFramePtr{};
 }
 
+QString CompareController::slotError(int slot) const {
+    return errors_.value(slot);
+}
+
+bool CompareController::slotLoading(int slot) const {
+    return slot >= 0 && slot < paths_.size() && !frame(slot) && errors_.value(slot).isEmpty();
+}
+
+bool CompareController::canRotateSlot(int slot) const {
+    if (slot < 0 || slot >= paths_.size())
+        return false;
+    return ImageTransformer::supportsEditing(paths_.at(slot));
+}
+
 QString CompareController::fileText(int slot) const {
     const auto value = frame(slot);
     if (!value)
@@ -115,14 +120,10 @@ QString CompareController::fileText(int slot) const {
                                  ? value->metadata.fileName
                                  : info.fileName();
     const QSize imageSize = ComparisonPixelProbe::logicalFrameSize(*value);
-    const QString resolution = imageSize.isValid()
-                                   ? QStringLiteral("%1*%2")
-                                         .arg(imageSize.width())
-                                         .arg(imageSize.height())
-                                   : QStringLiteral("—*—");
+    const QString resolution = formatDimensions(imageSize);
     const qint64 fileSize = value->metadata.fileSize;
-    const QString sizeText = fileSize > 0 ? compactDataSize(fileSize) : QStringLiteral("—");
-    return QStringLiteral("%1, %2, %3").arg(fileName, resolution, sizeText);
+    const QString sizeText = fileSize >= 0 ? formatFileSizeDecimal(fileSize) : QStringLiteral("—");
+    return QStringLiteral("%1 · %2 · %3").arg(fileName, resolution, sizeText);
 }
 
 QString CompareController::cameraText(int slot) const {

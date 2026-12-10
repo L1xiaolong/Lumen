@@ -13,6 +13,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <atomic>
+#include <memory>
+#include <optional>
+
 namespace mvpview {
 
 class QmlImageCanvas;
@@ -77,6 +81,7 @@ class FullScreenController final : public QObject {
     Q_INVOKABLE void showFrame(int index);
     Q_INVOKABLE void openFrameExportPicker(QWindow* parentWindow);
     Q_INVOKABLE QString startFrameExport(const QString& path, const QUrl& destination, const QString& format);
+    Q_INVOKABLE void cancelImageExport();
     Q_INVOKABLE void fitImage();
     Q_INVOKABLE void actualPixels();
     Q_INVOKABLE void reload();
@@ -127,6 +132,7 @@ class FullScreenController final : public QObject {
     int frameCount_ = 0;
     bool rawParametersRequired_ = false;
     bool exportBusy_ = false;
+    std::shared_ptr<std::atomic<bool>> exportCancel_;
     quint64 generation_ = 0;
     bool loading_ = false;
     bool fullRequested_ = false;

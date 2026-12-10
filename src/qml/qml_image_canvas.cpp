@@ -39,7 +39,7 @@ bool isIndependentViewAdjustment(Qt::KeyboardModifiers modifiers) {
 }
 
 constexpr int kMaximumImages = 4;
-constexpr qreal kCellSpacing = 2.0;
+constexpr qreal kCellSpacing = 1.0;
 // Hover positions arrive with sub-pixel accuracy while QCursor reports whole pixels, so a small
 // rounding difference is expected. Anything larger means the position does not describe the
 // current pointer.
@@ -981,8 +981,9 @@ void QmlImageCanvas::attachHoverWindow(QWindow* window) {
 }
 
 void QmlImageCanvas::updateHoverPolling() {
-    const bool needed = isVisible() && !frames_.isEmpty() && hoverWindow_ &&
-        hoverWindow_->isVisible() && hoverWindow_->windowState() != Qt::WindowMinimized;
+    const bool needed = pixelInspectionEnabled_ && isVisible() && !frames_.isEmpty() &&
+        hoverWindow_ && hoverWindow_->isVisible() &&
+        hoverWindow_->windowState() != Qt::WindowMinimized;
     if (needed) {
         if (!hoverProbeTimer_.isActive()) hoverProbeTimer_.start();
     } else {
@@ -993,6 +994,9 @@ void QmlImageCanvas::updateHoverPolling() {
 
 bool QmlImageCanvas::eventFilter(QObject* watched, QEvent* event) {
     if (watched != hoverWindow_) {
+        return QQuickRhiItem::eventFilter(watched, event);
+    }
+    if (!pixelInspectionEnabled_) {
         return QQuickRhiItem::eventFilter(watched, event);
     }
     switch (event->type()) {
@@ -1044,6 +1048,10 @@ void QmlImageCanvas::probePlatformHoverPosition(const QPointF& scenePosition) {
 }
 
 void QmlImageCanvas::probeHoverScenePosition(const QPointF& scenePosition, bool force) {
+    if (!pixelInspectionEnabled_) {
+        if (cursorInside_) clearPixelProbe();
+        return;
+    }
     const bool navigationChanged = lastHoverNavigationRevision_ != navigationRevision_;
     if (!force && !navigationChanged && hasLastHoverScenePosition_ &&
         scenePosition == lastHoverScenePosition_) {
@@ -1089,6 +1097,14 @@ void QmlImageCanvas::setSynchronized(bool enabled) {
         return;
     synchronized_ = enabled;
     emit synchronizedChanged();
+}
+
+void QmlImageCanvas::setPixelInspectionEnabled(bool enabled) {
+    if (pixelInspectionEnabled_ == enabled)
+        return;
+    pixelInspectionEnabled_ = enabled;
+    emit pixelInspectionEnabledChanged();
+    updateHoverPolling();
 }
 
 void QmlImageCanvas::setHoldCandidate(bool active) {
@@ -1204,7 +1220,7 @@ qreal QmlImageCanvas::dividerPosition() const {
 QVariantMap QmlImageCanvas::navigationState(int slot) const {
     const int sourceSlot = displayedSourceSlot(slot);
     const QSize imageSize = logicalImageSize(sourceSlot);
-    const QRectF cell = cellRect(slot);
+    const QRectF cell = (presentationMode_ != 0 && slot == 1) ? cellRect(0) : cellRect(slot);
     const ViewState state = effectiveViewState(sourceSlot);
     if (imageSize.isEmpty() || cell.isEmpty())
         return {{QStringLiteral("visible"), false}};
@@ -1250,6 +1266,23 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
     emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
+}
+
+void QmlImageCanvas::zoomBy(qreal factor, int slot) {
+    if (!(factor > 0.0) || frames_.isEmpty())
+        return;
+    const int clampedSlot = std::clamp(slot, 0, static_cast<int>(frames_.size()) - 1);
+    const int sourceSlot = displayedSourceSlot(clampedSlot);
+    const QSize imageSize = logicalImageSize(sourceSlot);
+    const QRectF cell = (presentationMode_ != 0 && clampedSlot == 1) ? cellRect(0) : cellRect(clampedSlot);
+    if (imageSize.isEmpty() || cell.isEmpty())
+        return;
+    const ViewState state = effectiveViewState(sourceSlot);
+    const double scale = state.pixelsPerImagePixel * factor;
+    const QPointF center(cell.width() * 0.5, cell.height() * 0.5);
+    setViewState(sourceSlot,
+                 ViewTransform::zoomAt(state, scale, center, cell.size(), imageSize),
+                 true, synchronized_);
 }
 
 void QmlImageCanvas::fitAll() {
@@ -1298,6 +1331,9 @@ QPointF QmlImageCanvas::normalizedPoint(int slot, const QPointF& position) const
 }
 
 void QmlImageCanvas::emitPixelAt(const QPointF& position) {
+    if (!pixelInspectionEnabled_) {
+        return;
+    }
     const int slot = slotAt(position);
     const int sourceSlot = displayedSourceSlot(slot);
     const QSize imageSize = logicalImageSize(sourceSlot);
@@ -1392,7 +1428,7 @@ void QmlImageCanvas::mousePressEvent(QMouseEvent* event) {
     if (presentationMode_ != 0) {
         const qreal pointer =
             presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 7.0)
+        if (std::abs(pointer - dividerPosition()) <= 12.0)
             dividerDragging_ = true;
     }
     if (!dividerDragging_) {
@@ -1427,7 +1463,7 @@ void QmlImageCanvas::mouseMoveEvent(QMouseEvent* event) {
     if (presentationMode_ != 0) {
         const qreal pointer =
             presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 7.0)
+        if (std::abs(pointer - dividerPosition()) <= 12.0)
             setCursor(presentationMode_ == 1 ? Qt::SplitHCursor : Qt::SplitVCursor);
         else
             unsetCursor();
@@ -1448,7 +1484,7 @@ void QmlImageCanvas::hoverMoveEvent(QHoverEvent* event) {
     if (presentationMode_ != 0 && !dragging_ && !dividerDragging_) {
         const qreal pointer =
             presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 7.0)
+        if (std::abs(pointer - dividerPosition()) <= 12.0)
             setCursor(presentationMode_ == 1 ? Qt::SplitHCursor : Qt::SplitVCursor);
         else
             unsetCursor();

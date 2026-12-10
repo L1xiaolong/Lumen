@@ -45,22 +45,41 @@ ComboBox {
         id: option
         required property int index
         required property var modelData
+        readonly property bool isCurrent: root.currentIndex === index
         width: root.popup.availableWidth
-        height: 26
+        height: 28
         leftPadding: 8
         rightPadding: 8
         highlighted: root.highlightedIndex === index
-        contentItem: Text {
-            text: option.modelData
-            color: Theme.graphiteInk
-            font.family: Theme.uiFont
-            font.pixelSize: 12
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+        contentItem: Item {
+            Text {
+                anchors.left: parent.left
+                anchors.right: checkMark.visible ? checkMark.left : parent.right
+                anchors.rightMargin: checkMark.visible ? 6 : 0
+                anchors.verticalCenter: parent.verticalCenter
+                text: option.modelData
+                color: option.isCurrent ? Theme.accent : Theme.graphiteInk
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.captionFontSize
+                font.weight: option.isCurrent ? Theme.emphasisFontWeight : Theme.bodyFontWeight
+                elide: Text.ElideRight
+            }
+            Text {
+                id: checkMark
+                visible: option.isCurrent
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "✓"
+                color: Theme.accent
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.captionFontSize
+                font.weight: Font.DemiBold
+            }
         }
         background: Rectangle {
-            radius: 4
-            color: option.highlighted ? Theme.softHover : "transparent"
+            radius: Theme.radiusSm
+            color: option.highlighted ? Theme.softHover
+                 : option.isCurrent ? Theme.accentSurface : "transparent"
         }
     }
     popup: Popup {
@@ -73,7 +92,7 @@ ComboBox {
             implicitHeight: contentHeight
             model: root.popup.visible ? root.delegateModel : null
             currentIndex: root.highlightedIndex
-            ScrollBar.vertical: ScrollBar { }
+            ScrollBar.vertical: AppScrollBar {}
         }
         background: Rectangle {
             radius: Theme.popupRadius

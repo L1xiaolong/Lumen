@@ -2,8 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import QtCore
-import QtQuick.Dialogs as PlatformDialogs
 import QtQuick.Layouts
 import "../Mvp"
 
@@ -23,7 +21,7 @@ Item {
     property string transientMessage: ""
     property bool transientError: false
     property int selectedSlot: 0
-    property string iconPrefix: Theme.iconPrefix
+    property bool slotFocusVisible: false
     readonly property string studioIconPrefix: "qrc:/icons/ui-dark/"
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
@@ -41,18 +39,28 @@ Item {
         (root.controller.pixelValueVisible ? 1 : 0) +
         (root.controller.thumbnailVisible ? 1 : 0)
 
-    function slotLetter(slot) {
-        const letters = ["A", "B", "C", "D"]
-        return slot >= 0 && slot < letters.length ? letters[slot] : String(slot + 1)
+    function slotColor(slot) {
+        return Theme.slotAccent(slot)
     }
 
-    function slotColor(slot) {
-        const colors = ["#525CE6", "#167A6C", "#9A6012", "#B83B56"]
-        return slot >= 0 && slot < colors.length ? colors[slot] : "#525CE6"
+    function flashSlotFocus(slot) {
+        selectedSlot = slot
+        if (paths.length > 1 && controller && controller.presentationMode === 0) {
+            slotFocusVisible = true
+            slotFocusTimer.restart()
+        } else {
+            slotFocusVisible = false
+            slotFocusTimer.stop()
+        }
+    }
+
+    Timer {
+        id: slotFocusTimer
+        interval: 1400
+        onTriggered: root.slotFocusVisible = false
     }
 
     signal closeRequested()
-    signal screenshotFinished(bool success, url destination)
 
     function setSmoothDisplay(enabled) {
         if (root.settingsController && root.settingsController.smoothDisplay !== undefined)
@@ -67,6 +75,9 @@ Item {
         transientMessage = ""
         transientError = false
         selectedSlot = 0
+        slotFocusVisible = selectedPaths.length > 1
+        if (slotFocusVisible) slotFocusTimer.restart()
+        else slotFocusTimer.stop()
         root.controller.setHoldCandidate(false)
         root.controller.setPresentationMode(0)
         root.controller.setSplitAmount(0.5)
@@ -91,34 +102,10 @@ Item {
         transientMessageTimer.restart()
     }
 
-    function saveScreenshot() {
-        const pictures = StandardPaths.writableLocation(StandardPaths.PicturesLocation)
-        if (pictures && pictures.toString().length > 0)
-            screenshotSaveDialog.currentFolder = pictures
-        screenshotSaveDialog.selectedFile = screenshotSaveDialog.currentFolder
-                + "/screen_shot_" + Date.now() + ".png"
-        screenshotSaveDialog.open()
-    }
-
-    function captureScreenshot(destination) {
-        const scheduled = stage.grabToImage(function(result) {
-            const saved = result.saveToFile(destination)
-            if (saved)
-                root.showTransientMessage(qsTr("Screenshot saved"), false)
-            else
-                root.showTransientMessage(qsTr("Unable to save screenshot. Choose another location and try again."), true)
-            root.screenshotFinished(saved, destination)
-        })
-        if (!scheduled) {
-            root.showTransientMessage(qsTr("Unable to capture comparison. Wait for the images to load and try again."), true)
-            root.screenshotFinished(false, destination)
-        }
-    }
-
     function comparisonFileText(slot, navigationData) {
         const currentRevision = root.controller.revision
         const fileText = root.controller.fileText(slot) || qsTr("Loading…")
-        return fileText + ", " + (navigationData.zoom || "—%")
+        return fileText + " · " + (navigationData.zoom || "—%")
     }
 
     function comparisonExifText(slot) {
@@ -167,19 +154,10 @@ Item {
             root.controller.requestHistogram(slot)
     }
 
-    PlatformDialogs.FileDialog {
-        id: screenshotSaveDialog
-        objectName: "comparisonScreenshotSaveDialog"
-        title: qsTr("Save comparison screenshot")
-        fileMode: PlatformDialogs.FileDialog.SaveFile
-        nameFilters: [qsTr("PNG image (*.png)")]
-        defaultSuffix: "png"
-        onAccepted: root.captureScreenshot(selectedFile)
-    }
-
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
+    readonly property bool hasBlockingModal: false
     readonly property bool imageShortcutsEnabled: root.visible && !externalModalVisible &&
-        !screenshotSaveDialog.visible && !shortcutContext.textInputFocused
+        !shortcutContext.textInputFocused
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitAll() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "1"; onActivated: root.controller.actualPixelsAll() }
@@ -415,7 +393,7 @@ Item {
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    visible: root.width >= 820
+                                    visible: root.width >= 1120
                                     text: qsTr("Side by side")
                                     color: sideBySideBtn.active ? "#F4F4F6" : "#9E9EA8"
                                     font.family: Theme.uiFont
@@ -462,7 +440,7 @@ Item {
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
-                                    visible: root.width >= 820
+                                    visible: root.width >= 1120
                                     text: qsTr("Split")
                                     color: splitModeBtn.active ? "#F4F4F6" : "#9E9EA8"
                                     font.family: Theme.uiFont
@@ -482,11 +460,11 @@ Item {
                         enabled: root.paths.length === 2 && root.controller.presentationMode === 0
                         opacity: enabled ? 1.0 : 0.42
                         hoverEnabled: true
-                        Accessible.name: qsTr("Hold B")
+                        Accessible.name: qsTr("Hold to preview")
                         Accessible.checkable: true
                         Accessible.checked: active
                         ToolTip.visible: hovered || visualFocus
-                        ToolTip.text: qsTr("Hold B to inspect the candidate")
+                        ToolTip.text: qsTr("Hold to preview the second image")
                         ToolTip.delay: 500
                         onPressed: root.controller.setHoldCandidate(true)
                         onReleased: root.controller.setHoldCandidate(false)
@@ -512,7 +490,7 @@ Item {
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: root.width >= 820
-                                    text: qsTr("Hold B")
+                                    text: qsTr("Hold to preview")
                                     color: holdCandidateBtn.active ? "#B4BAFF" : "#9E9EA8"
                                     font.family: Theme.uiFont
                                     font.pixelSize: 12
@@ -597,7 +575,7 @@ Item {
             }
         }
 
-        // Right zone: HUD & Tools popover + Screenshot
+        // Right zone: HUD & Tools popover
         RowLayout {
             id: rightGroup
             anchors.right: parent.right
@@ -673,16 +651,6 @@ Item {
                         }
                     }
                 }
-            }
-
-            AppIconButton {
-                objectName: "saveComparisonScreenshotButton"
-                controlSize: 28
-                renderedIconSize: 15
-                forceDark: true
-                iconSource: root.studioIconPrefix + "screenshot.svg"
-                toolTipText: qsTr("Save screenshot")
-                onClicked: root.saveScreenshot()
             }
         }
     }
@@ -829,7 +797,7 @@ Item {
                 Text {
                     x: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Rotate slot %1").arg(root.slotLetter(root.selectedSlot))
+                    text: qsTr("Rotate selected image")
                     color: "#A6A6B2"
                     font.family: Theme.uiFont
                     font.pixelSize: 12
@@ -839,14 +807,20 @@ Item {
                     anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 4
+                    readonly property bool slotEditable: {
+                        const rev = root.controller.revision
+                        return root.paths.length > 0 && root.controller.canRotateSlot(root.selectedSlot)
+                    }
                     AppIconButton {
                         objectName: "compareRotateCounterClockwiseButton"
                         controlSize: 26
                         renderedIconSize: 15
                         forceDark: true
-                        enabled: root.paths.length > 0
+                        enabled: parent.slotEditable
                         iconSource: root.studioIconPrefix + "rotate-ccw-square.svg"
-                        toolTipText: qsTr("Rotate selected image 90° counterclockwise")
+                        toolTipText: parent.slotEditable
+                                     ? qsTr("Rotate selected image 90° counterclockwise")
+                                     : qsTr("This format is read-only and cannot be rotated")
                         onClicked: {
                             const error = root.controller.rotateCounterClockwise(root.selectedSlot)
                             if (error.length > 0) root.showTransientMessage(error, true)
@@ -858,9 +832,11 @@ Item {
                         controlSize: 26
                         renderedIconSize: 15
                         forceDark: true
-                        enabled: root.paths.length > 0
+                        enabled: parent.slotEditable
                         iconSource: root.studioIconPrefix + "rotate-cw-square.svg"
-                        toolTipText: qsTr("Rotate selected image 90° clockwise")
+                        toolTipText: parent.slotEditable
+                                     ? qsTr("Rotate selected image 90° clockwise")
+                                     : qsTr("This format is read-only and cannot be rotated")
                         onClicked: {
                             const error = root.controller.rotateClockwise(root.selectedSlot)
                             if (error.length > 0) root.showTransientMessage(error, true)
@@ -902,7 +878,10 @@ Item {
                 else
                     root.initializePixelPlaceholders()
             }
-            function onSlotActivated(slot) { root.selectedSlot = slot }
+            function onSlotActivated(slot) {
+                root.flashSlotFocus(slot)
+                Qt.callLater(function() { if (root.visible && !hudPopup.visible) root.forceActiveFocus() })
+            }
         }
 
         Rectangle {
@@ -971,6 +950,17 @@ Item {
 
                 required property int index
                 readonly property int displayedSlot: root.controller.holdCandidate && index === 0 ? 1 : index
+                readonly property bool splitMode: root.controller.presentationMode === 1
+                readonly property real safeDividerX: root.comparisonCanvas
+                    ? root.comparisonCanvas.dividerPosition : stage.width * 0.5
+                readonly property string cellError: {
+                    const rev = root.controller.revision
+                    return root.controller.slotError(displayedSlot)
+                }
+                readonly property bool cellLoading: {
+                    const rev = root.controller.revision
+                    return root.controller.slotLoading(displayedSlot)
+                }
                 property var navigationData: {
                     if (!root.comparisonCanvas)
                         return { "visible": false }
@@ -978,15 +968,9 @@ Item {
                     return root.comparisonCanvas.navigationState(comparisonCell.index)
                 }
 
-                x: root.controller.presentationMode === 1
-                   ? (comparisonCell.index === 0 ? 0 : root.comparisonCanvas.dividerPosition)
-                   : root.cellX(comparisonCell.index, stage.width)
+                x: splitMode ? 0 : root.cellX(comparisonCell.index, stage.width)
                 y: root.cellY(comparisonCell.index, stage.height)
-                width: root.controller.presentationMode === 1
-                       ? (comparisonCell.index === 0
-                          ? root.comparisonCanvas.dividerPosition
-                          : stage.width - root.comparisonCanvas.dividerPosition)
-                       : root.cellWidth(stage.width)
+                width: splitMode ? stage.width : root.cellWidth(stage.width)
                 height: root.cellHeight(stage.height)
                 visible: root.controller.presentationMode === 0
                          || (root.controller.presentationMode === 1
@@ -996,8 +980,11 @@ Item {
                 Rectangle {
                     anchors.fill: parent
                     color: "transparent"
-                    border.width: root.selectedSlot === comparisonCell.index ? 2 : 0
-                    border.color: Theme.primaryButton
+                    border.width: 2
+                    border.color: root.slotColor(comparisonCell.displayedSlot)
+                    opacity: !comparisonCell.splitMode && root.slotFocusVisible && root.selectedSlot === comparisonCell.index ? 0.9 : 0.0
+                    visible: opacity > 0.01
+                    Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
                     z: 20
                 }
 
@@ -1016,7 +1003,7 @@ Item {
                     Text {
                         id: candidateLabel
                         anchors.centerIn: parent
-                        text: qsTr("B · Candidate")
+                        text: qsTr("Preview")
                         color: Theme.inspectionAccentText
                         font.family: Theme.uiFont
                         font.pixelSize: Theme.metadataFontSize
@@ -1024,91 +1011,57 @@ Item {
                     }
                 }
 
-                Rectangle {
+                ViewportMinimap {
                     objectName: "compareNavigationOverlay_" + comparisonCell.index
                     visible: root.controller.thumbnailVisible
                              && comparisonCell.navigationData.visible === true
+                             && (!comparisonCell.splitMode || comparisonCell.index === 0)
                     anchors.left: parent.left
                     anchors.bottom: parent.bottom
                     anchors.margins: 8
                     width: comparisonCell.navigationData.width || 0
                     height: comparisonCell.navigationData.height || 0
-                    radius: 3
-                    color: "#991E2227"
-                    border.width: 1
-                    border.color: "#80FFFFFF"
-
-                    NavigationThumbnail {
-                        anchors.fill: parent
-                        anchors.margins: 3
-                        path: root.paths[comparisonCell.displayedSlot] || ""
-                        sourceSize: Qt.size(90, 65)
-                        fillMode: Image.Stretch
-                        smooth: root.smoothDisplay
-                        mipmap: root.smoothDisplay
-                        opacity: 0.72
-                    }
-                    Rectangle {
-                        property rect normalizedViewport: comparisonCell.navigationData.viewport
-                                                                 || Qt.rect(0, 0, 0, 0)
-                        x: 3 + normalizedViewport.x * (parent.width - 6)
-                        y: 3 + normalizedViewport.y * (parent.height - 6)
-                        width: normalizedViewport.width * (parent.width - 6)
-                        height: normalizedViewport.height * (parent.height - 6)
-                        color: "#18FFFFFF"
-                        border.width: 1
-                        border.color: "white"
-                    }
+                    path: root.paths[comparisonCell.displayedSlot] || ""
+                    smoothDisplay: root.smoothDisplay
+                    viewportRectangles: [comparisonCell.navigationData.viewport || Qt.rect(0, 0, 0, 0)]
                 }
 
                 Column {
-                    anchors.left: parent.left
+                    readonly property bool alignRight: comparisonCell.splitMode && comparisonCell.index === 1
+                    readonly property real maxHudWidth: comparisonCell.splitMode
+                        ? Math.max(0, stage.width * 0.46 - 16)
+                        : Math.max(0, comparisonCell.width - 16)
+                    anchors.left: alignRight ? undefined : parent.left
+                    anchors.right: alignRight ? parent.right : undefined
                     anchors.top: parent.top
                     anchors.margins: 8
                     spacing: Theme.unit
 
-                    Row {
-                        spacing: 5
-                        Rectangle {
-                            visible: root.paths.length > 1
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 22
-                            height: 22
-                            radius: 6
-                            color: root.slotColor(comparisonCell.displayedSlot)
-                            Text {
-                                anchors.centerIn: parent
-                                text: root.slotLetter(comparisonCell.displayedSlot)
-                                color: "#FFFFFF"
-                                font.family: Theme.monoFont
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                            }
-                        }
-                        ImageReadout {
-                            objectName: "compareFileInformation_" + comparisonCell.index
-                            visible: root.controller.fileInformationVisible
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 44))
-                            text: root.comparisonFileText(comparisonCell.displayedSlot,
-                                                          comparisonCell.navigationData)
-                            elide: Text.ElideRight
-                        }
+                    ImageReadout {
+                        objectName: "compareFileInformation_" + comparisonCell.index
+                        anchors.right: parent.alignRight ? parent.right : undefined
+                        visible: root.controller.fileInformationVisible
+                        width: Math.min(implicitWidth, parent.maxHudWidth)
+                        text: root.comparisonFileText(comparisonCell.displayedSlot,
+                                                      comparisonCell.navigationData)
+                        elide: Text.ElideRight
                     }
 
                     ImageReadout {
                         objectName: "compareExifInformation_" + comparisonCell.index
+                        anchors.right: parent.alignRight ? parent.right : undefined
                         visible: root.controller.exifVisible
-                        width: Math.min(implicitWidth, Math.max(0, comparisonCell.width - 16))
+                        width: Math.min(implicitWidth, parent.maxHudWidth)
                         text: root.comparisonExifText(comparisonCell.displayedSlot)
                         elide: Text.ElideRight
                     }
 
                     CompareLumaHistogram {
                         objectName: "compareLumaHistogram_" + comparisonCell.index
+                        anchors.right: parent.alignRight ? parent.right : undefined
                         controller: root.controller
                         visible: root.controller.histogramVisible
-                        width: Math.min(implicitWidth, comparisonCell.width - 16)
+                        width: Math.min(implicitWidth, parent.maxHudWidth)
                         height: implicitHeight
                         slot: comparisonCell.displayedSlot
 
@@ -1123,10 +1076,43 @@ Item {
                     }
                 }
 
+                Rectangle {
+                    visible: comparisonCell.cellLoading || comparisonCell.cellError.length > 0
+                    anchors.centerIn: parent
+                    width: Math.min(360, Math.max(0, comparisonCell.width - 32))
+                    height: statusCol.implicitHeight + 22
+                    radius: Theme.popupRadius
+                    color: Theme.inspectionOverlay
+                    border.width: 1
+                    border.color: comparisonCell.cellError.length > 0
+                                  ? Theme.dangerBorder : Theme.inspectionOverlayBorder
+                    z: 18
+
+                    Column {
+                        id: statusCol
+                        anchors.centerIn: parent
+                        width: parent.width - 24
+                        spacing: 4
+                        Text {
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            text: comparisonCell.cellError.length > 0
+                                  ? comparisonCell.cellError
+                                  : qsTr("Loading…")
+                            color: comparisonCell.cellError.length > 0 ? "#F17A7A" : Theme.inspectionText
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
                 ImageReadout {
                     objectName: "comparePixelValue_" + comparisonCell.index
+                    monospace: true
                     visible: root.controller.pixelValueVisible
                              && root.pixelValues[comparisonCell.displayedSlot]
+                             && (!comparisonCell.splitMode || comparisonCell.index === 1)
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 8
@@ -1145,9 +1131,10 @@ Item {
             width: transientLabel.implicitWidth + 22
             height: 28
             radius: Theme.popupRadius
-            color: root.transientError ? "#E8B33B3B" : "#D91E2227"
+            color: root.transientError ? Theme.dangerButton : Theme.inspectionOverlay
             border.width: Theme.popupBorderWidth
-            border.color: root.transientError ? Theme.dangerBorder : Theme.borderStrong
+            border.color: root.transientError ? Theme.dangerBorder : Theme.inspectionOverlayBorder
+            z: 40
 
             Label {
                 id: transientLabel
@@ -1158,5 +1145,16 @@ Item {
                 font.pixelSize: Theme.metadataFontSize
             }
         }
+    }
+
+    Shortcut {
+        enabled: root.visible && !root.hasBlockingModal && !!root.comparisonCanvas
+        sequences: ["+", "="]
+        onActivated: root.comparisonCanvas.zoomBy(1.25, root.selectedSlot)
+    }
+    Shortcut {
+        enabled: root.visible && !root.hasBlockingModal && !!root.comparisonCanvas
+        sequence: "-"
+        onActivated: root.comparisonCanvas.zoomBy(0.8, root.selectedSlot)
     }
 }

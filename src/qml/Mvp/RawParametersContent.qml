@@ -19,7 +19,7 @@ Rectangle {
     property bool noticeError: false
     property string displayedPath: controller ? controller.path : ""
     readonly property bool hasItem: !!controller && controller.path.length > 0
-    readonly property bool blockingPopupVisible: presetNameDialog.visible
+    readonly property bool blockingPopupVisible: presetNameDialog.visible || deletePresetDialog.visible
     readonly property bool inputFocused: ownsFocus(root.Window.window ? root.Window.window.activeFocusItem : null)
     signal closeRequested()
     signal headerDragStarted(point position)
@@ -52,14 +52,19 @@ Rectangle {
         }
         if (controller) controller.finishPendingChanges()
     }
-    function showNotice(message, error) { noticeText = message; noticeError = error; noticeTimer.restart() }
+    function showNotice(message, error) {
+        noticeText = message
+        noticeError = error
+        if (error) noticeTimer.stop()
+        else noticeTimer.restart()
+    }
     function beginSavePreset(applyAfter) {
         finishEditing()
         saveAndApply = applyAfter
         presetNameDialog.openWith(controller.suggestedPresetName)
     }
-    onDisplayedPathChanged: { noticeText = ""; scroll.contentY = 0; presetNameDialog.close() }
-    onInspectionActiveChanged: if (!inspectionActive) presetNameDialog.close()
+    onDisplayedPathChanged: { noticeText = ""; scroll.contentY = 0; presetNameDialog.close(); deletePresetDialog.close() }
+    onInspectionActiveChanged: if (!inspectionActive) { presetNameDialog.close(); deletePresetDialog.close() }
     Keys.onEscapePressed: { finishEditing(); closeRequested() }
     Timer { id: noticeTimer; interval: 4000; onTriggered: root.noticeText = "" }
     Connections {
@@ -125,10 +130,19 @@ Rectangle {
                 visible: root.hasItem
                 width: parent.width
                 spacing: 8
+                Text {
+                    width: parent.width
+                    text: qsTr("Preset")
+                    color: Theme.graphiteInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 13
+                    font.weight: Theme.emphasisFontWeight
+                }
                 RawParameterComboBox {
                     id: presetCombo
                     objectName: "rawPresetSelector"
                     width: parent.width
+                    Accessible.name: qsTr("Preset")
                     model: [qsTr("None")].concat(root.controller ? root.controller.presetNames : [])
                     currentIndex: root.controller && root.controller.selectedPreset.length > 0
                         ? Math.max(0, model.indexOf(root.controller.selectedPreset)) : 0
@@ -149,7 +163,10 @@ Rectangle {
                         text: qsTr("Delete preset")
                         destructive: true
                         enabled: root.hasItem && root.controller.selectedPreset.length > 0
-                        onClicked: { root.finishEditing(); const error = root.controller.deleteSelectedPreset(); if (error) root.showNotice(error, true) }
+                        onClicked: {
+                            root.finishEditing()
+                            deletePresetDialog.showConfirmation()
+                        }
                     }
                 }
             }
@@ -399,10 +416,17 @@ Item {
 Column {
     width: parent.width
     spacing: 8
+    Text {
+        width: parent.width
+        text: qsTr("Changes apply to the current image automatically.")
+        wrapMode: Text.Wrap
+        color: Theme.mutedInk
+        font.family: Theme.uiFont
+        font.pixelSize: 11
+    }
     SettingsButton {
         objectName: "rawApplyFolderButton"
         width: parent.width
-        primary: true
         text: qsTr("Apply to folder")
         onClicked: { root.finishEditing(); const error = root.controller.applyToFolder(); if (error) root.showNotice(error, true) }
     }
@@ -416,6 +440,18 @@ Column {
             }
 
         }
+    }
+    AppConfirmDialog {
+        id: deletePresetDialog
+        objectName: "rawDeletePresetConfirmDialog"
+        parent: root.modalParent
+        dialogTitle: qsTr("Delete preset?")
+        message: root.controller && root.controller.selectedPreset.length > 0
+                 ? qsTr("Delete the saved preset “%1”?").arg(root.controller.selectedPreset)
+                 : qsTr("Delete the selected preset?")
+        confirmText: qsTr("Delete")
+        destructive: true
+        onConfirmed: complete(root.controller ? root.controller.deleteSelectedPreset() : "")
     }
     AppTextInputDialog {
         id: presetNameDialog

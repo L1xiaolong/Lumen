@@ -30,8 +30,13 @@ Rectangle {
     readonly property bool rawParametersVisible: inspectorMode === "raw"
     readonly property bool inspectorVisible: inspectorMode.length > 0
     property real inspectorWidth: 360
+    readonly property real minimumWorkspaceWidth:
+        root.workspaceController.paneCount >= 3 ? 560
+        : root.workspaceController.paneCount === 2 ? 420 : 418
+    readonly property bool inspectorOverlaysWorkspace:
+        inspectorVisible && (width - (navigatorVisible ? 208 : 0) - 320) < minimumWorkspaceWidth
     readonly property real inspectorMaximumWidth: Math.min(480, Math.max(320,
-        width - 418 - (navigatorVisible ? 200 : 0)))
+        width - (inspectorOverlaysWorkspace ? 120 : minimumWorkspaceWidth) - (navigatorVisible ? 200 : 0)))
     readonly property real effectiveInspectorWidth: inspectorVisible
         ? Math.min(inspectorWidth, inspectorMaximumWidth) : 0
     function finishRawParameterEditing() {
@@ -86,22 +91,22 @@ Rectangle {
         }
     }
     signal fullScreenRequested(var paths, int initialIndex)
-    signal settingsRequested()
+    signal settingsRequested(int section)
     // Use visible, not opened: block input throughout popup enter/exit transitions.
     property bool externalModalVisible: false
-    readonly property bool contentInteractionEnabled: root.visible && !externalModalVisible &&
-                                                       !(rawParametersPanelLoader.item &&
-                                                         rawParametersPanelLoader.item.blockingPopupVisible) &&
-                                                       !imageResizeDialog.visible &&
-                                                       !imageExportDialog.blockingPopupVisible &&
-                                                       !newFolderDialog.visible &&
-                                                       !renameDialog.visible &&
-                                                       !trashDialog.visible &&
-                                                       !transferDialog.visible &&
-                                                       !directoryErrorDialog.visible &&
-                                                       !directoryAccessDialog.visible &&
-                                                       !missingRecentDirectoryDialog.visible &&
-                                                       !folderPicker.visible
+    readonly property bool hasBlockingModal:
+        Boolean(rawParametersPanelLoader.item && rawParametersPanelLoader.item.blockingPopupVisible) ||
+        imageResizeDialog.visible ||
+        imageExportDialog.blockingPopupVisible ||
+        newFolderDialog.visible ||
+        renameDialog.visible ||
+        trashDialog.visible ||
+        transferDialog.visible ||
+        directoryErrorDialog.visible ||
+        directoryAccessDialog.visible ||
+        missingRecentDirectoryDialog.visible ||
+        folderPicker.visible
+    readonly property bool contentInteractionEnabled: root.visible && !externalModalVisible && !hasBlockingModal
     readonly property bool fileShortcutsEnabled: (workspaceController.hasActivePane === undefined ||
                                                   workspaceController.hasActivePane) &&
                                                   !shortcutContext.textInputFocused &&
@@ -322,12 +327,12 @@ Rectangle {
         onOpenFolderRequested: root.controller.chooseDirectory()
         onAddPaneRequested: root.workspaceController.addFileManagerPane()
         onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
-        onSettingsRequested: root.settingsRequested()
+        onSettingsRequested: root.settingsRequested(0)
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: statusRail.top
         width: root.navigatorVisible ? Math.min(root.navigatorWidth,
-            Math.max(200, root.width - root.effectiveInspectorWidth - 418)) : 0
+            Math.max(176, root.width - root.effectiveInspectorWidth - 418)) : 0
         opacity: root.navigatorVisible ? 1 : 0
         Behavior on width {
             enabled: !resizeMouse.pressed && !root.inspectorVisible
@@ -370,6 +375,7 @@ Rectangle {
             cursorShape: Qt.SizeHorCursor
             property real lastRootX: 0
 
+            onDoubleClicked: root.navigatorWidth = Theme.sidebarWidth
             onPressed: function (mouse) {
                 lastRootX = mapToItem(root, mouse.x, mouse.y).x;
             }
@@ -377,8 +383,8 @@ Rectangle {
                 if (!pressed)
                     return;
                 const currentRootX = mapToItem(root, mouse.x, mouse.y).x;
-                const maximumWidth = Math.max(220, Math.min(420, root.width - 560));
-                root.navigatorWidth = Math.max(200, Math.min(maximumWidth,
+                const maximumWidth = Math.max(208, Math.min(420, root.width - 560));
+                root.navigatorWidth = Math.max(176, Math.min(maximumWidth,
                                                              root.navigatorWidth + currentRootX - lastRootX));
                 lastRootX = currentRootX;
             }
@@ -391,8 +397,8 @@ Rectangle {
         objectName: "workspaceCard"
         anchors.left: gutter.right
         anchors.leftMargin: root.navigatorVisible ? 0 : 8
-        anchors.right: inspectorResizeHandle.left
-        anchors.rightMargin: root.inspectorVisible ? 0 : 8
+        anchors.right: root.inspectorOverlaysWorkspace ? parent.right : inspectorResizeHandle.left
+        anchors.rightMargin: (root.inspectorVisible && !root.inspectorOverlaysWorkspace) ? 0 : 8
         anchors.top: toolbar.visible ? toolbar.bottom : parent.top
         anchors.topMargin: toolbar.visible ? 0 : 8
         anchors.bottom: statusRail.top
@@ -409,7 +415,7 @@ Rectangle {
             id: paneWorkspace
             objectName: "paneWorkspace"
             enabled: root.contentInteractionEnabled
-            visible: root.displayMode !== 2 || root.workspaceController.paneCount !== 1
+            visible: !galleryWorkspace.visible
             anchors.fill: parent
 
             Loader {
@@ -573,7 +579,8 @@ Rectangle {
                     return;
                 itemContextMenu.popup(x, y)
             }
-            visible: root.displayMode === 2 && root.workspaceController.paneCount === 1
+            visible: root.displayMode === 2 && root.workspaceController.paneCount === 1 &&
+                     !!root.controller && root.controller.currentDirectory.length > 0
             onVisibleChanged: {
                 root.controller.setGalleryPath(visible ? currentPreviewPath : "")
                 if (visible)
@@ -596,21 +603,41 @@ Rectangle {
                 height: 30
                 color: Theme.subtleSurface
 
-                Text {
-                    objectName: "galleryInfoText"
+                Row {
                     anchors.left: parent.left
                     anchors.leftMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
                     anchors.right: galleryPixelProbeLabel.visible ? galleryPixelProbeLabel.left : galleryCounterPill.left
                     anchors.rightMargin: 10
-                    text: root.controller.galleryInfoText.length > 0
-                          ? root.controller.galleryInfoText
-                          : galleryWorkspace.currentPreviewPath.length > 0 ? qsTr("Loading image information…")
-                                                                           : qsTr("No image selected")
-                    elide: Text.ElideRight
-                    color: Theme.mutedInk
-                    font.family: Theme.monoFont
-                    font.pixelSize: Theme.metadataFontSize
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+
+                    Text {
+                        id: galleryFileNameText
+                        objectName: "galleryFileNameText"
+                        visible: galleryWorkspace.currentPreviewName.length > 0
+                        width: Math.min(implicitWidth, Math.max(80, parent.width * 0.42))
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: galleryWorkspace.currentPreviewName
+                        elide: Text.ElideMiddle
+                        color: Theme.graphiteInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Theme.emphasisFontWeight
+                    }
+
+                    Text {
+                        objectName: "galleryInfoText"
+                        width: Math.max(0, parent.width - (galleryFileNameText.visible ? galleryFileNameText.width + 10 : 0))
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: root.controller.galleryInfoText.length > 0
+                              ? root.controller.galleryInfoText
+                              : galleryWorkspace.currentPreviewPath.length > 0 ? qsTr("Loading image information…")
+                                                                               : qsTr("No image selected")
+                        elide: Text.ElideRight
+                        color: Theme.mutedInk
+                        font.family: Theme.monoFont
+                        font.pixelSize: Theme.metadataFontSize
+                    }
                 }
                 Text {
                     id: galleryPixelProbeLabel
@@ -813,6 +840,9 @@ Rectangle {
                                 galleryWorkspace.contextIsDirectory = false;
                                 const point = mapToItem(root, mouse.x, mouse.y);
                                 galleryWorkspace.showImageMenu(point.x, point.y);
+                            } else if (mouse.button === Qt.RightButton) {
+                                const blankPoint = mapToItem(root, mouse.x, mouse.y);
+                                workspaceContextMenu.popup(blankPoint.x, blankPoint.y);
                             } else if (galleryWorkspace.currentPreviewPath.length > 0) {
                                 galleryStrip.keyboardNavigating = false;
                                 galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
@@ -826,9 +856,58 @@ Rectangle {
                     }
                 }
 
+                Column {
+                    objectName: "galleryEmptyState"
+                    z: 10
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 32, 360)
+                    visible: galleryStrip.count === 0
+                    spacing: 12
+
+                    Text {
+                        width: parent.width
+                        readonly property bool formatFiltered: (root.controller.formatFilter || "all") !== "all"
+                        text: root.controller.scanning
+                              ? qsTranslate("BrowserPane", "Scanning folder…")
+                              : root.controller.filterText.length > 0
+                                ? qsTranslate("BrowserPane", "No files match “%1”").arg(root.controller.filterText)
+                                : formatFiltered
+                                  ? qsTranslate("BrowserPane", "No matching images for this format filter")
+                                  : qsTranslate("BrowserPane", "No supported images in this folder\nChoose another folder or drop images here")
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: Theme.inspectionMutedText
+                        font.family: Theme.uiFont
+                        font.pixelSize: 13
+                        lineHeight: 1.45
+                    }
+                    AppIconButton {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        forceDark: true
+                        visible: !root.controller.scanning &&
+                                 (root.controller.filterText.length > 0 || (root.controller.formatFilter || "all") !== "all")
+                        text: root.controller.filterText.length > 0
+                              ? qsTranslate("BrowserPane", "Clear search")
+                              : qsTranslate("BrowserPane", "Show all formats")
+                        onClicked: {
+                            root.controller.setFilterText("")
+                            if (root.controller.setFormatFilter !== undefined)
+                                root.controller.setFormatFilter("all")
+                        }
+                    }
+                    SettingsButton {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: !root.controller.scanning &&
+                                 root.controller.filterText.length === 0 && (root.controller.formatFilter || "all") === "all"
+                        text: qsTranslate("BrowserPane", "Open folder…")
+                        onClicked: root.controller.chooseDirectory()
+                    }
+                }
+
                 // Dark translucent floating zoom & fullscreen HUD pill over the optical stage
                 Rectangle {
                     id: galleryFloatingHud
+                    visible: galleryWorkspace.currentPreviewPath.length > 0
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 12
@@ -1034,9 +1113,12 @@ Rectangle {
                         }
                     }
                     onCountChanged: {
-                        if (galleryWorkspace.visible && count > 0 &&
-                                galleryWorkspace.currentPreviewPath.length === 0) {
-                            Qt.callLater(syncSelectionToCurrent);
+                        if (!galleryWorkspace.visible)
+                            return
+                        if (count === 0) {
+                            galleryWorkspace.resetPreview()
+                        } else if (galleryWorkspace.currentPreviewPath.length === 0) {
+                            Qt.callLater(syncSelectionToCurrent)
                         }
                     }
                     onActiveFocusChanged: {
@@ -1128,14 +1210,13 @@ Rectangle {
                         required property url thumbnailUrl
                         required property bool isDirectory
                         required property bool isSelected
+                        required property int selectionOrdinal
                         required property bool panoramaCandidate
 
                         readonly property bool isActivePreview: galleryWorkspace.currentPreviewPath === path
-                        readonly property int compareOrdinal: root.workspaceController &&
-                            root.workspaceController.selectionOrderForPath !== undefined
-                            ? (root.workspaceController.workspaceSelectionCount > 1
-                               ? root.workspaceController.selectionOrderForPath(path) : 0)
-                            : 0
+                        readonly property int compareOrdinal:
+                            root.workspaceController && root.workspaceController.workspaceSelectionCount > 1
+                            ? selectionOrdinal : 0
 
                         property url previewUrl: thumbnailUrl
                         property string previewName: fileName
@@ -1740,8 +1821,8 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 4
             visible: workspaceDropArea.externalDragActive
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.08)
-            border.color: Theme.accent
+            color: Theme.dropHighlightOverlay
+            border.color: Theme.dropHighlightBorder
             border.width: 2
             radius: Theme.workspaceRadius - 2
         }
@@ -1758,19 +1839,74 @@ Rectangle {
         property string undoMessage: ""
         property bool undoFailed: false
         Timer { id: undoStatusTimer; interval: 5000 }
+        Rectangle {
+            id: statusPaneBadge
+            visible: root.multiPaneMode && root.workspaceController && root.workspaceController.activePaneIndex >= 0
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            width: statusPaneLabel.implicitWidth + 10
+            height: 17
+            radius: 4
+            color: root.workspaceController && root.workspaceController.activePaneIndex === 1
+                   ? Theme.paneSecondarySurface : Theme.accentSurface
+            Text {
+                id: statusPaneLabel
+                anchors.centerIn: parent
+                text: "P" + ((root.workspaceController ? root.workspaceController.activePaneIndex : 0) + 1)
+                color: root.workspaceController && root.workspaceController.activePaneIndex === 1
+                       ? Theme.paneSecondaryAccent : Theme.accent
+                font.family: Theme.monoFont
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+            }
+        }
         Text {
             objectName: "browserStatusLabel"
-            anchors.right: statusColorBadge.visible ? statusColorBadge.left : parent.right
-            anchors.rightMargin: 12
+            anchors.right: statusUndoButton.visible ? statusUndoButton.left
+                         : statusColorBadge.visible ? statusColorBadge.left : parent.right
+            anchors.rightMargin: 10
             elide: Text.ElideRight
-            anchors.left: parent.left
-            anchors.leftMargin: 14
+            anchors.left: statusPaneBadge.visible ? statusPaneBadge.right : parent.left
+            anchors.leftMargin: statusPaneBadge.visible ? 8 : 14
             anchors.verticalCenter: parent.verticalCenter
             text: undoStatusTimer.running ? statusRail.undoMessage : root.workspaceController.statusText
             color: undoStatusTimer.running && statusRail.undoFailed ? Theme.danger : Theme.mutedInk
             textFormat: Text.PlainText
             font.family: Theme.uiFont
             font.pixelSize: 12
+        }
+        Rectangle {
+            id: statusUndoButton
+            objectName: "statusUndoButton"
+            visible: !!root.controller && root.controller.canUndoOperation
+            anchors.right: statusColorBadge.visible ? statusColorBadge.left : parent.right
+            anchors.rightMargin: statusColorBadge.visible ? 6 : 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: statusUndoLabel.implicitWidth + 14
+            height: 18
+            radius: 5
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Undo")
+            color: statusUndoMouse.containsMouse ? Theme.accentHoverSurface : Theme.accentSurface
+            border.width: 1
+            border.color: Theme.borderSubtle
+            Text {
+                id: statusUndoLabel
+                anchors.centerIn: parent
+                text: qsTr("Undo") + " · " + (root.macOS ? "⌘Z" : "Ctrl+Z")
+                color: Theme.accent
+                font.family: Theme.uiFont
+                font.pixelSize: 10
+                font.weight: Theme.emphasisFontWeight
+            }
+            MouseArea {
+                id: statusUndoMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.controller.undoOperation()
+            }
         }
         Rectangle {
             id: statusColorBadge
@@ -1782,9 +1918,14 @@ Rectangle {
             width: statusColorLabel.implicitWidth + 14
             height: 18
             radius: 5
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Display color space · Click to configure")
             color: statusColorMouse.containsMouse ? Theme.softHover : "transparent"
             border.width: 1
             border.color: Theme.borderSubtle
+            ToolTip.visible: statusColorMouse.containsMouse
+            ToolTip.delay: 450
+            ToolTip.text: qsTr("Display color space · Click to configure")
             Text {
                 id: statusColorLabel
                 anchors.centerIn: parent
@@ -1798,7 +1939,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.settingsRequested()
+                onClicked: root.settingsRequested(1)
             }
         }
     }
@@ -1827,6 +1968,12 @@ Rectangle {
             shortcutText: Qt.platform.os === "osx" ? "⌘V" : "Ctrl+V"
             enabled: root.controller.canPaste
             onTriggered: root.controller.pasteItems()
+        }
+        AppMenuItem {
+            visible: !!root.controller && root.controller.canUndoOperation
+            text: qsTr("Undo")
+            shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
+            onTriggered: root.controller.undoOperation()
         }
         AppMenuSeparator {}
         AppMenuItem {
@@ -1969,10 +2116,11 @@ Rectangle {
         anchors.top: workspaceCard.top
         anchors.bottom: statusRail.top
         width: root.effectiveInspectorWidth
+        z: root.inspectorOverlaysWorkspace ? 55 : 0
         radius: Theme.workspaceRadius
         color: Theme.canvasSurface
         border.width: root.inspectorVisible ? 1 : 0
-        border.color: Theme.borderSubtle
+        border.color: root.inspectorOverlaysWorkspace ? Theme.borderStrong : Theme.borderSubtle
         opacity: root.inspectorVisible ? 1 : 0
         clip: true
         Behavior on width {
@@ -2262,6 +2410,24 @@ Rectangle {
         onActivated: galleryWorkspace.showActualPixels()
     }
     Shortcut {
+        sequences: ["+", "="]
+        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
+                 galleryWorkspace.currentPreviewPath.length > 0
+        onActivated: galleryWorkspace.zoomBy(1.25)
+    }
+    Shortcut {
+        sequence: "-"
+        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
+                 galleryWorkspace.currentPreviewPath.length > 0
+        onActivated: galleryWorkspace.zoomBy(1.0 / 1.25)
+    }
+    Shortcut {
+        sequence: "0"
+        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
+                 galleryWorkspace.currentPreviewPath.length > 0
+        onActivated: galleryWorkspace.fitImage()
+    }
+    Shortcut {
         sequence: root.openFolderShortcut
         enabled: root.contentInteractionEnabled && !shortcutContext.textInputFocused &&
                  !(root.openShortcutUsesSelection && root.fileShortcutsEnabled)
@@ -2348,8 +2514,8 @@ Rectangle {
     }
     Shortcut {
         sequences: FileShortcuts.bindings.properties
-        enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
-        onActivated: root.controller.showSelectedProperties()
+        enabled: root.fileShortcutsEnabled && (root.inspectorVisible || (!!root.controller && root.controller.currentDirectory.length > 0))
+        onActivated: root.toggleInspectorPanel()
     }
     Shortcut {
         sequences: FileShortcuts.bindings.refresh

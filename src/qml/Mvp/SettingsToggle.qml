@@ -19,9 +19,17 @@ Switch {
         color: root.checked
                ? (root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
                : (root.hovered ? (Theme.darkMode ? "#383840" : "#D4D4D8") : Theme.opticalGray)
-        border.width: root.visualFocus ? 2 : 0
-        border.color: Theme.probeBlue
         Behavior on color { ColorAnimation { duration: Theme.fast } }
+
+        Rectangle {
+            visible: root.visualFocus
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: parent.radius + 3
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.accent
+        }
 
         Rectangle {
             x: root.checked ? parent.width - width - 3 : 3

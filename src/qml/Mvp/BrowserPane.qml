@@ -425,9 +425,8 @@ Rectangle {
                 anchors.margins: 10
                 visible: blankDropArea.containsDrag
                 radius: 8
-                color: Theme.accentSurface
-                opacity: 0.45
-                border.color: Theme.accent
+                color: Theme.dropHighlightOverlay
+                border.color: Theme.dropHighlightBorder
                 border.width: 2
             }
         }
@@ -440,14 +439,31 @@ Rectangle {
         anchors.top: paneHeader.bottom
         anchors.bottom: parent.bottom
         enabled: root.controller.currentDirectory.length > 0
+        function isSelfDirectoryDrop(urls) {
+            if (!urls || urls.length === 0) return false
+            const cur = String(root.controller.currentDirectory || "").replace(/\\/g, "/").replace(/\/+$/, "")
+            if (cur.length === 0) return false
+            const normalize = function(p) {
+                const s = String(p).replace(/\\/g, "/").replace(/\/+$/, "")
+                return Qt.platform.os === "windows" ? s.toLowerCase() : s
+            }
+            const normCur = normalize(cur)
+            for (let i = 0; i < urls.length; ++i) {
+                const raw = decodeURIComponent(String(urls[i]).replace(/^file:\/\//, ""))
+                const slash = raw.lastIndexOf("/")
+                const parentDir = slash > 0 ? raw.slice(0, slash) : ""
+                if (normalize(parentDir) !== normCur) return false
+            }
+            return true
+        }
         onEntered: function(drag) {
-            if (drag.hasUrls) {
+            if (drag.hasUrls && !isSelfDirectoryDrop(drag.urls)) {
                 root.activate()
                 drag.acceptProposedAction()
             }
         }
         onDropped: function(drop) {
-            if (drop.hasUrls) {
+            if (drop.hasUrls && !isSelfDirectoryDrop(drop.urls)) {
                 root.controller.copyDroppedUrls(drop.urls)
                 drop.acceptProposedAction()
             }
@@ -456,10 +472,10 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 7
             visible: paneDropArea.containsDrag
-            color: "#0A7893A6"
-            border.color: Theme.primaryButton
-            border.width: 1
-            radius: 6
+            color: Theme.dropHighlightOverlay
+            border.color: Theme.dropHighlightBorder
+            border.width: 2
+            radius: Theme.radiusMd
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 32, dropHintText.implicitWidth + 24)
@@ -485,11 +501,30 @@ Rectangle {
     }
 
     Column {
+        objectName: "paneLoadingState"
+        z: 2
+        anchors.centerIn: contactSheet
+        width: Math.min(contactSheet.width - 32, 320)
+        visible: contactSheet.visible && contactSheet.count === 0 && !!root.controller.scanning
+        spacing: 10
+
+        Text {
+            width: parent.width
+            text: qsTr("Scanning folder…")
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: Theme.mutedInk
+            font.family: Theme.uiFont
+            font.pixelSize: 13
+        }
+    }
+
+    Column {
         objectName: "paneEmptyState"
         z: 2
         anchors.centerIn: contactSheet
         width: Math.min(contactSheet.width - 32, 360)
-        visible: contactSheet.visible && contactSheet.count === 0
+        visible: contactSheet.visible && contactSheet.count === 0 && !root.controller.scanning
         spacing: 12
 
         Rectangle {
@@ -520,7 +555,7 @@ Rectangle {
                     ? qsTr("No matching images for this format filter")
                     : qsTr("No supported images in this folder\nChoose another folder or drop images here")
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WrapAnywhere
+            wrapMode: Text.Wrap
             color: Theme.mutedInk
             font.family: Theme.uiFont
             font.pixelSize: 13
@@ -554,12 +589,18 @@ Rectangle {
     Rectangle {
         id: subfolderStrip
         objectName: "paneSubfolderStrip-" + root.paneIndex
-        readonly property var subfolders: root.controller && root.controller.currentSubfolders !== undefined
+        readonly property var allSubfolders: root.controller && root.controller.currentSubfolders !== undefined
             ? root.controller.currentSubfolders : []
+        readonly property var subfolders: {
+            const query = root.controller ? String(root.controller.filterText || "").trim().toLowerCase() : ""
+            if (query.length === 0) return allSubfolders
+            return allSubfolders.filter(function(item) {
+                return String(item.name || "").toLowerCase().indexOf(query) >= 0
+            })
+        }
         visible: !root.detailsMode && root.controller.currentDirectory.length > 0
                  && subfolders.length > 0
                  && (root.controller.formatFilter || "all") === "all"
-                 && root.controller.filterText.length === 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: paneHeader.bottom
@@ -568,6 +609,7 @@ Rectangle {
         z: 2
 
         Flickable {
+            id: subfolderFlick
             anchors.fill: parent
             anchors.leftMargin: 16
             anchors.rightMargin: 16
@@ -576,6 +618,18 @@ Rectangle {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.HorizontalFlick
+
+            WheelHandler {
+                enabled: root.contentInteractionEnabled && subfolderFlick.contentWidth > subfolderFlick.width
+                onWheel: function(wheel) {
+                    const delta = Math.abs(wheel.angleDelta.x) > Math.abs(wheel.angleDelta.y)
+                                  ? wheel.angleDelta.x : wheel.angleDelta.y
+                    if (delta === 0) return
+                    const maxX = Math.max(0, subfolderFlick.contentWidth - subfolderFlick.width)
+                    subfolderFlick.contentX = Math.max(0, Math.min(maxX, subfolderFlick.contentX - delta * 0.75))
+                    wheel.accepted = true
+                }
+            }
 
             Row {
                 id: subfolderRow
@@ -637,9 +691,17 @@ Rectangle {
                             id: subMouse
                             anchors.fill: parent
                             hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: Qt.PointingHandCursor
                             onClicked: function(mouse) {
                                 root.activate()
+                                if (mouse.button === Qt.RightButton) {
+                                    root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, false)
+                                    subChipMenu.itemPath = subChip.modelData.path
+                                    const pt = subChip.mapToItem(root, mouse.x, mouse.y)
+                                    subChipMenu.popup(pt.x, pt.y)
+                                    return
+                                }
                                 if ((mouse.modifiers & Qt.AltModifier) && root.workspaceController &&
                                         root.workspaceController.openDirectoryInNewPane !== undefined) {
                                     root.workspaceController.openDirectoryInNewPane(subChip.modelData.path)
@@ -677,7 +739,7 @@ Rectangle {
         readonly property int defaultSizeWidth: availableWidth >= 300 ? 82 : 0
         readonly property int defaultNameWidth: Math.max(140, availableWidth - defaultResolutionWidth - defaultDateWidth - defaultTypeWidth - defaultSizeWidth)
         readonly property int nameWidth: preferredWidth(0, defaultNameWidth)
-        readonly property int resolutionWidth: defaultResolutionWidth
+        readonly property int resolutionWidth: defaultResolutionWidth > 0 ? preferredWidth(4, defaultResolutionWidth) : 0
         readonly property int dateWidth: defaultDateWidth > 0 ? preferredWidth(1, defaultDateWidth) : 0
         readonly property int typeWidth: defaultTypeWidth > 0 ? preferredWidth(3, defaultTypeWidth) : 0
         readonly property int sizeWidth: defaultSizeWidth > 0 ? preferredWidth(2, defaultSizeWidth) : 0
@@ -714,8 +776,9 @@ Rectangle {
                 height: parent.height
                 Row {
                     height: parent.height
-                    DetailsColumnHeader { id: nameHeader; width: browserDetailsColumns.nameWidth; sortMode: 0; text: qsTr("Name") }
+                    DetailsColumnHeader { id: nameHeader; width: browserDetailsColumns.nameWidth; sortMode: 0; text: qsTr("Name"); textLeftMargin: 56 }
                     Item {
+                        id: resolutionHeader
                         visible: browserDetailsColumns.resolutionWidth > 0
                         width: browserDetailsColumns.resolutionWidth
                         height: parent.height
@@ -735,10 +798,10 @@ Rectangle {
                     DetailsColumnHeader { id: sizeHeader; width: browserDetailsColumns.sizeWidth; sortMode: 2; text: qsTr("Size"); alignRight: true }
                     DetailsColumnHeader { id: dateHeader; width: browserDetailsColumns.dateWidth; sortMode: 1; text: qsTr("Date modified") }
                 }
-                DetailsColumnGrip { column: nameHeader; minimumWidth: 100 }
-                DetailsColumnGrip { column: typeHeader; minimumWidth: 56 }
-                DetailsColumnGrip { column: sizeHeader; minimumWidth: 64 }
-                DetailsColumnGrip { column: dateHeader; minimumWidth: 104 }
+                DetailsColumnGrip { column: nameHeader; columnKey: 0; minimumWidth: 120 }
+                DetailsColumnGrip { column: resolutionHeader; columnKey: 4; minimumWidth: 76 }
+                DetailsColumnGrip { column: typeHeader; columnKey: 3; minimumWidth: 56 }
+                DetailsColumnGrip { column: sizeHeader; columnKey: 2; minimumWidth: 64 }
             }
         }
 
@@ -755,6 +818,7 @@ Rectangle {
         id: headerButton
         required property int sortMode
         property bool alignRight: false
+        property int textLeftMargin: 8
         readonly property bool sorted: root.controller.sortMode === sortMode
         objectName: "fileDetailsColumn-" + sortMode
         height: parent.height
@@ -779,7 +843,7 @@ Rectangle {
         contentItem: Item {
             Text {
                 anchors.fill: parent
-                anchors.leftMargin: 8
+                anchors.leftMargin: headerButton.textLeftMargin
                 anchors.rightMargin: sortArrow.visible ? 20 : 8
                 text: headerButton.text
                 color: headerButton.sorted ? Theme.graphiteInk : Theme.mutedInk
@@ -806,11 +870,12 @@ Rectangle {
 
     component DetailsColumnGrip: MouseArea {
         id: grip
-        required property DetailsColumnHeader column
+        required property Item column
+        required property int columnKey
         required property int minimumWidth
         property real startX
         property int startWidth
-        objectName: "fileDetailsGrip-" + column.sortMode
+        objectName: "fileDetailsGrip-" + columnKey
         x: column.x + column.width - width / 2
         width: 10
         height: parent.height
@@ -836,12 +901,16 @@ Rectangle {
             if (!pressed) return
             const delta = Math.round(mapToItem(detailsHeader, mouse.x, mouse.y).x - startX)
             browserDetailsColumns.resizingWidth = Math.max(minimumWidth, startWidth + delta)
-            browserDetailsColumns.resizingColumn = column.sortMode
+            browserDetailsColumns.resizingColumn = columnKey
         }
         onReleased: {
-            if (browserDetailsColumns.resizingColumn === column.sortMode && column.width !== startWidth)
-                root.controller.setDetailsColumnWidth(column.sortMode, column.width)
+            if (browserDetailsColumns.resizingColumn === columnKey && column.width !== startWidth)
+                root.controller.setDetailsColumnWidth(columnKey, column.width)
             browserDetailsColumns.resizingColumn = -1
+        }
+        onDoubleClicked: {
+            browserDetailsColumns.resizingColumn = -1
+            root.controller.setDetailsColumnWidth(columnKey, 0)
         }
         onCanceled: browserDetailsColumns.resizingColumn = -1
     }
@@ -860,7 +929,11 @@ Rectangle {
         anchors.leftMargin: root.detailsMode ? 8 : 14
         anchors.rightMargin: root.detailsMode ? 4 : 14
         anchors.topMargin: root.detailsMode ? 0 : (subfolderStrip.visible ? 4 : 12)
-        anchors.bottomMargin: root.detailsMode ? (browserDetailsColumns.overflowing ? detailsScrollBar.height : 0) : 56
+        anchors.bottomMargin: root.detailsMode ? (browserDetailsColumns.overflowing ? detailsScrollBar.height : 0) : 0
+        footer: Item {
+            width: 1
+            height: root.workspaceController && root.workspaceController.workspaceSelectionCount > 0 ? 74 : 12
+        }
         clip: true
         model: root.controller.thumbnails
         // Choose the closest density instead of always stretching fewer, larger cards.
@@ -1032,7 +1105,7 @@ Rectangle {
             }
         }
 
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar {}
         ScrollBar.horizontal: ScrollBar {
             id: detailsScrollBar
             objectName: "fileDetailsHorizontalScrollBar"
@@ -1146,7 +1219,8 @@ Rectangle {
         z: 3
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.margins: 20
+        anchors.rightMargin: 20
+        anchors.bottomMargin: root.workspaceController && root.workspaceController.workspaceSelectionCount > 0 ? 74 : 20
         width: sizeLabel.implicitWidth + 24
         height: 32
         radius: Theme.radius
@@ -1186,6 +1260,12 @@ Rectangle {
             enabled: root.controller.canPaste
             onTriggered: root.controller.pasteItems()
         }
+        AppMenuItem {
+            visible: !!root.controller && root.controller.canUndoOperation
+            text: qsTr("Undo")
+            shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
+            onTriggered: root.controller.undoOperation()
+        }
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("New folder…")
@@ -1204,6 +1284,15 @@ Rectangle {
                                      : qsTranslate("BrowsePage", "Enable smooth display")
             onTriggered: root.smoothDisplayToggled(!root.smoothDisplay)
         }
+    }
+
+    ItemContextMenu {
+        id: subChipMenu
+        objectName: "subfolderChipContextMenu"
+        controller: root.controller
+        workspaceController: root.workspaceController
+        isFolder: true
+        onOpenRequested: root.controller.openDirectory(itemPath)
     }
 
 }

@@ -5,7 +5,7 @@ Menu {
     id: control
     // Keep all custom menus attached to the Qt Quick window's input and focus routing.
     popupType: Popup.Item
-    implicitWidth: 196
+    width: Math.min(340, implicitWidth)
     padding: 4
     topPadding: 4
     bottomPadding: 4
@@ -27,6 +27,7 @@ Menu {
     }
 
     background: Rectangle {
+        implicitWidth: 196
         color: Theme.raisedSurface
         radius: Theme.popupRadius
         border.color: Theme.borderStrong

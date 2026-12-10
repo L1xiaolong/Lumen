@@ -35,9 +35,20 @@ Button {
                : root.destructive
                  ? (root.down ? Theme.dangerButtonPressed : root.hovered ? Theme.dangerButtonHover : Theme.dangerButton)
                  : (root.down ? Theme.pressedSurface : root.hovered ? Theme.softHover : Theme.raisedSurface)
-        border.width: root.visualFocus ? 2 : (root.primary || root.destructive) ? 0 : 1
-        border.color: root.visualFocus ? Theme.probeBlue : Theme.borderStrong
+        border.width: (root.primary || root.destructive) ? 0 : 1
+        border.color: Theme.borderStrong
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+
+        // Outer focus ring remains visible on solid primary and destructive fills.
+        Rectangle {
+            visible: root.visualFocus
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: parent.radius + 3
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.accent
+        }
 
         // Subtle top inner highlight on filled action buttons
         Rectangle {

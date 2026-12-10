@@ -154,6 +154,7 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
     qint64 previewKey_ = 0;
     int atlasColumns_ = 0;
     int targetLevel_ = -1;
+    QColor backgroundColor_{QStringLiteral("#17191d")};
     bool cameraMoving_ = false;
     bool atlasAttempted_ = false;
     bool needsClear_ = true;
@@ -403,11 +404,12 @@ protected:
         camera_ = canvas->cameraRotation();
         lens_ = canvas->lensTangents();
         targetLevel_ = canvas->targetLevel_;
+        backgroundColor_ = canvas->backgroundColor_;
         cameraMoving_ = canvas->cameraInput_.isValid() && canvas->cameraInput_.elapsed() < 140;
     }
 
     void render(QRhiCommandBuffer* cb) override {
-        const QColor background(QStringLiteral("#17191d"));
+        const QColor background = backgroundColor_.isValid() ? backgroundColor_ : QColor(QStringLiteral("#17191d"));
         if (preview_.isNull() || !prepare(cb)) {
             if (!preview_.isNull()) fail();
             cb->beginPass(renderTarget(), background, {1.F, 0});
@@ -650,6 +652,13 @@ void PanoramaCanvas::setVerticalFieldOfView(double degrees) {
     verticalFov_ = clamped;
     emit lensChanged();
     viewChanged();
+}
+
+void PanoramaCanvas::setBackgroundColor(const QColor& color) {
+    if (!color.isValid() || backgroundColor_ == color) return;
+    backgroundColor_ = color;
+    emit backgroundColorChanged();
+    update();
 }
 
 void PanoramaCanvas::turn(int horizontal, int vertical) {

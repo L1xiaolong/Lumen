@@ -4,11 +4,12 @@ import QtQuick
 import QtQuick.Controls
 import "."
 
-// Codex-style minimalist sidebar:
-// Top quick-action command stack (Open Folder, Split Pane, Command Palette) +
-// curated "Projects" tree showing ONLY folders the user has opened, with expandable
-// sub-projects, safe manual removal (+ Undo), auto-pruning of deleted local folders,
-// and automatic temporary hiding of offline NAS/removable volumes.
+// Minimalist Codex/Linear-style sidebar:
+// - Top bar aligned with right-hand PaneHeader (collapse toggle only)
+// - Compact quick-action stack (Open folder, Add split pane)
+// - Collapsible "Projects" tree with strictly aligned icons, hover-reveal SVG
+//   disclosure chevron, subtle active indicator, and clean '...' overflow menu
+// - Grounded bottom footer for low-frequency global utilities (Settings + Theme)
 Rectangle {
     id: root
     objectName: "folderNavigator"
@@ -41,8 +42,10 @@ Rectangle {
     readonly property string lastRemovedName: workspaceController && workspaceController.lastRemovedProjectName !== undefined
         ? workspaceController.lastRemovedProjectName : ""
 
+    property bool projectsCollapsed: false
     property var expandedPaths: ({})
     property var childrenCache: ({})
+    property string menuOpenPath: ""
     property int treeRevision: 0
 
     property string contextPath: ""
@@ -114,7 +117,6 @@ Rectangle {
         for (let i = 0; i < projectItems.length; ++i) {
             const proj = projectItems[i]
             if (!pathsMatch(cur, proj.path) && isPathInside(cur, proj.path)) {
-                // Expand each ancestor segment from proj.path down to cur's parent.
                 const next = Object.assign({}, expandedPaths)
                 const rel = cur.slice(proj.path.length).replace(/^\/+/, "")
                 const parts = rel.split("/").filter(function(p) { return p.length > 0 })
@@ -218,7 +220,6 @@ Rectangle {
         }
     }
 
-    // Reusable Codex-style top action row button
     component SidebarActionButton: Button {
         id: actionBtn
         property string iconName: ""
@@ -226,48 +227,57 @@ Rectangle {
         property bool badgeAccent: false
         property string shortcutHint: ""
         width: parent ? parent.width : 208
-        height: 29
+        height: 32
         padding: 0
         hoverEnabled: true
+        focusPolicy: Qt.StrongFocus
         opacity: enabled ? 1.0 : Theme.disabledOpacity
         background: Rectangle {
-            radius: 6
+            radius: 7
             color: actionBtn.down ? Theme.pressedSurface
                  : actionBtn.hovered ? Theme.softHover : "transparent"
-            border.width: actionBtn.visualFocus ? 1 : 0
-            border.color: Theme.keyboardFocus
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+            Rectangle {
+                visible: actionBtn.visualFocus
+                anchors.fill: parent
+                anchors.margins: -1
+                radius: parent.radius + 1
+                color: "transparent"
+                border.width: 1.5
+                border.color: Theme.focusRing
+            }
         }
         contentItem: Item {
             Image {
                 id: actIcon
-                x: 8
+                x: 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
+                width: 15
+                height: 15
                 source: actionBtn.iconName.length > 0 ? root.iconPrefix + actionBtn.iconName : ""
-                sourceSize: Qt.size(28, 28)
+                sourceSize: Qt.size(30, 30)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
-                opacity: actionBtn.badgeAccent || actionBtn.hovered ? 0.92 : 0.68
+                opacity: actionBtn.badgeAccent || actionBtn.hovered ? 0.92 : 0.7
             }
             Text {
                 anchors.left: actIcon.right
-                anchors.leftMargin: 8
+                anchors.leftMargin: 9
                 anchors.right: rightIndicator.left
                 anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 text: actionBtn.text
                 color: actionBtn.hovered ? Theme.graphiteInk : Theme.sidebarActionInk
                 font.family: Theme.uiFont
-                font.pixelSize: 12
+                font.pixelSize: Theme.bodyFontSize
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
             Item {
                 id: rightIndicator
                 anchors.right: parent.right
-                anchors.rightMargin: 6
+                anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 width: actionBtn.badgeText.length > 0
                        ? actBadge.width
@@ -305,7 +315,7 @@ Rectangle {
         }
     }
 
-    // 0. Compact Sidebar Utility Bar (collapse toggle on left; theme & settings on right — zero brand clutter)
+    // 0. Minimal Top Bar — vertically baseline-aligned with right-hand PaneHeader (topMargin: 8, height: 38)
     Item {
         id: sidebarBrandRow
         anchors.left: parent.left
@@ -314,54 +324,24 @@ Rectangle {
         anchors.topMargin: 8
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        height: 30
+        height: Theme.toolbarHeight
 
         AppIconButton {
             id: sidebarCollapseButton
             objectName: "sidebarCollapseButton"
             anchors.left: parent.left
+            anchors.leftMargin: 2
             anchors.verticalCenter: parent.verticalCenter
-            controlSize: 26
+            controlSize: 28
             renderedIconSize: 15
             iconSource: root.iconPrefix + "sidebar.svg"
             toolTipText: qsTranslate("TopToolbar.ui", "Hide sidebar")
             shortcutText: root.navigatorShortcutText
             onClicked: root.toggleSidebarRequested()
         }
-
-        Row {
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
-
-            AppIconButton {
-                id: themeToggleButton
-                objectName: "themeToggleButton"
-                visible: !!root.settingsController
-                controlSize: 26
-                renderedIconSize: 15
-                iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
-                toolTipText: Theme.darkMode ? qsTranslate("BrowsePage", "Switch to light theme")
-                                            : qsTranslate("BrowsePage", "Switch to dark theme")
-                onClicked: {
-                    if (root.settingsController)
-                        root.settingsController.theme = Theme.darkMode ? "light" : "dark"
-                }
-            }
-
-            AppIconButton {
-                id: sidebarSettingsButton
-                objectName: "settingsButton"
-                controlSize: 26
-                renderedIconSize: 15
-                iconSource: root.iconPrefix + "settings.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "Settings")
-                onClicked: root.settingsRequested()
-            }
-        }
     }
 
-    // 1. Codex Top Quick-Action Stack (ONLY the 2 high-frequency folder/split actions)
+    // 1. Primary Quick-Action Stack (Open folder + Add split pane)
     Column {
         id: actionStack
         anchors.left: parent.left
@@ -369,7 +349,7 @@ Rectangle {
         anchors.top: sidebarBrandRow.bottom
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        anchors.topMargin: 8
+        anchors.topMargin: 4
         spacing: 2
 
         SidebarActionButton {
@@ -377,7 +357,6 @@ Rectangle {
             objectName: "sidebarOpenFolderButton"
             iconName: "folder-open.svg"
             text: qsTr("Open folder")
-            shortcutHint: root.openFolderShortcutText
             enabled: root.browsingEnabled
             onClicked: root.openFolderRequested()
         }
@@ -401,73 +380,72 @@ Rectangle {
         anchors.top: actionStack.bottom
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        anchors.topMargin: 8
+        anchors.topMargin: 10
         height: 1
         color: Theme.borderSubtle
     }
 
-    // 2. Projects Section Header
-    Item {
+    // 2. Collapsible Projects Section Header (matches schematic "项目 ∨")
+    Button {
         id: projectsHeader
+        objectName: "sidebarProjectsHeader"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: stackDivider.bottom
-        anchors.topMargin: 6
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        anchors.topMargin: 8
         height: 26
-
-        Row {
-            anchors.left: parent.left
-            anchors.leftMargin: 14
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: qsTr("Projects")
-                color: Theme.faintInk
-                font.family: Theme.uiFont
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-            }
-
-            Text {
-                visible: root.projectItems.length > 0
-                anchors.verticalCenter: parent.verticalCenter
-                text: String(root.projectItems.length)
-                color: Theme.faintInk
-                font.family: Theme.monoFont
-                font.pixelSize: 10
-            }
+        padding: 0
+        hoverEnabled: true
+        focusPolicy: Qt.TabFocus
+        Accessible.name: qsTr("Projects")
+        Accessible.checkable: true
+        Accessible.checked: !root.projectsCollapsed
+        onClicked: root.projectsCollapsed = !root.projectsCollapsed
+        background: Rectangle {
+            radius: 6
+            color: projectsHeader.hovered ? Theme.softHover : "transparent"
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
         }
+        contentItem: Item {
+            Row {
+                anchors.left: parent.left
+                anchors.leftMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 5
 
-        Button {
-            id: addProjectInlineBtn
-            objectName: "sidebarAddProjectButton"
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
-            width: 22
-            height: 22
-            padding: 0
-            hoverEnabled: true
-            enabled: root.browsingEnabled
-            onClicked: root.openFolderRequested()
-            ToolTip.visible: hovered
-            ToolTip.delay: 450
-            ToolTip.text: qsTr("Add project folder…")
-            background: Rectangle {
-                radius: 5
-                color: addProjectInlineBtn.down ? Theme.pressedSurface
-                     : addProjectInlineBtn.hovered ? Theme.softHover : "transparent"
-            }
-            contentItem: Text {
-                text: "+"
-                color: addProjectInlineBtn.hovered ? Theme.graphiteInk : Theme.mutedInk
-                font.family: Theme.uiFont
-                font.pixelSize: 14
-                font.weight: Font.Medium
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("Projects")
+                    color: projectsHeader.hovered ? Theme.mutedInk : Theme.faintInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                }
+
+                Text {
+                    visible: root.projectItems.length > 1 || (root.projectsCollapsed && root.projectItems.length > 0)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: String(root.projectItems.length)
+                    color: Theme.faintInk
+                    font.family: Theme.monoFont
+                    font.pixelSize: 10
+                }
+
+                Image {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 10
+                    height: 10
+                    source: root.iconPrefix + "chevron-down.svg"
+                    sourceSize: Qt.size(20, 20)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    opacity: projectsHeader.hovered ? 0.85 : 0.55
+                    rotation: root.projectsCollapsed ? -90 : 0
+                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
+                }
             }
         }
     }
@@ -479,38 +457,99 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: projectsHeader.bottom
-        anchors.bottom: undoBanner.visible ? undoBanner.top : parent.bottom
+        anchors.bottom: undoBanner.visible ? undoBanner.top : sidebarFooter.top
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        anchors.topMargin: 2
-        anchors.bottomMargin: undoBanner.visible ? 6 : 4
+        anchors.topMargin: 4
+        anchors.bottomMargin: undoBanner.visible ? 6 : 6
         clip: true
-        spacing: 1
+        spacing: 2
         boundsBehavior: Flickable.StopAtBounds
+        activeFocusOnTab: true
+        keyNavigationEnabled: true
+        keyNavigationWraps: false
+        highlightFollowsCurrentItem: true
         model: root.flattenedNodes
-        visible: root.projectItems.length > 0
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        property real savedScrollY: 0
+        onContentYChanged: if (!moving && contentHeight > height) savedScrollY = contentY
+        onModelChanged: {
+            const targetY = savedScrollY
+            Qt.callLater(function() {
+                if (projectListView.contentHeight > projectListView.height) {
+                    projectListView.contentY = Math.min(targetY, Math.max(0, projectListView.contentHeight - projectListView.height))
+                }
+            })
+        }
+        visible: !root.projectsCollapsed && root.projectItems.length > 0
+        Accessible.role: Accessible.Tree
+        Accessible.name: qsTr("Projects")
+        ScrollBar.vertical: AppScrollBar {}
+        Keys.onReturnPressed: function(event) {
+            if (currentIndex >= 0 && currentIndex < root.flattenedNodes.length) {
+                const node = root.flattenedNodes[currentIndex]
+                root.openFolder(node.path, Boolean(event.modifiers & Qt.AltModifier))
+                event.accepted = true
+            }
+        }
+        Keys.onEnterPressed: function(event) {
+            if (currentIndex >= 0 && currentIndex < root.flattenedNodes.length) {
+                const node = root.flattenedNodes[currentIndex]
+                root.openFolder(node.path, Boolean(event.modifiers & Qt.AltModifier))
+                event.accepted = true
+            }
+        }
+        Keys.onSpacePressed: function(event) {
+            if (currentIndex >= 0 && currentIndex < root.flattenedNodes.length) {
+                const node = root.flattenedNodes[currentIndex]
+                if (node.hasChildren) {
+                    root.toggleExpanded(node.path)
+                    event.accepted = true
+                }
+            }
+        }
+        Keys.onRightPressed: function(event) {
+            if (currentIndex >= 0 && currentIndex < root.flattenedNodes.length) {
+                const node = root.flattenedNodes[currentIndex]
+                if (node.hasChildren && !node.expanded) {
+                    root.setExpanded(node.path, true)
+                    event.accepted = true
+                }
+            }
+        }
+        Keys.onLeftPressed: function(event) {
+            if (currentIndex >= 0 && currentIndex < root.flattenedNodes.length) {
+                const node = root.flattenedNodes[currentIndex]
+                if (node.hasChildren && node.expanded) {
+                    root.setExpanded(node.path, false)
+                    event.accepted = true
+                }
+            }
+        }
 
         delegate: Item {
             id: nodeItem
             required property var modelData
             required property int index
+            Accessible.role: Accessible.TreeItem
+            Accessible.name: modelData.name
 
             readonly property int openPaneNum: root.paneNumberForPath(modelData.path)
             readonly property bool isCurrentActive: root.pathsMatch(root.currentPath, modelData.path)
             readonly property bool isMultiPaneOpen: root.paneCount > 1 && openPaneNum > 0
             readonly property bool rowHovered: nodeHover.hovered
+            readonly property bool menuOpen: projectContextMenu.visible && root.pathsMatch(root.menuOpenPath, modelData.path)
             readonly property bool isRootProject: modelData.isRoot
+            readonly property bool showChevronOverIcon: modelData.hasChildren && (rowHovered || iconHitMouse.containsMouse)
 
             width: projectListView.width
-            height: isRootProject ? 28 : 26
+            height: isRootProject ? 32 : 28
 
             // Subtle vertical indent guides for nested sub-projects
             Repeater {
                 model: nodeItem.modelData.depth
                 delegate: Rectangle {
                     required property int index
-                    x: 13 + index * 16
+                    x: 17 + index * 16
                     y: 0
                     width: 1
                     height: nodeItem.height
@@ -521,37 +560,73 @@ Rectangle {
             Rectangle {
                 id: rowBg
                 anchors.fill: parent
-                radius: 6
+                radius: nodeItem.isRootProject ? 8 : 7
+                border.width: projectListView.activeFocus && nodeItem.ListView.isCurrentItem ? 1.5 : 0
+                border.color: Theme.focusRing
                 color: {
                     if (nodeItem.isMultiPaneOpen)
                         return nodeItem.openPaneNum === 2 ? Theme.paneSecondarySurface : Theme.accentSurface
                     if (nodeItem.isCurrentActive)
                         return Theme.explorerSelectionBg
-                    if (nodeItem.rowHovered)
+                    if (nodeItem.rowHovered || nodeItem.menuOpen)
                         return Theme.explorerHoverBg
                     return "transparent"
                 }
+                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
 
-                // Expand/Collapse Chevron (hidden cleanly on leaf projects)
+                // Crisp left accent indicator bar for the active folder in single-pane mode
+                Rectangle {
+                    visible: nodeItem.isCurrentActive && !nodeItem.isMultiPaneOpen
+                    x: 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 2.5
+                    height: 14
+                    radius: 1.25
+                    color: Theme.accent
+                }
+
+                // Strictly aligned folder icon slot (hover swaps to rotating SVG chevron on expandable nodes)
                 Item {
-                    id: chevronHit
-                    x: 4 + nodeItem.modelData.depth * 16
-                    width: 16
-                    height: parent.height
-                    visible: nodeItem.modelData.hasChildren
+                    id: iconSlot
+                    x: 10 + nodeItem.modelData.depth * 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 18
+                    height: 22
                     z: 3
 
-                    Text {
+                    Image {
                         anchors.centerIn: parent
-                        text: nodeItem.modelData.expanded ? "▾" : "▸"
-                        color: chevronMouse.containsMouse ? Theme.graphiteInk : Theme.faintInk
-                        font.family: Theme.uiFont
-                        font.pixelSize: 10
+                        width: 15
+                        height: 15
+                        visible: !nodeItem.showChevronOverIcon
+                        source: root.iconPrefix + ((nodeItem.isCurrentActive || nodeItem.modelData.expanded)
+                                                   ? "folder-open.svg" : "folder.svg")
+                        sourceSize: Qt.size(30, 30)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        opacity: nodeItem.isCurrentActive || nodeItem.isMultiPaneOpen ? 0.92 : (nodeItem.isRootProject ? 0.74 : 0.62)
+                    }
+
+                    Image {
+                        anchors.centerIn: parent
+                        width: 11
+                        height: 11
+                        visible: nodeItem.showChevronOverIcon
+                        source: root.iconPrefix + "chevron-down.svg"
+                        sourceSize: Qt.size(22, 22)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        opacity: iconHitMouse.containsMouse ? 0.95 : 0.72
+                        rotation: nodeItem.modelData.expanded ? 0 : -90
+                        Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
                     }
 
                     MouseArea {
-                        id: chevronMouse
+                        id: iconHitMouse
                         anchors.fill: parent
+                        enabled: nodeItem.modelData.hasChildren
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: function(mouse) {
@@ -561,27 +636,10 @@ Rectangle {
                     }
                 }
 
-                // Folder icon
-                Image {
-                    id: folderIcon
-                    x: (nodeItem.isRootProject && !nodeItem.modelData.hasChildren
-                        ? 8 : 21) + nodeItem.modelData.depth * 16
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 14
-                    height: 14
-                    source: root.iconPrefix + ((nodeItem.isCurrentActive || nodeItem.modelData.expanded)
-                                               ? "folder-open.svg" : "folder.svg")
-                    sourceSize: Qt.size(28, 28)
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                    opacity: nodeItem.isCurrentActive || nodeItem.isMultiPaneOpen ? 0.9 : (nodeItem.isRootProject ? 0.72 : 0.62)
-                }
-
-                // Folder name
+                // Folder name — stable right margin so hovering '...' never jarringly reflows text
                 Text {
                     id: folderLabel
-                    anchors.left: folderIcon.right
+                    anchors.left: iconSlot.right
                     anchors.leftMargin: 7
                     anchors.right: rightSlot.left
                     anchors.rightMargin: 6
@@ -598,34 +656,34 @@ Rectangle {
                         return Theme.mutedInk
                     }
                     font.family: Theme.uiFont
-                    font.pixelSize: 12
+                    font.pixelSize: nodeItem.isRootProject ? Theme.bodyFontSize : Theme.captionFontSize
                     font.weight: (nodeItem.isCurrentActive || nodeItem.isMultiPaneOpen)
                                  ? Font.DemiBold : (nodeItem.isRootProject ? Font.Medium : Font.Normal)
                 }
 
-                // Right slot: Hover quick actions (Split / Remove) OR steady-state badges (Pin / P1-P4)
+                // Right slot: minimal '...' button on hover/menu-open, or steady Pin / P1-P4 badges
                 Item {
                     id: rightSlot
                     anchors.right: parent.right
-                    anchors.rightMargin: 5
+                    anchors.rightMargin: 6
                     anchors.verticalCenter: parent.verticalCenter
-                    width: hoverActionsRow.visible ? hoverActionsRow.implicitWidth : steadyRow.implicitWidth
+                    width: Math.max(24, steadyRow.visible ? steadyRow.implicitWidth : 24)
                     height: 22
                     z: 4
 
                     Row {
                         id: steadyRow
-                        visible: !nodeItem.rowHovered
+                        visible: !nodeItem.rowHovered && !nodeItem.menuOpen
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 4
+                        spacing: 5
 
                         Rectangle {
-                            visible: nodeItem.modelData.pinned && !paneBadge.visible
+                            visible: nodeItem.modelData.pinned
                             anchors.verticalCenter: parent.verticalCenter
                             width: 5
                             height: 5
-                            radius: 3
+                            radius: 2.5
                             color: Theme.accent
                         }
 
@@ -649,78 +707,55 @@ Rectangle {
                         }
                     }
 
-                    Row {
-                        id: hoverActionsRow
-                        visible: nodeItem.rowHovered
+                    // Minimalist '...' overflow action button (all project/folder actions live here)
+                    Rectangle {
+                        id: moreActionsBtn
+                        objectName: "projectMoreActionsButton"
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        spacing: 3
-
-                        // Quick Split-Open icon button
-                        Rectangle {
-                            visible: root.canAddPane || root.paneCount > 1
-                            width: 20
-                            height: 20
-                            radius: 5
-                            color: splitHoverMouse.containsMouse ? Theme.accentSurface : Theme.canvasSurface
-                            border.width: 1
-                            border.color: splitHoverMouse.containsMouse ? Theme.accent : Theme.borderSubtle
-                            Image {
-                                anchors.centerIn: parent
-                                width: 12
-                                height: 12
-                                source: root.iconPrefix + "folder-pane-plus.svg"
-                                sourceSize: Qt.size(24, 24)
-                            }
-                            MouseArea {
-                                id: splitHoverMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: function(mouse) {
-                                    mouse.accepted = true
-                                    root.openFolder(nodeItem.modelData.path, true)
+                        width: 24
+                        height: 22
+                        radius: 6
+                        opacity: (nodeItem.rowHovered || nodeItem.menuOpen) ? 1.0 : 0.0
+                        visible: opacity > 0.01
+                        Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("More actions")
+                        color: nodeItem.menuOpen ? Theme.pressedSurface
+                             : moreHoverMouse.containsMouse ? Theme.softHover : "transparent"
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 2.5
+                            Repeater {
+                                model: 3
+                                Rectangle {
+                                    width: 2.5
+                                    height: 2.5
+                                    radius: 1.25
+                                    color: (nodeItem.menuOpen || moreHoverMouse.containsMouse)
+                                           ? Theme.graphiteInk : Theme.mutedInk
                                 }
                             }
-                            ToolTip.visible: splitHoverMouse.containsMouse
-                            ToolTip.delay: 400
-                            ToolTip.text: root.macOS
-                                ? qsTr("Open in split pane (⌥+Click)")
-                                : qsTr("Open in split pane (Alt+Click)")
                         }
-
-                        // Manual Remove from Projects (root projects only; never deletes disk files)
-                        Rectangle {
-                            visible: nodeItem.isRootProject
-                            width: 20
-                            height: 20
-                            radius: 5
-                            color: removeHoverMouse.containsMouse ? Theme.dangerSurface : Theme.canvasSurface
-                            border.width: 1
-                            border.color: removeHoverMouse.containsMouse ? Theme.dangerBorder : Theme.borderSubtle
-                            Image {
-                                anchors.centerIn: parent
-                                width: 11
-                                height: 11
-                                source: root.iconPrefix + "close.svg"
-                                sourceSize: Qt.size(22, 22)
-                                opacity: removeHoverMouse.containsMouse ? 1.0 : 0.72
+                        MouseArea {
+                            id: moreHoverMouse
+                            anchors.fill: parent
+                            enabled: nodeItem.rowHovered || nodeItem.menuOpen
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: function(mouse) {
+                                mouse.accepted = true
+                                root.contextPath = nodeItem.modelData.path
+                                root.contextIsRoot = nodeItem.isRootProject
+                                root.contextPinned = nodeItem.modelData.pinned
+                                root.menuOpenPath = nodeItem.modelData.path
+                                const pt = moreActionsBtn.mapToItem(root, 0, moreActionsBtn.height + 2)
+                                projectContextMenu.popup(pt.x, pt.y)
                             }
-                            MouseArea {
-                                id: removeHoverMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: function(mouse) {
-                                    mouse.accepted = true
-                                    if (root.workspaceController && root.workspaceController.removeProject !== undefined)
-                                        root.workspaceController.removeProject(nodeItem.modelData.path)
-                                }
-                            }
-                            ToolTip.visible: removeHoverMouse.containsMouse
-                            ToolTip.delay: 400
-                            ToolTip.text: qsTr("Remove from Projects (keeps files on disk)")
                         }
+                        ToolTip.visible: moreHoverMouse.containsMouse && !nodeItem.menuOpen
+                        ToolTip.delay: 450
+                        ToolTip.text: qsTr("More actions")
                     }
                 }
 
@@ -730,10 +765,12 @@ Rectangle {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     cursorShape: Qt.PointingHandCursor
                     onClicked: function(mouse) {
+                        projectListView.currentIndex = nodeItem.index
                         if (mouse.button === Qt.RightButton) {
                             root.contextPath = nodeItem.modelData.path
                             root.contextIsRoot = nodeItem.isRootProject
                             root.contextPinned = nodeItem.modelData.pinned
+                            root.menuOpenPath = nodeItem.modelData.path
                             const pt = mapToItem(root, mouse.x, mouse.y)
                             projectContextMenu.popup(pt.x, pt.y)
                             return
@@ -744,41 +781,39 @@ Rectangle {
                             root.setExpanded(nodeItem.modelData.path, true)
                         }
                     }
-                    onDoubleClicked: {
-                        if (nodeItem.modelData.hasChildren) {
-                            root.toggleExpanded(nodeItem.modelData.path)
-                        }
-                    }
                 }
 
                 HoverHandler { id: nodeHover }
 
-                ToolTip.visible: nodeHover.hovered && !splitHoverMouse.containsMouse && !removeHoverMouse.containsMouse
+                ToolTip.visible: nodeHover.hovered && !moreHoverMouse.containsMouse && !iconHitMouse.containsMouse && !nodeItem.menuOpen
                 ToolTip.delay: 700
                 ToolTip.text: nodeItem.modelData.path
             }
         }
     }
 
-    // 4. Clean Empty State when user has 0 opened projects
+    // 4. Lightweight Clickable Empty State when user has 0 opened projects
     Item {
-        visible: root.projectItems.length === 0
+        visible: !root.projectsCollapsed && root.projectItems.length === 0
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: projectsHeader.bottom
-        anchors.bottom: undoBanner.visible ? undoBanner.top : parent.bottom
+        anchors.bottom: undoBanner.visible ? undoBanner.top : sidebarFooter.top
         anchors.margins: 10
 
         Rectangle {
+            id: emptyDropCard
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.topMargin: 8
+            anchors.topMargin: 6
             height: emptyCol.implicitHeight + 28
-            radius: 9
-            color: Theme.subtleSurface
+            radius: 10
+            color: emptyMouse.containsMouse ? Theme.softHover : "transparent"
             border.width: 1
-            border.color: Theme.borderSubtle
+            border.color: emptyMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+            Behavior on border.color { ColorAnimation { duration: Theme.motionFast } }
 
             Column {
                 id: emptyCol
@@ -787,7 +822,7 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
-                spacing: 6
+                spacing: 5
 
                 Text {
                     width: parent.width
@@ -795,19 +830,28 @@ Rectangle {
                     text: qsTr("No opened projects")
                     color: Theme.graphiteInk
                     font.family: Theme.uiFont
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.captionFontSize
                     font.weight: Theme.emphasisFontWeight
                 }
                 Text {
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: qsTr("Drop folders here or click Open folder above")
+                    text: qsTr("Drop folders here or click to open")
                     color: Theme.mutedInk
                     font.family: Theme.uiFont
-                    font.pixelSize: 11
+                    font.pixelSize: Theme.metadataFontSize
                     lineHeight: 1.35
                 }
+            }
+
+            MouseArea {
+                id: emptyMouse
+                anchors.fill: parent
+                enabled: root.browsingEnabled
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openFolderRequested()
             }
         }
     }
@@ -818,12 +862,12 @@ Rectangle {
         visible: root.lastRemovedName.length > 0
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
+        anchors.bottom: sidebarFooter.top
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.bottomMargin: 6
         height: 32
-        radius: 7
+        radius: 8
         color: Theme.raisedSurface
         border.width: 1
         border.color: Theme.borderStrong
@@ -868,9 +912,107 @@ Rectangle {
         }
     }
 
-    // 6. Right-click Context Menu for Projects & Sub-projects
+    // 6. Grounded Bottom Utility Footer (Settings + Theme Toggle)
+    Item {
+        id: sidebarFooter
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 42
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            height: 1
+            color: Theme.borderSubtle
+        }
+
+        Button {
+            id: sidebarSettingsButton
+            objectName: "settingsButton"
+            anchors.left: parent.left
+            anchors.leftMargin: 8
+            anchors.right: themeToggleButton.visible ? themeToggleButton.left : parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            height: 30
+            padding: 0
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            text: qsTranslate("TopToolbar.ui", "Settings")
+            Accessible.name: text
+            onClicked: root.settingsRequested()
+            background: Rectangle {
+                radius: 7
+                color: sidebarSettingsButton.down ? Theme.pressedSurface
+                     : sidebarSettingsButton.hovered ? Theme.softHover : "transparent"
+                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                Rectangle {
+                    visible: sidebarSettingsButton.visualFocus
+                    anchors.fill: parent
+                    anchors.margins: -1
+                    radius: parent.radius + 1
+                    color: "transparent"
+                    border.width: 1.5
+                    border.color: Theme.focusRing
+                }
+            }
+            contentItem: Item {
+                Image {
+                    id: settingsIcon
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 15
+                    height: 15
+                    source: root.iconPrefix + "settings.svg"
+                    sourceSize: Qt.size(30, 30)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    opacity: sidebarSettingsButton.hovered ? 0.92 : 0.68
+                }
+                Text {
+                    anchors.left: settingsIcon.right
+                    anchors.leftMargin: 9
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: sidebarSettingsButton.text
+                    color: sidebarSettingsButton.hovered ? Theme.graphiteInk : Theme.sidebarActionInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.captionFontSize
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        AppIconButton {
+            id: themeToggleButton
+            objectName: "themeToggleButton"
+            visible: !!root.settingsController
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            controlSize: 30
+            renderedIconSize: 15
+            iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
+            toolTipText: Theme.darkMode ? qsTranslate("BrowsePage", "Switch to light theme")
+                                        : qsTranslate("BrowsePage", "Switch to dark theme")
+            onClicked: {
+                if (root.settingsController)
+                    root.settingsController.theme = Theme.darkMode ? "light" : "dark"
+            }
+        }
+    }
+
+    // 7. Actions Menu for Projects & Sub-projects (opened via '...' button or right-click)
     AppMenu {
         id: projectContextMenu
+        onClosed: root.menuOpenPath = ""
         AppMenuItem {
             text: qsTr("Open in split pane")
             shortcutText: root.macOS ? "⌥+Click" : "Alt+Click"
@@ -904,6 +1046,7 @@ Rectangle {
         AppMenuItem {
             visible: root.contextIsRoot
             height: visible ? implicitHeight : 0
+            destructive: true
             text: qsTr("Remove from Projects")
             onTriggered: {
                 if (root.workspaceController && root.workspaceController.removeProject !== undefined)
@@ -912,7 +1055,7 @@ Rectangle {
         }
     }
 
-    // 7. Drag-and-drop external folders directly onto sidebar to add as Projects
+    // 8. Drag-and-drop external folders directly onto sidebar to add as Projects
     DropArea {
         id: sidebarDropArea
         anchors.fill: parent
@@ -934,11 +1077,33 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: 6
             visible: sidebarDropArea.dragHovering
-            radius: 9
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.08)
+            radius: 10
+            color: Theme.dropHighlightOverlay
             border.width: 2
-            border.color: Theme.accent
+            border.color: Theme.dropHighlightBorder
             z: 30
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 24, sidebarDropHint.implicitWidth + 22)
+                height: sidebarDropHint.implicitHeight + 12
+                radius: 7
+                color: Theme.raisedSurface
+                border.width: 1
+                border.color: Theme.dropHighlightBorder
+                Text {
+                    id: sidebarDropHint
+                    anchors.centerIn: parent
+                    width: parent.width - 16
+                    text: qsTr("Drop to add to Projects")
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    color: Theme.graphiteInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.captionFontSize
+                    font.weight: Theme.emphasisFontWeight
+                }
+            }
         }
     }
 }

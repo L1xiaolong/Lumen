@@ -147,6 +147,7 @@ Rectangle {
         paneSearch.selectAll()
     }
     function closeSearch() {
+        searchPopup.clearOnClose = true
         searchPopup.close()
         // Popup's default restoration can focus a different pane's search.
         // Return explicitly to the file view belonging to this header.
@@ -155,7 +156,12 @@ Rectangle {
             searchReturnTarget.forceActiveFocus(Qt.ShortcutFocusReason)
         }
     }
-    onVisibleChanged: if (!visible) searchPopup.close()
+    onVisibleChanged: {
+        if (!visible) {
+            searchPopup.clearOnClose = false
+            searchPopup.close()
+        }
+    }
 
     Connections {
         target: root.controller
@@ -359,11 +365,12 @@ Rectangle {
             readonly property bool showTextInput: editingLocation || locationField.activeFocus || root.controller.currentDirectory.length === 0
             anchors.left: navigationButtons.right
             anchors.leftMargin: 4
-            anchors.right: formatFilterBar.visible ? formatFilterBar.left
+            anchors.right: searchTriggerButton.visible ? searchTriggerButton.left
+                         : formatFilterBar.visible ? formatFilterBar.left
                          : unifiedControlsRow.visible ? unifiedControlsRow.left
                          : selectionCount.visible ? selectionCount.left
                          : closeButton.visible ? closeButton.left : parent.right
-            anchors.rightMargin: (formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 8 : 10
+            anchors.rightMargin: (searchTriggerButton.visible || formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 10
             anchors.verticalCenter: navigationButtons.verticalCenter
             height: 26
             radius: 6
@@ -406,22 +413,21 @@ Rectangle {
 
                 Row {
                     id: breadcrumbRow
+                    readonly property var cachedSegments: root.breadcrumbSegments(
+                        root.controller.currentDirectory,
+                        root.workspaceController && root.workspaceController.projects !== undefined
+                        ? root.workspaceController.projects : [])
                     height: parent.height
                     spacing: 1
                     Repeater {
-                        model: root.breadcrumbSegments(root.controller.currentDirectory,
-                                                       root.workspaceController && root.workspaceController.projects !== undefined
-                                                       ? root.workspaceController.projects : [])
+                        model: breadcrumbRow.cachedSegments
                         delegate: Row {
                             id: crumbDelegate
                             required property var modelData
                             required property int index
-                            readonly property var allSegments: root.breadcrumbSegments(
-                                root.controller.currentDirectory,
-                                root.workspaceController && root.workspaceController.projects !== undefined
-                                ? root.workspaceController.projects : [])
-                            readonly property bool isLast: index === allSegments.length - 1
-                            readonly property string nextPath: index + 1 < allSegments.length ? allSegments[index + 1].fullPath : ""
+                            readonly property bool isLast: index === breadcrumbRow.cachedSegments.length - 1
+                            readonly property string nextPath: index + 1 < breadcrumbRow.cachedSegments.length
+                                                               ? breadcrumbRow.cachedSegments[index + 1].fullPath : ""
                             height: breadcrumbRow.height
                             spacing: 1
 
@@ -825,6 +831,7 @@ Rectangle {
         Popup {
             id: searchPopup
             objectName: "paneSearchPopup-" + root.paneIndex
+            property bool clearOnClose: false
             parent: root
             popupType: Popup.Item
             x: Math.max(8, root.width - width - 8)
@@ -836,11 +843,18 @@ Rectangle {
             dim: false
             focus: true
             closePolicy: Popup.NoAutoClose
-            onOpened: { paneSearch.forceActiveFocus(); paneSearch.selectAll() }
+            onOpened: {
+                clearOnClose = false
+                paneSearch.forceActiveFocus()
+                paneSearch.selectAll()
+            }
             onClosed: {
                 searchDebounce.stop()
-                paneSearch.clear()
-                if (root.controller) root.controller.setFilterText("")
+                if (clearOnClose) {
+                    clearOnClose = false
+                    paneSearch.clear()
+                    if (root.controller) root.controller.setFilterText("")
+                }
             }
             background: Rectangle {
                 radius: Theme.popupRadius
@@ -930,6 +944,35 @@ Rectangle {
         }
         Component.onCompleted: paneSearch.text = root.controller.filterText
 
+        AppIconButton {
+            id: searchTriggerButton
+            objectName: "paneSearchButton-" + root.paneIndex
+            visible: root.controller.currentDirectory.length > 0
+            anchors.right: formatFilterBar.visible ? formatFilterBar.left
+                         : unifiedControlsRow.visible ? unifiedControlsRow.left
+                         : selectionCount.visible ? selectionCount.left
+                         : closeButton.visible ? closeButton.left : parent.right
+            anchors.rightMargin: (formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 8
+            anchors.verticalCenter: navigationButtons.verticalCenter
+            controlSize: 24
+            renderedIconSize: 14
+            toggleSemantic: true
+            activeState: searchPopup.visible || root.controller.filterText.length > 0
+            iconSource: root.iconPrefix + "search.svg"
+            toolTipText: root.controller.filterText.length > 0
+                         ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
+                         : qsTranslate("TopToolbar.ui", "Search files")
+            shortcutText: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
+            onClicked: {
+                if (searchPopup.visible) {
+                    searchPopup.clearOnClose = false
+                    searchPopup.close()
+                } else {
+                    root.focusSearch()
+                }
+            }
+        }
+
         // Smart Linear-Style Format Filter (ONLY shown when folder mixes 2+ format types!)
         // Unfiltered: quiet "Filter ▾" trigger; Filtered: crisp Indigo removable chip "RAW · 6 ×"
         Rectangle {
@@ -938,7 +981,7 @@ Rectangle {
             readonly property bool isFiltered: root.activeFormatFilter !== "all" && root.activeFormatMeta !== null
             visible: root.controller.currentDirectory.length > 0 &&
                      root.availableFormatFilters.length > 0 &&
-                     root.width >= (root.unifiedHeaderMode ? 500 : 340)
+                     (isFiltered || root.width >= (root.unifiedHeaderMode ? 500 : 340))
             anchors.right: unifiedControlsRow.visible ? unifiedControlsRow.left
                          : selectionCount.visible ? selectionCount.left
                          : closeButton.visible ? closeButton.left : parent.right

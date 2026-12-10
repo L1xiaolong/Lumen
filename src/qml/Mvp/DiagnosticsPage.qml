@@ -73,7 +73,7 @@ Column {
     }
     SettingsHeading { text: qsTr("Local storage") }
     Description {
-        text: root.diagnostics ? qsTr("Storage used: %1 MiB").arg((root.diagnostics.diskUsage / 1048576).toFixed(1)) : qsTr("Diagnostics unavailable")
+        text: root.diagnostics ? qsTr("Storage used: %1 MB").arg((root.diagnostics.diskUsage / 1000000).toFixed(1)) : qsTr("Diagnostics unavailable")
         color: Theme.graphiteInk
     }
     Item { width: 1; height: 8 }
@@ -126,7 +126,7 @@ Column {
         SettingsButton { text: qsTr("Show exported file"); visible: root.diagnostics && root.diagnostics.exportedPath.length > 0; onClicked: root.diagnostics.openExportDirectory() }
     }
     Item { width: 1; height: root.busy ? 12 : 0 }
-    ProgressBar { width: parent.width; visible: root.busy; from: 0; to: 100; value: root.diagnostics ? root.diagnostics.progress : 0 }
+    AppProgressBar { width: parent.width; visible: root.busy; from: 0; to: 100; value: root.diagnostics ? root.diagnostics.progress : 0 }
     Item { width: 1; height: 12 }
     SettingsNotice { text: root.diagnostics ? root.diagnostics.error : ""; severity: "error" }
     Description { visible: root.diagnostics && root.diagnostics.exportedPath.length > 0; text: root.diagnostics ? root.diagnostics.exportedPath : ""; font.family: Theme.monoFont; wrapMode: Text.WrapAnywhere }

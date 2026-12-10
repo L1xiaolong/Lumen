@@ -146,6 +146,19 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     connect(undoRemoveTimer_, &QTimer::timeout, this,
             &BrowseWorkspaceController::clearUndoProjectBanner);
 
+    const auto bumpThumbnailRevision = [this] {
+        ++thumbnailRevision_;
+        emit thumbnailRevisionChanged();
+    };
+    connect(loader_, &ImageLoader::displayRevisionChanged, this, bumpThumbnailRevision);
+    connect(loader_, &ImageLoader::rawParametersChanged, this, [bumpThumbnailRevision](const QString&) {
+        bumpThumbnailRevision();
+    });
+    connect(loader_, &ImageLoader::rawPresetsChanged, this, bumpThumbnailRevision);
+    connect(this, &BrowseWorkspaceController::imageTransformed, this, [bumpThumbnailRevision](const QString&) {
+        bumpThumbnailRevision();
+    });
+
     favoriteFolders_.setStringList(QSettings().value(favoriteFoldersKey).toStringList());
     const QVariantList savedPairs = QSettings().value(recentComparePairsKey).toList();
     for (const QVariant& entry : savedPairs) {
@@ -168,6 +181,13 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     activePaneIndex_ = 0;
     recomputeSelection();
     refreshProjectsAvailability();
+}
+
+QString BrowseWorkspaceController::thumbnailUrlForPath(const QString& path) const {
+    if (path.isEmpty()) return {};
+    const QString encoded = QString::fromLatin1(QUrl::toPercentEncoding(path));
+    return QStringLiteral("image://thumbnail/%1?v=%2&shape=grid-fill")
+        .arg(encoded, QString::number(thumbnailRevision_));
 }
 
 QVariantList BrowseWorkspaceController::panes() const {
@@ -747,8 +767,15 @@ void BrowseWorkspaceController::setActiveDisplayMode(int mode) {
 
 void BrowseWorkspaceController::setWorkspaceSortMode(int mode) {
     if (panes_.isEmpty()) return;
+    const BrowseController* active =
+        activePaneIndex_ >= 0 && activePaneIndex_ < panes_.size() ? panes_.at(activePaneIndex_) : panes_.first();
+    setWorkspaceSortOrder(mode, active ? active->sortDescending() : false);
+}
+
+void BrowseWorkspaceController::setWorkspaceSortOrder(int mode, bool descending) {
+    if (panes_.isEmpty()) return;
     synchronizingSortOrder_ = true;
-    for (BrowseController* pane : panes_) pane->setSortOrder(mode, false);
+    for (BrowseController* pane : panes_) pane->setSortOrder(mode, descending);
     synchronizingSortOrder_ = false;
 }
 
@@ -993,9 +1020,33 @@ void BrowseWorkspaceController::removeProject(const QString& path) {
     if (idx < 0) return;
     const ProjectEntry removed = projects_.takeAt(idx);
     lastRemovedProject_ = qMakePair(removed, idx);
+    lastRemovedPaneDirectories_.clear();
+
+    bool panesCleared = false;
+    for (BrowseController* pane : std::as_const(panes_)) {
+        if (!pane) continue;
+        const QString dir = pane->currentDirectory();
+        if (!dir.isEmpty() && (pathsEqual(dir, removed.path) || pathWithinRoot(dir, removed.path))) {
+            lastRemovedPaneDirectories_.append({pane, dir});
+            pane->clearDirectory();
+            panesCleared = true;
+        }
+    }
+
+    QSettings settings;
+    const QString lastDir = settings.value(QStringLiteral("browser/lastDirectory")).toString();
+    if (!lastDir.isEmpty() && (pathsEqual(lastDir, removed.path) || pathWithinRoot(lastDir, removed.path))) {
+        settings.remove(QStringLiteral("browser/lastDirectory"));
+    }
+
     undoRemoveTimer_->start();
     saveProjects();
     rebuildProjectWatcher();
+    if (panesCleared) {
+        recomputeSelection();
+        emit paneDirectoriesChanged();
+        emit statusTextChanged();
+    }
     emit projectsChanged();
     emit lastRemovedProjectChanged();
 }
@@ -1003,7 +1054,9 @@ void BrowseWorkspaceController::removeProject(const QString& path) {
 void BrowseWorkspaceController::undoRemoveProject() {
     if (!lastRemovedProject_.has_value()) return;
     const auto [entry, idx] = *lastRemovedProject_;
+    const auto savedPaneDirs = lastRemovedPaneDirectories_;
     lastRemovedProject_.reset();
+    lastRemovedPaneDirectories_.clear();
     undoRemoveTimer_->stop();
     if (projectIndex(entry.path) < 0) {
         const int clamped = qBound(0, idx, static_cast<int>(projects_.size()));
@@ -1014,12 +1067,18 @@ void BrowseWorkspaceController::undoRemoveProject() {
         emit projectsChanged();
         probeSingleProjectSubfolders(entry.path);
     }
+    for (const auto& [pane, dir] : savedPaneDirs) {
+        if (pane && pane->currentDirectory().isEmpty() && !dir.isEmpty()) {
+            pane->navigateToDirectory(dir);
+        }
+    }
     emit lastRemovedProjectChanged();
 }
 
 void BrowseWorkspaceController::clearUndoProjectBanner() {
     if (!lastRemovedProject_.has_value()) return;
     lastRemovedProject_.reset();
+    lastRemovedPaneDirectories_.clear();
     undoRemoveTimer_->stop();
     emit lastRemovedProjectChanged();
 }
