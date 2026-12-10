@@ -78,11 +78,11 @@ Rectangle {
         ? (navigatorVisible
            ? Qt.rect(0, 0, navigator.width, toolbar.height)
            : Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height))
-        : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 50)
+        : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 52)
     readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
     readonly property rect titleBarRightControls: useTopWindowBar
         ? Qt.rect(toolbar.x + toolbar.rightControlsBounds.x, 0, toolbar.rightControlsBounds.width, toolbar.height)
-        : Qt.rect(Math.max(0, width - 480 - captionButtonsWidth), 0, 480 + captionButtonsWidth, 50)
+        : Qt.rect(Math.max(0, width - 480 - captionButtonsWidth), 0, 480 + captionButtonsWidth, 52)
     function toggleInspectorPanel() {
         if (root.inspectorVisible) {
             root.closeInspector()

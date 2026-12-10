@@ -231,7 +231,7 @@ Rectangle {
         property bool badgeAccent: false
         property string shortcutHint: ""
         width: parent ? parent.width : 208
-        height: 32
+        height: 34
         padding: 0
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
@@ -256,10 +256,10 @@ Rectangle {
                 id: actIcon
                 x: 10
                 anchors.verticalCenter: parent.verticalCenter
-                width: 15
-                height: 15
+                width: 16
+                height: 16
                 source: actionBtn.iconName.length > 0 ? root.iconPrefix + actionBtn.iconName : ""
-                sourceSize: Qt.size(30, 30)
+                sourceSize: Qt.size(32, 32)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
@@ -340,8 +340,8 @@ Rectangle {
             objectName: "sidebarBrandButton"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            height: 28
-            width: Math.min(parent.width - 34, brandRow.implicitWidth + 14)
+            height: 32
+            width: Math.min(parent.width - 36, brandRow.implicitWidth + 14)
             padding: 0
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
@@ -374,17 +374,17 @@ Rectangle {
                 Row {
                     id: brandRow
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 7
 
                     Item {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
+                        width: 20
+                        height: 20
 
                         Image {
                             anchors.fill: parent
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(32, 32)
+                            sourceSize: Qt.size(40, 40)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -410,16 +410,16 @@ Rectangle {
                         text: "Lumen"
                         color: Theme.graphiteInk
                         font.family: Theme.uiFont
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
 
                     Image {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 10
-                        height: 10
+                        width: 11
+                        height: 11
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(20, 20)
+                        sourceSize: Qt.size(22, 22)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -434,8 +434,8 @@ Rectangle {
             objectName: "sidebarCollapseButton"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            controlSize: 28
-            renderedIconSize: 15
+            controlSize: 30
+            renderedIconSize: 16
             iconSource: root.iconPrefix + "sidebar.svg"
             toolTipText: qsTranslate("TopToolbar.ui", "Hide sidebar")
             shortcutText: root.navigatorShortcutText
@@ -652,7 +652,7 @@ Rectangle {
             readonly property bool showChevronOverIcon: modelData.hasChildren && (rowHovered || iconHitMouse.containsMouse)
 
             width: projectListView.width
-            height: isRootProject ? 32 : 28
+            height: isRootProject ? 34 : 30
 
             // Subtle vertical indent guides for nested sub-projects
             Repeater {
@@ -690,7 +690,7 @@ Rectangle {
                     x: 2
                     anchors.verticalCenter: parent.verticalCenter
                     width: 2.5
-                    height: 14
+                    height: 16
                     radius: 1.25
                     color: Theme.accent
                 }
@@ -706,12 +706,12 @@ Rectangle {
 
                     Image {
                         anchors.centerIn: parent
-                        width: 15
-                        height: 15
+                        width: 16
+                        height: 16
                         visible: !nodeItem.showChevronOverIcon
                         source: root.iconPrefix + ((nodeItem.isCurrentActive || nodeItem.modelData.expanded)
                                                    ? "folder-open.svg" : "folder.svg")
-                        sourceSize: Qt.size(30, 30)
+                        sourceSize: Qt.size(32, 32)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -720,11 +720,11 @@ Rectangle {
 
                     Image {
                         anchors.centerIn: parent
-                        width: 11
-                        height: 11
+                        width: 12
+                        height: 12
                         visible: nodeItem.showChevronOverIcon
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(22, 22)
+                        sourceSize: Qt.size(24, 24)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -976,7 +976,7 @@ Rectangle {
         anchors.leftMargin: 8
         anchors.rightMargin: 8
         anchors.bottomMargin: 6
-        height: 32
+        height: 34
         radius: 8
         color: Theme.raisedSurface
         border.width: 1
@@ -1028,7 +1028,7 @@ Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: 42
+        height: 44
 
         Rectangle {
             anchors.left: parent.left
@@ -1048,7 +1048,7 @@ Rectangle {
             anchors.right: themeToggleButton.visible ? themeToggleButton.left : parent.right
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
-            height: 30
+            height: 32
             padding: 0
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
@@ -1075,10 +1075,10 @@ Rectangle {
                     id: settingsIcon
                     x: 10
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 15
-                    height: 15
+                    width: 16
+                    height: 16
                     source: root.iconPrefix + "settings.svg"
-                    sourceSize: Qt.size(30, 30)
+                    sourceSize: Qt.size(32, 32)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -1107,8 +1107,8 @@ Rectangle {
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
-            controlSize: 30
-            renderedIconSize: 15
+            controlSize: 32
+            renderedIconSize: 16
             iconSource: root.iconPrefix + (Theme.darkMode ? "sun.svg" : "moon.svg")
             toolTipText: Theme.darkMode ? qsTranslate("BrowsePage", "Switch to light theme")
                                         : qsTranslate("BrowsePage", "Switch to dark theme")
