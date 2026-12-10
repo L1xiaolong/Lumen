@@ -47,37 +47,6 @@ int cfaDisplayChannel(BayerPattern pattern, BayerSampling sampling, int x, int y
 
 } // namespace
 
-BayerPattern shiftedBayerPattern(BayerPattern pattern, int dx, int dy) {
-    // The four phases are RGGB with optional x/y inversions, and a shift toggles the inversion
-    // of the axis it moves along.
-    bool invertX = (((dx % 2) + 2) % 2) == 1;
-    bool invertY = (((dy % 2) + 2) % 2) == 1;
-    switch (pattern) {
-    case BayerPattern::RGGB:
-        break;
-    case BayerPattern::GRBG:
-        invertX = !invertX;
-        break;
-    case BayerPattern::GBRG:
-        invertY = !invertY;
-        break;
-    case BayerPattern::BGGR:
-        invertX = !invertX;
-        invertY = !invertY;
-        break;
-    }
-    if (invertX && invertY) {
-        return BayerPattern::BGGR;
-    }
-    if (invertX) {
-        return BayerPattern::GRBG;
-    }
-    if (invertY) {
-        return BayerPattern::GBRG;
-    }
-    return BayerPattern::RGGB;
-}
-
 QByteArray packedMosaicPlane(const quint16* samples, qsizetype strideInSamples,
                              const QSize& sampleSize, const QRect& crop, bool littleEndian,
                              int validBits) {

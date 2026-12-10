@@ -37,8 +37,6 @@ Rectangle {
     readonly property int folderImageCount: controller && controller.imageCount !== undefined
         ? controller.imageCount : 0
     readonly property bool active: workspaceController.activePaneIndex === paneIndex
-    readonly property bool searchVisible: searchPopup.visible
-    readonly property bool searchInputFocused: paneSearch.activeFocus
     signal toggleSidebarRequested()
     signal openFolderRequested()
     signal addPaneRequested()

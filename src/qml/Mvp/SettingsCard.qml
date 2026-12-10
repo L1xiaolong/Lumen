@@ -42,7 +42,6 @@ Popup {
     property var diagnostics: null
     property var scrollPositions: [0, 0, 0, 0]
     property int loadedSection: -1
-    readonly property bool recordingShortcut: shortcutRecorder.visible
     property var shortcutReturnFocus: null
     property string recordingAction: ""
     property string candidateSequence: ""

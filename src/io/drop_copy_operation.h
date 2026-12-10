@@ -17,8 +17,6 @@ struct FileTransferResult {
     QVector<FileTransferPaths> completed;
 };
 
-using DropCopyResult = FileTransferResult;
-
 enum class FileTransferMode { Copy, Move };
 
 // Shared filesystem transfer used by drag/drop and clipboard paste. The operation is synchronous
@@ -30,14 +28,6 @@ class FileTransferOperation final {
                                                     const QString& targetDirectory,
                                                     FileTransferMode mode);
     [[nodiscard]] static QString moveExact(const QString& source, const QString& destination);
-};
-
-// Implements the filesystem meaning of dropping Finder/Explorer items onto the browser. It is a
-// synchronous, UI-free operation intended to run on a worker thread.
-class DropCopyOperation final {
-  public:
-    [[nodiscard]] static DropCopyResult execute(const QStringList& sourcePaths,
-                                                const QString& targetDirectory);
 };
 
 } // namespace mvpview

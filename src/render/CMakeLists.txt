@@ -17,7 +17,6 @@ qt_add_shaders(mvpview_render_backend "mvpview_image_shaders"
     FILES
         shaders/image.vert
         shaders/image.frag
-        shaders/yuv.frag
         shaders/yuv_compare.frag
 )
 
@@ -28,7 +27,6 @@ qt_add_shaders(mvpview_render_backend "mvpview_bayer_shaders"
     BASE "shaders"
     GLSL "300 es,140,330"
     FILES
-        shaders/bayer.frag
         shaders/bayer_compare.frag
         shaders/qml_side.frag
 )

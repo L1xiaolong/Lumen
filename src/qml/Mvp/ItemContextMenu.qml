@@ -15,9 +15,6 @@ AppMenu {
         const path = itemPath.toLowerCase()
         return !isFolder && (path.endsWith(".raw") || path.endsWith(".yuv"))
     }
-    readonly property bool folderIsFavorite: isFolder && !!workspaceController &&
-        !!workspaceController.favoriteFolders && workspaceController.favoriteFolders.length > 0 &&
-        workspaceController.isFavoriteFolder(itemPath)
     signal openRequested()
     signal resizeRequested()
     signal exportRequested()

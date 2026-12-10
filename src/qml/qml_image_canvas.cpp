@@ -1156,20 +1156,6 @@ void QmlImageCanvas::setFrames(const QVector<ImageFramePtr>& frames, int changed
     update();
 }
 
-void QmlImageCanvas::setFrameAt(int slot, ImageFramePtr frame, bool resetView) {
-    if (slot < 0 || slot >= frames_.size())
-        return;
-    frames_[slot] = std::move(frame);
-    if (resetView) {
-        viewStates_[slot] = {};
-        viewStates_[slot].fitMode = FitMode::Fit;
-        viewStates_[slot].normalizedCenter = {0.5, 0.5};
-    }
-    emit dividerPositionChanged();
-    notifyNavigationChanged();
-    update();
-}
-
 ImageFramePtr QmlImageCanvas::frameAt(int slot) const {
     return slot >= 0 && slot < frames_.size() ? frames_.at(slot) : ImageFramePtr{};
 }

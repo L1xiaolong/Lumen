@@ -25,7 +25,6 @@ struct ComparisonPixelSample {
     bool sourceSamplesPending = false;
 
     [[nodiscard]] QString sourceValueText() const;
-    [[nodiscard]] QString displayValueText() const;
 };
 
 class ComparisonPixelProbe final {

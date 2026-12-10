@@ -251,12 +251,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     engine.rootContext()->setContextProperty(QStringLiteral("settingsStartupSection"),
                                              settingsStartupSection);
     engine.addImageProvider(QStringLiteral("thumbnail"),
-                            new mvpview::ThumbnailImageProvider(decoder,
-                                                                browseController.loader()));
-#ifdef Q_OS_WIN
-    engine.addImageProvider(QStringLiteral("system-folder"),
-                            new mvpview::SystemFolderIconProvider());
-#endif
+                            new mvpview::ThumbnailImageProvider(browseController.loader()));
     mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(), QStringLiteral("qml.loading"),
         mvpview::diagnostics::startupContext(), true);
 #ifdef MVPVIEW_ENABLE_UI_TESTS

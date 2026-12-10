@@ -15,11 +15,6 @@ namespace mvpview {
 // result can enter an empty budget so explicit full-resolution requests still work.
 class ResultBufferBudget final : public std::enable_shared_from_this<ResultBufferBudget> {
 public:
-    struct Snapshot {
-        qsizetype bytes = 0;
-        qsizetype peakBytes = 0;
-        int waiters = 0;
-    };
     class Reservation final {
     public:
         Reservation(const Reservation&) = delete;
@@ -55,21 +50,14 @@ public:
         };
         while (!closed_ && !cancelled() && (!eligible() || (bytes_ > 0 &&
                (bytes_ >= maximumBytes_ || bytes > maximumBytes_ - bytes_)))) {
-            ++waiters_;
             changed_.wait(&mutex_, 25);
-            --waiters_;
         }
         queue_.erase(std::find(queue_.begin(), queue_.end(), &waiter));
         changed_.wakeAll();
         if (closed_ || cancelled()) return {};
         bytes_ += bytes;
-        peakBytes_ = qMax(peakBytes_, bytes_);
         reservation->bytes_ = bytes;
         return reservation;
-    }
-    Snapshot snapshot() const {
-        QMutexLocker lock(&mutex_);
-        return {bytes_, peakBytes_, waiters_};
     }
     void wakeWaiters() {
         QMutexLocker lock(&mutex_);
@@ -97,8 +85,6 @@ private:
     mutable QMutex mutex_;
     QWaitCondition changed_;
     qsizetype bytes_ = 0;
-    qsizetype peakBytes_ = 0;
-    int waiters_ = 0;
     bool closed_ = false;
 };
 

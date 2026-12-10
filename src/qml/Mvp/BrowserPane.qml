@@ -1049,7 +1049,6 @@ Rectangle {
                        point.y >= 0 && point.y < thumbnailTile.height
             }
             property bool thumbnailDemand: false
-            readonly property bool thumbnailReady: thumbnailTile.thumbnailReady
             required property int index
             required property string path
             required property string fileName

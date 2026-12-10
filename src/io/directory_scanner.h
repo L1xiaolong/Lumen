@@ -35,19 +35,14 @@ class DirectoryScanner final : public QObject {
     ~DirectoryScanner() override;
 
     quint64 scanAsync(const QString& directory);
-    quint64 scanImageFoldersAsync(const QString& directory);
     void cancel();
     void setBatchBackpressure(bool enabled) { batchBackpressure_ = enabled; }
     void acknowledgeBatch(quint64 generation);
     [[nodiscard]] static QVector<ImageFileRecord> scan(const QString& directory);
-    [[nodiscard]] static QVector<ImageFileRecord>
-    scanImageFoldersRecursively(const QString& directory,
-                               const std::shared_ptr<std::atomic_bool>& cancelled = {});
     [[nodiscard]] static bool isSupportedImageFile(const QString& path);
     [[nodiscard]] static bool isBrowsableEntry(const QFileInfo& info);
 
   signals:
-    void scanStarted(const QString& directory, quint64 generation);
     void scanBatchReady(const QString& directory,
                         const QVector<mvpview::ImageFileRecord>& files,
                         quint64 generation);

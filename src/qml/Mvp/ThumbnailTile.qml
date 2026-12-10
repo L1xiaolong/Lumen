@@ -11,7 +11,6 @@ Item {
     property var workspaceController: controller
     property var settingsController: null
     property bool contentInteractionEnabled: true
-    readonly property alias dragHandler: tileDragHandler
     property string path
     property string fileName
     property string technicalLabel
@@ -44,7 +43,6 @@ Item {
     onRequestThumbnailChanged: {
         if (componentReady && requestThumbnail) visualStarted = true
     }
-    readonly property bool thumbnailReady: visualLoader.item !== null && visualLoader.item.thumbnailReady
     property url thumbnailUrl
     property bool directory: false
     property bool keyboardCurrent: false
@@ -181,7 +179,6 @@ Item {
     Component {
         id: gridVisual
         Item {
-            readonly property bool thumbnailReady: gridPreview.status === Image.Ready
             readonly property bool textTruncated: gridName.truncated || gridMetaStrip.truncated
             Rectangle {
                 anchors.fill: parent
@@ -324,7 +321,6 @@ Item {
     Component {
         id: listVisual
         Item {
-            readonly property bool thumbnailReady: listPreview.status === Image.Ready
             readonly property bool textTruncated: listName.truncated
             Rectangle {
                 anchors.fill: parent

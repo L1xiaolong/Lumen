@@ -489,7 +489,6 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
     selectionTimer_.stop();
     ++generation_;
     info_ = info;
-    path_ = path;
     levels_ = panoramaLevels(info.size);
     buildTileBounds();
     tiles_.clear();

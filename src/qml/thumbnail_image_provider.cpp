@@ -6,7 +6,6 @@
 #include "io/image_decoder.h"
 #include "io/image_loader.h"
 
-#include <QAbstractFileIconProvider>
 #include <QColorSpace>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -20,27 +19,6 @@
 #include <QUrlQuery>
 
 namespace mvpview {
-SystemFolderIconProvider::SystemFolderIconProvider()
-    : QQuickImageProvider(QQuickImageProvider::Image,
-                          QQuickImageProvider::ForceAsynchronousImageLoading) {}
-
-SystemFolderIconProvider::~SystemFolderIconProvider() = default;
-
-QImage SystemFolderIconProvider::requestImage(const QString& id, QSize* size,
-                                               const QSize& requestedSize) {
-    const QString path = QUrl::fromPercentEncoding(id.toUtf8());
-    const QSize target = requestedSize.isValid() ? requestedSize : QSize(32, 32);
-    // Requests execute on Qt's image loading thread. Keep native icon state local,
-    // rather than accessing a QFileSystemModel created on the GUI thread.
-    QAbstractFileIconProvider iconProvider;
-    QIcon icon = iconProvider.icon(QFileInfo(path));
-    if (icon.isNull()) icon = iconProvider.icon(QAbstractFileIconProvider::Folder);
-    const QImage image = icon.pixmap(target).toImage();
-
-    if (size) *size = image.size();
-    return image;
-}
-
 namespace {
 QImage placeholder(const QString& text, const QSize& size) {
     QImage image(size.expandedTo(QSize(160, 120)), QImage::Format_RGBA8888);
@@ -211,11 +189,7 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
 };
 } // namespace
 
-ThumbnailImageProvider::ThumbnailImageProvider(std::shared_ptr<const IImageDecoder> decoder,
-                                               ImageLoader* loader)
-    : loader_(loader) {
-    Q_UNUSED(decoder);
-}
+ThumbnailImageProvider::ThumbnailImageProvider(ImageLoader* loader) : loader_(loader) {}
 
 QQuickImageResponse* ThumbnailImageProvider::requestImageResponse(const QString& id,
                                                                   const QSize& requestedSize) {
