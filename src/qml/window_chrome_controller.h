@@ -15,6 +15,7 @@ class WindowChromeController final : public QObject, public QAbstractNativeEvent
     Q_PROPERTY(qreal captionButtonsWidth READ captionButtonsWidth NOTIFY metricsChanged)
     Q_PROPERTY(int hoveredCaptionButton READ hoveredCaptionButton NOTIFY captionStateChanged)
     Q_PROPERTY(int pressedCaptionButton READ pressedCaptionButton NOTIFY captionStateChanged)
+    Q_PROPERTY(bool captionButtonsEnabled READ captionButtonsEnabled WRITE setCaptionButtonsEnabled NOTIFY captionButtonsEnabledChanged)
 public:
     explicit WindowChromeController(QObject* parent = nullptr);
     ~WindowChromeController() override;
@@ -22,6 +23,8 @@ public:
     qreal captionButtonsWidth() const;
     int hoveredCaptionButton() const { return hoveredButton_; }
     int pressedCaptionButton() const { return pressedButton_; }
+    bool captionButtonsEnabled() const { return captionButtonsEnabled_; }
+    void setCaptionButtonsEnabled(bool enabled);
     Q_INVOKABLE void activateCaptionButton(int index);
     void attach(QWindow* window);
     void setSuspended(bool suspended);
@@ -29,6 +32,7 @@ public:
 signals:
     void metricsChanged();
     void captionStateChanged();
+    void captionButtonsEnabledChanged();
     void mousePressed(const QPointF& position);
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -36,6 +40,7 @@ private:
     QPointer<QWindow> window_;
     quintptr nativeHandle_ = 0;
     bool suspended_ = false;
+    bool captionButtonsEnabled_ = true;
     int hoveredButton_ = -1;
     int pressedButton_ = -1;
     void setCaptionState(int hovered, int pressed);

@@ -43,9 +43,12 @@ Row {
                 Image {
                     objectName: "windowCaptionGlyph"
                     anchors.centerIn: parent
-                    width: 12
-                    height: 12
-                    sourceSize: Qt.size(24, 24)
+                    width: 16
+                    height: 16
+                    sourceSize: Qt.size(32, 32)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
                     source: root.effectiveIconPrefix + "caption-" + (captionButton.index === 0 ? "minimize"
                         : captionButton.index === 1 ? (root.maximized ? "restore" : "maximize")
                         : captionButton.visualHover || captionButton.visualPressed ? "close-white" : "close") + ".svg"
