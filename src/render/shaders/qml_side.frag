@@ -143,6 +143,7 @@ vec4 sampleBayer() {
     if (whiteBalance.w < 0.5) {
         int validBits = int(round(layoutFlags.w));
         float encoded = float(rawValueAt(center)) / float((1 << validBits) - 1);
+        if (whiteBalance.w < -0.5) return vec4(vec3(encoded), 1.0);
         int channel = cfaChannel(center);
         return vec4(channel == 0 ? encoded : 0.0,
                     channel == 1 ? encoded : 0.0,

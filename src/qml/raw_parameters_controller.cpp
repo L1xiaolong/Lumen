@@ -38,6 +38,7 @@ QVariantMap valuesFor(const RawImageParameters& value) {
             {QStringLiteral("littleEndian"), value.littleEndian},
             {QStringLiteral("msbAligned"), value.msbAligned},
             {QStringLiteral("demosaic"), value.demosaic},
+            {QStringLiteral("colorRendering"), value.colorRendering},
             {QStringLiteral("blackLevel"), value.blackLevel},
             {QStringLiteral("whiteLevel"), value.whiteLevel},
             {QStringLiteral("whiteBalance"), listFor(value.whiteBalanceGains)},
@@ -225,6 +226,7 @@ RawImageParameters RawParametersController::parameters() const {
     value.msbAligned = values_.value(QStringLiteral("msbAligned")).toBool();
     value.demosaic = value.isYuv() ? false
                                    : values_.value(QStringLiteral("demosaic")).toBool();
+    value.colorRendering = values_.value(QStringLiteral("colorRendering"), true).toBool();
     value.blackLevel = values_.value(QStringLiteral("blackLevel")).toInt();
     value.whiteLevel = values_.value(QStringLiteral("whiteLevel")).toInt();
     copyNumbers(values_.value(QStringLiteral("whiteBalance")).toList(), value.whiteBalanceGains);

@@ -3657,6 +3657,10 @@ Choose another folder or drop images here</source>
 <context>
     <name>RawParametersContent</name>
     <message>
+        <source>Color rendering</source>
+        <translation>色彩渲染</translation>
+    </message>
+    <message>
         <location filename="../Mvp/RawParametersContent.qml" line="157"/>
         <source>%1 items selected. Select one RAW or YUV file to edit its parameters.</source>
         <translation>已选择 %1 个项目，请选择单个 RAW 或 YUV 文件设置参数。</translation>

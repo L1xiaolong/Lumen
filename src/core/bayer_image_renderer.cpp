@@ -118,11 +118,15 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
             if (!parameters.demosaic) {
                 const uchar encoded =
                     static_cast<uchar>(toByte(mosaicDisplayValue(centerX, centerY)));
-                const int channel = cfaChannel(parameters.bayerPattern,
-                                               parameters.bayerSampling, centerX, centerY);
-                destination[x * 4 + 0] = channel == 0 ? encoded : 0;
-                destination[x * 4 + 1] = channel == 1 ? encoded : 0;
-                destination[x * 4 + 2] = channel == 2 ? encoded : 0;
+                if (parameters.colorRendering) {
+                    const int channel = cfaChannel(parameters.bayerPattern,
+                                                   parameters.bayerSampling, centerX, centerY);
+                    destination[x * 4 + 0] = channel == 0 ? encoded : 0;
+                    destination[x * 4 + 1] = channel == 1 ? encoded : 0;
+                    destination[x * 4 + 2] = channel == 2 ? encoded : 0;
+                } else {
+                    std::fill_n(destination + x * 4, 3, encoded);
+                }
                 destination[x * 4 + 3] = 255;
                 continue;
             }

@@ -144,6 +144,7 @@ vec3 primaryDisplayRgb(vec2 displayUv) {
     if (primaryWhiteBalance.w < 0.5) {
         int validBits = int(round(primaryLayoutFlags.w));
         float encoded = float(unpackPrimary(center)) / float((1 << validBits) - 1);
+        if (primaryWhiteBalance.w < -0.5) return vec3(encoded);
         int channel = cfaChannel(center, int(round(primaryLayoutFlags.x)),
                                  int(round(primaryImageAndStorage.z)));
         return vec3(channel == 0 ? encoded : 0.0,
@@ -186,6 +187,7 @@ vec3 candidateDisplayRgb(vec2 displayUv) {
     if (candidateWhiteBalance.w < 0.5) {
         int validBits = int(round(candidateLayoutFlags.w));
         float encoded = float(unpackCandidate(center)) / float((1 << validBits) - 1);
+        if (candidateWhiteBalance.w < -0.5) return vec3(encoded);
         int channel = cfaChannel(center, int(round(candidateLayoutFlags.x)),
                                  int(round(candidateImageAndStorage.z)));
         return vec3(channel == 0 ? encoded : 0.0,

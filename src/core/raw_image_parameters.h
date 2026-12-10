@@ -45,6 +45,7 @@ struct RawImageParameters {
     int blackLevel = 0;
     int whiteLevel = 0;
     bool demosaic = false;
+    bool colorRendering = true; // Color the CFA samples when displaying headerless RAW without demosaicing.
     std::array<double, 3> whiteBalanceGains{1.0, 1.0, 1.0};
     std::array<double, 9> colorCorrectionMatrix{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
     double displayGamma = 2.2;
