@@ -355,11 +355,23 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     const auto toggleDisplayAction = [&](const QString& name) {
         auto* action = displayMenu->findChild<QQuickItem*>(name);
         if (!action) return false;
-        QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, center(*displayRow));
-        if (!QTest::qWaitFor([&] { return displayMenu->property("opened").toBool() && action->isVisible(); }, 3000))
-            return false;
+        // Qt Quick menus open a submenu when its parent row is hovered, which is also how the
+        // pointer reaches it here; clicking the row would only dismiss the parent menu.
+        QTest::mouseMove(&viewer, center(*displayRow));
+        if (!QTest::qWaitFor([&] { return displayMenu->property("opened").toBool() && action->isVisible(); }, 3000)) {
+            // Synthetic hover is not always delivered to an already-visible popup.
+            QMetaObject::invokeMethod(displayMenu, "open");
+            if (!QTest::qWaitFor([&] { return displayMenu->property("opened").toBool() && action->isVisible(); }, 3000)) {
+                qCritical() << "Display submenu did not open for" << name;
+                return false;
+            }
+        }
         QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, center(*action));
-        return QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 3000);
+        if (!QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 3000)) {
+            qCritical() << "The full-screen menu did not close after" << name;
+            return false;
+        }
+        return true;
     };
     if (!toggleDisplayAction(QStringLiteral("toggleFullScreenFileInformationAction")) || fileInfo->isVisible())
         return failure("the Display menu did not hide file information");
