@@ -76,7 +76,7 @@ Rectangle {
     readonly property bool useTopWindowBar: multiPaneMode || captionButtonsWidth > 0
     readonly property rect titleBarLeftControls: useTopWindowBar
         ? (navigatorVisible
-           ? Qt.rect(0, 0, 44, toolbar.height)
+           ? Qt.rect(0, 0, navigator.width, toolbar.height)
            : Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height))
         : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 50)
     readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
@@ -94,6 +94,8 @@ Rectangle {
     }
     signal fullScreenRequested(var paths, int initialIndex)
     signal settingsRequested(int section)
+    signal aboutRequested()
+    signal checkForUpdatesRequested()
     // Use visible, not opened: block input throughout popup enter/exit transitions.
     property bool externalModalVisible: false
     readonly property bool hasBlockingModal:
@@ -179,8 +181,12 @@ Rectangle {
         anchors.right: parent.right
         anchors.top: parent.top
         height: visible ? root.titleBarHeight : 0
+        settingsController: root.settingsController
         captionButtonsWidth: root.captionButtonsWidth
         iconPrefix: root.iconPrefix
+        onAboutRequested: root.aboutRequested()
+        onSettingsRequested: function(section) { root.settingsRequested(section) }
+        onCheckForUpdatesRequested: root.checkForUpdatesRequested()
         displayMode: root.displayMode
         sortMode: root.controller.sortMode
         currentFolderName: root.controller ? root.controller.currentFolderName : ""
@@ -311,6 +317,9 @@ Rectangle {
         onAddPaneRequested: root.workspaceController.addFileManagerPane()
         onSortMenuRequested: sortMenu.popup()
         onInspectorToggleRequested: root.toggleInspectorPanel()
+        onAboutRequested: root.aboutRequested()
+        onSettingsRequested: function(section) { root.settingsRequested(section) }
+        onCheckForUpdatesRequested: root.checkForUpdatesRequested()
     }
 
     // Codex full-height Project Navigator (reaches top edge; collapses with Cmd/Ctrl+B).
@@ -331,7 +340,9 @@ Rectangle {
         onOpenFolderRequested: root.controller.chooseDirectory()
         onAddPaneRequested: root.workspaceController.addFileManagerPane()
         onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
-        onSettingsRequested: root.settingsRequested(0)
+        onSettingsRequested: function(section) { root.settingsRequested(section) }
+        onAboutRequested: root.aboutRequested()
+        onCheckForUpdatesRequested: root.checkForUpdatesRequested()
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: statusRail.top
@@ -463,6 +474,9 @@ Rectangle {
             onAddPaneRequested: root.workspaceController.addFileManagerPane()
             onSortMenuRequested: sortMenu.popup()
             onInspectorToggleRequested: root.toggleInspectorPanel()
+            onAboutRequested: root.aboutRequested()
+            onSettingsRequested: function(section) { root.settingsRequested(section) }
+            onCheckForUpdatesRequested: root.checkForUpdatesRequested()
         }
 
         Item {

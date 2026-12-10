@@ -5813,4 +5813,58 @@ Returned to the previous folder.</source>
         <translation>加载中…</translation>
     </message>
 </context>
+<context>
+    <name>AppBrandMenu</name>
+    <message>
+        <source>About Lumen</source>
+        <translation>关于 Lumen</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>快捷键</translation>
+    </message>
+    <message>
+        <source>Update available…</source>
+        <translation>有可用更新…</translation>
+    </message>
+    <message>
+        <source>Check for updates…</source>
+        <translation>检查更新…</translation>
+    </message>
+    <message>
+        <source>Settings…</source>
+        <translation>设置…</translation>
+    </message>
+    <message>
+        <source>Logs &amp; diagnostics…</source>
+        <translation>日志与诊断…</translation>
+    </message>
+    <message>
+        <source>GitHub ↗</source>
+        <translation>项目主页 ↗</translation>
+    </message>
+</context>
+<context>
+    <name>AboutDialog</name>
+    <message>
+        <source>Close</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Fast, color-accurate image viewer and comparison studio.</source>
+        <translation>轻量高性能、色彩精准的看图与对比工作台。</translation>
+    </message>
+    <message>
+        <source>Update %1 available</source>
+        <translation>有新版本 %1 可用</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>检查更新</translation>
+    </message>
+    <message>
+        <source>GitHub ↗</source>
+        <translation>项目主页 ↗</translation>
+    </message>
+</context>
 </TS>

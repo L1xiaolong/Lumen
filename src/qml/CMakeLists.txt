@@ -57,6 +57,8 @@ qt_add_qml_module(LumenQml
         Mvp/AppProgressBar.qml
         Mvp/AppTextInputDialog.qml
         Mvp/AppConfirmDialog.qml
+        Mvp/AboutDialog.qml
+        Mvp/AppBrandMenu.qml
         Mvp/UpdateDialog.qml
         Mvp/AppMenu.qml
         Mvp/AppMenuItem.qml
@@ -191,6 +193,7 @@ qt_add_resources(LumenQml "mvpview_qml_dark_icons"
 
 set(_mvpview_brand_assets
     ${PROJECT_SOURCE_DIR}/assets/brand/app_icon.png
+    ${PROJECT_SOURCE_DIR}/assets/brand/logo.svg
 )
 qt_add_resources(LumenQml "mvpview_brand_assets"
     PREFIX "/brand"

@@ -44,6 +44,9 @@ Rectangle {
     signal addPaneRequested()
     signal sortMenuRequested()
     signal inspectorToggleRequested()
+    signal aboutRequested()
+    signal settingsRequested(int section)
+    signal checkForUpdatesRequested()
     objectName: "paneHeader-" + paneIndex
     function activate() { workspaceController.activatePane(paneIndex) }
     function submitLocation() {
@@ -244,6 +247,69 @@ Rectangle {
             anchors.leftMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
+
+            Button {
+                id: paneCollapsedBrandButton
+                objectName: "paneBrandButton"
+                height: 26
+                width: paneBrandRow.implicitWidth + 10
+                padding: 0
+                hoverEnabled: true
+                focusPolicy: Qt.StrongFocus
+                Accessible.name: "Lumen"
+                onClicked: {
+                    if (paneBrandMenu.visible) {
+                        paneBrandMenu.close()
+                    } else {
+                        const pt = paneCollapsedBrandButton.mapToItem(root, 0, paneCollapsedBrandButton.height + 4)
+                        paneBrandMenu.popup(pt.x, pt.y)
+                    }
+                }
+                background: Rectangle {
+                    radius: 6
+                    color: paneBrandMenu.visible ? Theme.pressedSurface
+                         : paneCollapsedBrandButton.down ? Theme.pressedSurface
+                         : paneCollapsedBrandButton.hovered ? Theme.softHover : "transparent"
+                    Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                    Rectangle {
+                        visible: paneCollapsedBrandButton.visualFocus
+                        anchors.fill: parent
+                        anchors.margins: -1
+                        radius: parent.radius + 1
+                        color: "transparent"
+                        border.width: 1.5
+                        border.color: Theme.focusRing
+                    }
+                }
+                contentItem: Item {
+                    Row {
+                        id: paneBrandRow
+                        anchors.centerIn: parent
+                        spacing: 4
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 15
+                            height: 15
+                            source: "qrc:/brand/logo.svg"
+                            sourceSize: Qt.size(30, 30)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 9
+                            height: 9
+                            source: root.iconPrefix + "chevron-down.svg"
+                            sourceSize: Qt.size(18, 18)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                            opacity: (paneCollapsedBrandButton.hovered || paneBrandMenu.visible) ? 0.85 : 0.48
+                        }
+                    }
+                }
+            }
 
             AppIconButton {
                 objectName: "navigatorToggleButton"
@@ -1295,5 +1361,13 @@ Rectangle {
             iconSource: root.iconPrefix + "close.svg"
             toolTipText: qsTranslate("BrowserPane", "Close browser pane")
             onClicked: root.workspaceController.closePane(root.paneIndex)
+        }
+
+        AppBrandMenu {
+            id: paneBrandMenu
+            settingsController: root.settingsController
+            onAboutRequested: root.aboutRequested()
+            onSettingsRequested: function(section) { root.settingsRequested(section) }
+            onCheckForUpdatesRequested: root.checkForUpdatesRequested()
         }
 }

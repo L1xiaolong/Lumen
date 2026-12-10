@@ -7,6 +7,8 @@ AppCheckBox 1.0 AppCheckBox.qml
 AppScrollBar 1.0 AppScrollBar.qml
 AppProgressBar 1.0 AppProgressBar.qml
 AppConfirmDialog 1.0 AppConfirmDialog.qml
+AboutDialog 1.0 AboutDialog.qml
+AppBrandMenu 1.0 AppBrandMenu.qml
 UpdateDialog 1.0 UpdateDialog.qml
 AppMenu 1.0 AppMenu.qml
 AppMenuItem 1.0 AppMenuItem.qml
