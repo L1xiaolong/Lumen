@@ -8,7 +8,7 @@ Row {
     property bool maximized: false
     property bool forceDark: false
     readonly property string effectiveIconPrefix: forceDark ? "qrc:/icons/ui-dark/" : Theme.iconPrefix
-    height: 44
+    height: 40
     width: 138
     Repeater {
         model: 3

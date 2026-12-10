@@ -21,7 +21,7 @@ ApplicationWindow {
              | Qt.WindowCloseButtonHint | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
            : Qt.Window
     topPadding: 0
-    readonly property real unifiedTitleBarHeight: windowChrome.supported ? 44 : 0
+    readonly property real unifiedTitleBarHeight: windowChrome.supported ? 40 : 0
     readonly property rect titleBarLeftControls: showingCompare && comparePage
         ? comparePage.titleBarLeftControls
         : browsePage ? browsePage.titleBarLeftControls : Qt.rect(0, 0, 0, 0)

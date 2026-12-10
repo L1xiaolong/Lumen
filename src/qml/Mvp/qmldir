@@ -35,6 +35,7 @@ ProductionCompareCanvas 1.0 ProductionCompareCanvas.qml
 ProductionFullScreenCanvas 1.0 ProductionFullScreenCanvas.qml
 ProductionPanoramaCanvas 1.0 ProductionPanoramaCanvas.qml
 TopToolbar 1.0 TopToolbar.ui.qml
+WorkspaceViewControls 1.0 WorkspaceViewControls.qml
 WindowCaptionButtons 1.0 WindowCaptionButtons.qml
 ApplicationNotices 1.0 ApplicationNotices.qml
 ThumbnailViewport 1.0 ThumbnailViewport.qml

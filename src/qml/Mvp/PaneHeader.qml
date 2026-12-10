@@ -307,6 +307,8 @@ Rectangle {
 
         Row {
             id: navigationButtons
+            visible: root.activeDirectoryAvailable || root.controller.canGoBack ||
+                     root.controller.canGoForward || root.controller.canGoUp
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: collapsedSidebarFallback.visible ? collapsedSidebarFallback.right
                         : paneIdentityPill.visible ? paneIdentityPill.right : parent.left
@@ -317,9 +319,9 @@ Rectangle {
             AppIconButton {
                 objectName: "paneBackButton-" + root.paneIndex
                 width: 26
-                height: 28
+                height: 26
                 controlSize: 26
-                renderedIconSize: 16
+                renderedIconSize: 15
                 enabled: root.controller.canGoBack
                 iconSource: root.iconPrefix + "back.svg"
                 toolTipText: qsTranslate("BrowserPane", "Back")
@@ -331,9 +333,9 @@ Rectangle {
             AppIconButton {
                 objectName: "paneForwardButton-" + root.paneIndex
                 width: 26
-                height: 28
+                height: 26
                 controlSize: 26
-                renderedIconSize: 16
+                renderedIconSize: 15
                 enabled: root.controller.canGoForward
                 iconSource: root.iconPrefix + "forward.svg"
                 toolTipText: qsTranslate("BrowserPane", "Forward")
@@ -345,9 +347,9 @@ Rectangle {
             AppIconButton {
                 objectName: "paneUpButton-" + root.paneIndex
                 width: 26
-                height: 28
+                height: 26
                 controlSize: 26
-                renderedIconSize: 16
+                renderedIconSize: 15
                 enabled: root.controller.canGoUp
                 iconSource: root.iconPrefix + "up.svg"
                 toolTipText: qsTranslate("BrowserPane", "Parent folder")
@@ -362,8 +364,11 @@ Rectangle {
             id: locationFrame
             objectName: "paneLocationFrame-" + root.paneIndex
             property bool editingLocation: false
-            readonly property bool showTextInput: editingLocation || locationField.activeFocus || root.controller.currentDirectory.length === 0
-            anchors.left: navigationButtons.right
+            readonly property bool showTextInput: editingLocation || locationField.activeFocus
+            visible: root.activeDirectoryAvailable || showTextInput
+            anchors.left: navigationButtons.visible ? navigationButtons.right
+                        : collapsedSidebarFallback.visible ? collapsedSidebarFallback.right
+                        : paneIdentityPill.visible ? paneIdentityPill.right : parent.left
             anchors.leftMargin: 4
             anchors.right: searchTriggerButton.visible ? searchTriggerButton.left
                          : formatFilterBar.visible ? formatFilterBar.left
@@ -371,7 +376,7 @@ Rectangle {
                          : selectionCount.visible ? selectionCount.left
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: (searchTriggerButton.visible || formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 10
-            anchors.verticalCenter: navigationButtons.verticalCenter
+            anchors.verticalCenter: parent.verticalCenter
             height: 26
             radius: 6
             color: showTextInput ? Theme.searchFieldSurface
@@ -944,31 +949,114 @@ Rectangle {
         }
         Component.onCompleted: paneSearch.text = root.controller.filterText
 
-        AppIconButton {
+        // Search trigger: quiet 26x26 icon at rest; expands into a crisp removable
+        // chip ("🔍 query ×") when a filter is active and the search popup is closed.
+        Rectangle {
             id: searchTriggerButton
             objectName: "paneSearchButton-" + root.paneIndex
+            readonly property bool hasActiveFilter: root.controller.filterText.length > 0
+            readonly property bool chipMode: hasActiveFilter && !searchPopup.visible
             visible: root.controller.currentDirectory.length > 0
             anchors.right: formatFilterBar.visible ? formatFilterBar.left
                          : unifiedControlsRow.visible ? unifiedControlsRow.left
                          : selectionCount.visible ? selectionCount.left
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: (formatFilterBar.visible || unifiedControlsRow.visible || selectionCount.visible || closeButton.visible) ? 6 : 8
-            anchors.verticalCenter: navigationButtons.verticalCenter
-            controlSize: 24
-            renderedIconSize: 14
-            toggleSemantic: true
-            activeState: searchPopup.visible || root.controller.filterText.length > 0
-            iconSource: root.iconPrefix + "search.svg"
-            toolTipText: root.controller.filterText.length > 0
-                         ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
-                         : qsTranslate("TopToolbar.ui", "Search files")
-            shortcutText: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
-            onClicked: {
-                if (searchPopup.visible) {
-                    searchPopup.clearOnClose = false
-                    searchPopup.close()
-                } else {
-                    root.focusSearch()
+            anchors.verticalCenter: parent.verticalCenter
+            width: chipMode ? Math.min(156, searchChipRow.implicitWidth + 14) : 26
+            height: 26
+            radius: 6
+            color: (chipMode || searchPopup.visible)
+                   ? (searchTriggerMouse.containsMouse ? Theme.accentHoverSurface : Theme.accentSurface)
+                   : (searchTriggerMouse.pressed ? Theme.pressedSurface
+                      : searchTriggerMouse.containsMouse ? Theme.softHover : "transparent")
+            border.width: chipMode ? 1 : 0
+            border.color: Theme.accentBorder
+            Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+            Accessible.role: Accessible.Button
+            Accessible.name: hasActiveFilter
+                             ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
+                             : qsTranslate("TopToolbar.ui", "Search files")
+            ToolTip.visible: searchTriggerMouse.containsMouse && !clearSearchChipMouse.containsMouse
+            ToolTip.delay: 500
+            ToolTip.text: (hasActiveFilter
+                           ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
+                           : qsTranslate("TopToolbar.ui", "Search files"))
+                          + " · " + (Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F")
+
+            MouseArea {
+                id: searchTriggerMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: {
+                    if (searchPopup.visible) {
+                        searchPopup.clearOnClose = false
+                        searchPopup.close()
+                    } else {
+                        root.focusSearch()
+                    }
+                }
+            }
+
+            Row {
+                id: searchChipRow
+                anchors.centerIn: parent
+                spacing: 4
+                z: 1
+
+                Image {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14
+                    height: 14
+                    source: root.iconPrefix + "search.svg"
+                    sourceSize: Qt.size(28, 28)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                }
+
+                Text {
+                    visible: searchTriggerButton.chipMode
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, 92)
+                    text: root.controller.filterText
+                    elide: Text.ElideRight
+                    color: Theme.accent
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    font.weight: Theme.emphasisFontWeight
+                }
+
+                Rectangle {
+                    id: clearSearchChipBtn
+                    visible: searchTriggerButton.chipMode
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    radius: 8
+                    color: clearSearchChipMouse.containsMouse ? Theme.accentHoverSurface : "transparent"
+                    z: 2
+                    Text {
+                        anchors.centerIn: parent
+                        text: "×"
+                        color: Theme.accent
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
+                    MouseArea {
+                        id: clearSearchChipMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: function(mouse) {
+                            mouse.accepted = true
+                            root.activate()
+                            paneSearch.text = ""
+                            root.controller.setFilterText("")
+                        }
+                    }
                 }
             }
         }
@@ -987,9 +1075,9 @@ Rectangle {
                          : closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: unifiedControlsRow.visible ? 8
                                : (selectionCount.visible || closeButton.visible) ? 6 : 8
-            anchors.verticalCenter: navigationButtons.verticalCenter
+            anchors.verticalCenter: parent.verticalCenter
             width: filterTriggerRow.implicitWidth + (isFiltered ? 10 : 14)
-            height: 24
+            height: 26
             radius: 6
             color: isFiltered ? Theme.accentSurface
                  : (filterBtnMouse.containsMouse || formatFilterPopup.visible ? Theme.softHover : "transparent")
@@ -1002,6 +1090,7 @@ Rectangle {
                 id: filterTriggerRow
                 anchors.centerIn: parent
                 spacing: 4
+                z: 1
 
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
@@ -1014,13 +1103,17 @@ Rectangle {
                     font.weight: formatFilterBar.isFiltered ? Theme.emphasisFontWeight : Font.Normal
                 }
 
-                Text {
+                Image {
                     visible: !formatFilterBar.isFiltered
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "▾"
-                    color: Theme.faintInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: 10
+                    width: 10
+                    height: 10
+                    source: root.iconPrefix + "chevron-down.svg"
+                    sourceSize: Qt.size(20, 20)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
+                    opacity: filterBtnMouse.containsMouse || formatFilterPopup.visible ? 0.85 : 0.6
                 }
 
                 Rectangle {
@@ -1141,183 +1234,32 @@ Rectangle {
             }
         }
 
-        // Unified single-pane right controls: View Switch + Sort + Inspector (+ contextual Gallery Compare CTA)
-        Row {
+        // Unified single-pane right controls: shared WorkspaceViewControls
+        WorkspaceViewControls {
             id: unifiedControlsRow
-            visible: root.unifiedHeaderMode
+            visible: root.unifiedHeaderMode && root.activeDirectoryAvailable
             anchors.right: parent.right
             anchors.rightMargin: 10 + (root.unifiedHeaderMode ? root.captionButtonsWidth : 0)
-            anchors.verticalCenter: navigationButtons.verticalCenter
-            spacing: 5
-
-            Rectangle {
-                visible: formatFilterBar.visible
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: 16
-                color: Theme.borderSubtle
-            }
-
-            Rectangle {
-                id: unifiedViewSeg
-                anchors.verticalCenter: parent.verticalCenter
-                width: unifiedViewRow.implicitWidth + 4
-                height: 26
-                radius: 7
-                color: Theme.softHover
-                border.width: 1
-                border.color: Theme.borderSubtle
-
-                Rectangle {
-                    readonly property Item targetButton:
-                        root.displayMode === 0 ? unifiedGridBtn
-                        : root.displayMode === 1 ? unifiedListBtn : unifiedGalleryBtn
-                    x: targetButton.x + 2
-                    y: 2
-                    width: targetButton.width
-                    height: parent.height - 4
-                    radius: 5
-                    color: Theme.raisedSurface
-                    border.width: 1
-                    border.color: Theme.borderSubtle
-                    visible: root.activeDirectoryAvailable
-                    Behavior on x { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
-                }
-
-                Row {
-                    id: unifiedViewRow
-                    anchors.centerIn: parent
-                    spacing: 2
-                    AppIconButton {
-                        id: unifiedGridBtn
-                        objectName: "gridModeButton"
-                        controlSize: 22
-                        renderedIconSize: 14
-                        suppressCheckedBackground: true
-                        toggleSemantic: true
-                        activeState: root.displayMode === 0
-                        enabled: root.activeDirectoryAvailable
-                        iconSource: root.iconPrefix + "grid.svg"
-                        toolTipText: qsTranslate("TopToolbar.ui", "Grid view")
-                        onClicked: root.workspaceController.setActiveDisplayMode(0)
-                    }
-                    AppIconButton {
-                        id: unifiedListBtn
-                        objectName: "listModeButton"
-                        controlSize: 22
-                        renderedIconSize: 14
-                        suppressCheckedBackground: true
-                        toggleSemantic: true
-                        activeState: root.displayMode === 1
-                        enabled: root.activeDirectoryAvailable
-                        iconSource: root.iconPrefix + "list.svg"
-                        toolTipText: qsTranslate("TopToolbar.ui", "List view")
-                        onClicked: root.workspaceController.setActiveDisplayMode(1)
-                    }
-                    AppIconButton {
-                        id: unifiedGalleryBtn
-                        objectName: "galleryModeButton"
-                        controlSize: 22
-                        renderedIconSize: 14
-                        suppressCheckedBackground: true
-                        toggleSemantic: true
-                        activeState: root.displayMode === 2
-                        enabled: root.activeDirectoryAvailable
-                        iconSource: root.iconPrefix + "gallery.svg"
-                        toolTipText: qsTranslate("TopToolbar.ui", "Gallery view")
-                        onClicked: root.workspaceController.setActiveDisplayMode(2)
-                    }
-                }
-            }
-
-            AppIconButton {
-                objectName: "sortButton"
-                anchors.verticalCenter: parent.verticalCenter
-                controlSize: 26
-                renderedIconSize: 15
-                enabled: root.activeDirectoryAvailable
-                iconSource: root.iconPrefix + "sort.svg"
-                toolTipText: [qsTranslate("TopToolbar.ui", "Sort by name"),
-                              qsTranslate("TopToolbar.ui", "Sort by modified time"),
-                              qsTranslate("TopToolbar.ui", "Sort by file size"),
-                              qsTranslate("TopToolbar.ui", "Sort by file type")][root.sortMode]
-                onClicked: root.sortMenuRequested()
-            }
-
-            Item {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 26
-                height: 26
-
-                AppIconButton {
-                    objectName: "inspectorToggleButton"
-                    anchors.fill: parent
-                    controlSize: 26
-                    renderedIconSize: 15
-                    toggleSemantic: true
-                    activeState: root.inspectorVisible
-                    enabled: root.activeDirectoryAvailable
-                    iconSource: root.iconPrefix + "info.svg"
-                    toolTipText: root.inspectorVisible
-                                 ? qsTranslate("TopToolbar.ui", "Hide inspector")
-                                 : qsTranslate("TopToolbar.ui", "Show inspector (Properties, Histogram & RAW/YUV)")
-                    shortcutText: Qt.platform.os === "osx" ? "⌘I" : "Alt+Enter"
-                    onClicked: root.inspectorToggleRequested()
-                }
-
-                Rectangle {
-                    visible: root.rawInspectorHint && !root.inspectorVisible
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: 4
-                    width: 6
-                    height: 6
-                    radius: 3
-                    color: Theme.exposureAmber
-                }
-            }
-
-            // Contextual Compare CTA: shown ONLY in Gallery mode when 2-4 images are ready
-            // (Grid/List mode uses the bottom Floating Compare Dock so the header stays zero-clutter).
-            Button {
-                id: galleryCompareBtn
-                objectName: "compareButton"
-                visible: root.displayMode === 2 && !!root.workspaceController && root.workspaceController.canCompare
-                anchors.verticalCenter: parent.verticalCenter
-                height: 26
-                width: galleryCompareRow.implicitWidth + 16
-                padding: 0
-                hoverEnabled: true
-                onClicked: root.workspaceController.compareSelected()
-                background: Rectangle {
-                    radius: 6
-                    color: galleryCompareBtn.down || galleryCompareBtn.hovered
-                           ? Theme.primaryButtonHover : Theme.primaryButton
-                }
-                contentItem: Item {
-                    Row {
-                        id: galleryCompareRow
-                        anchors.centerIn: parent
-                        spacing: 4
-                        Image {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 13
-                            height: 13
-                            source: "qrc:/icons/ui-dark/compare.svg"
-                            sourceSize: Qt.size(26, 26)
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: qsTranslate("TopToolbar.ui", "Compare (%1)").arg(
-                                root.workspaceController ? root.workspaceController.workspaceSelectionCount : 2)
-                            color: Theme.primaryButtonText
-                            font.family: Theme.uiFont
-                            font.pixelSize: 12
-                            font.weight: Theme.emphasisFontWeight
-                        }
-                    }
-                }
-            }
+            anchors.verticalCenter: parent.verticalCenter
+            iconPrefix: root.iconPrefix
+            displayMode: root.displayMode
+            sortMode: root.sortMode
+            activePaneAvailable: true
+            activeDirectoryAvailable: root.activeDirectoryAvailable
+            gridEnabled: true
+            galleryEnabled: true
+            inspectorVisible: root.inspectorVisible
+            rawInspectorHint: root.rawInspectorHint
+            compareEnabled: !!root.workspaceController && root.workspaceController.canCompare
+            compareSelectionCount: root.workspaceController ? root.workspaceController.workspaceSelectionCount : 0
+            showLeadingDivider: formatFilterBar.visible
+            compareObjectName: "compareButton"
+            onGridRequested: root.workspaceController.setActiveDisplayMode(0)
+            onListRequested: root.workspaceController.setActiveDisplayMode(1)
+            onGalleryRequested: root.workspaceController.setActiveDisplayMode(2)
+            onSortRequested: root.sortMenuRequested()
+            onInspectorRequested: root.inspectorToggleRequested()
+            onCompareRequested: root.workspaceController.compareSelected()
         }
 
         Rectangle {
@@ -1325,7 +1267,7 @@ Rectangle {
             visible: root.multiplePanes && root.width >= 260 && root.controller.selectionCount > 0
             anchors.right: closeButton.visible ? closeButton.left : parent.right
             anchors.rightMargin: closeButton.visible ? 6 : 8
-            anchors.verticalCenter: navigationButtons.verticalCenter
+            anchors.verticalCenter: parent.verticalCenter
             width: selectionCountLabel.implicitWidth + 12
             height: 20
             radius: 5
@@ -1347,7 +1289,7 @@ Rectangle {
             enabled: !root.controller.transformBusy
             anchors.right: parent.right
             anchors.rightMargin: 4
-            anchors.verticalCenter: navigationButtons.verticalCenter
+            anchors.verticalCenter: parent.verticalCenter
             width: 26
             height: 26
             iconSource: root.iconPrefix + "close.svg"

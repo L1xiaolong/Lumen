@@ -75,7 +75,9 @@ Rectangle {
                                           root.workspaceController.paneCount > 1
     readonly property bool useTopWindowBar: multiPaneMode || captionButtonsWidth > 0
     readonly property rect titleBarLeftControls: useTopWindowBar
-        ? Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height)
+        ? (navigatorVisible
+           ? Qt.rect(0, 0, 44, toolbar.height)
+           : Qt.rect(0, 0, toolbar.x + toolbar.leftControlsBounds.x + toolbar.leftControlsBounds.width, toolbar.height))
         : Qt.rect(0, 0, (navigatorVisible ? navigator.width + 8 : 0) + 360, 50)
     readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
     readonly property rect titleBarRightControls: useTopWindowBar
@@ -321,6 +323,8 @@ Rectangle {
         browsingEnabled: root.workspaceController.hasActivePane === undefined ||
                          root.workspaceController.hasActivePane
         iconPrefix: root.iconPrefix
+        topBarOffset: root.useTopWindowBar ? 0 : 8
+        topBarHeight: root.useTopWindowBar ? root.titleBarHeight : Theme.toolbarHeight
         openFolderShortcutText: root.openShortcutUsesSelection ? ""
             : root.configuredShortcutLabel("openFolder", root.macOS ? "⌘O" : "Ctrl+O")
         navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
