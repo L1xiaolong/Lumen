@@ -50,6 +50,7 @@ ApplicationWindow {
     property var comparePage: compareLoader.item
     property var fullScreenPage: fullScreenLoader.item
     property var settingsCard: settingsLoader.item
+    property var aboutDialog: aboutLoader.item
     // The browse page composes asynchronously after the window is on screen, so the first
     // frame presents the shell immediately instead of waiting for the whole workspace.
     property var browsePage: browseLoader.item
@@ -64,7 +65,9 @@ ApplicationWindow {
         (typeof diagnosticsController !== "undefined" &&
          diagnosticsController.previousExit.length > 0) ||
         appSettings.automaticUpdateAvailable
-    readonly property bool modalVisible: updateDialog.visible || (settingsCard && settingsCard.visible)
+    readonly property bool modalVisible: updateDialog.visible ||
+        (settingsCard && settingsCard.visible) ||
+        (aboutDialog && aboutDialog.visible)
     readonly property bool pageModalVisible:
         Boolean(browsePage && browsePage.visible && browsePage.hasBlockingModal) ||
         Boolean(fullScreenPage && fullScreenPage.visible && fullScreenPage.hasBlockingModal) ||
@@ -86,6 +89,20 @@ ApplicationWindow {
         pendingSettingsSection = section === undefined ? 0 : section
         settingsLoader.active = true
         if (settingsCard) { settingsCard.currentSection = pendingSettingsSection; settingsCard.open() }
+    }
+    function openAbout() {
+        if (aboutDialog && aboutDialog.visible)
+            return
+        aboutLoader.active = true
+        if (aboutDialog) aboutDialog.open()
+    }
+    function checkForUpdatesFromMenu() {
+        if (["available", "downloaded", "ready"].indexOf(appSettings.updateState) >= 0) {
+            updateDialog.open()
+        } else {
+            appSettings.checkForUpdates(true)
+            openSettings(0)
+        }
     }
     property bool showingCompare: false
     property bool showingFullScreen: false
@@ -333,6 +350,8 @@ ApplicationWindow {
                     window.openFullScreen(paths, initialIndex)
                 }
                 onSettingsRequested: function(section) { window.openSettings(section) }
+                onAboutRequested: window.openAbout()
+                onCheckForUpdatesRequested: window.checkForUpdatesFromMenu()
             }
         }
     }
@@ -450,6 +469,20 @@ ApplicationWindow {
     Connections {
         target: appSettings
         function onUpdateDetailsRequested() { updateDialog.open() }
+    }
+
+    Loader {
+        id: aboutLoader
+        active: false
+        asynchronous: true
+        onLoaded: item.open()
+        sourceComponent: Component {
+            AboutDialog {
+                parent: window.presentationOverlay
+                settingsController: appSettings
+                onCheckForUpdatesRequested: window.checkForUpdatesFromMenu()
+            }
+        }
     }
 
     Loader {

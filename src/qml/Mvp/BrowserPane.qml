@@ -35,6 +35,9 @@ Rectangle {
     signal addPaneRequested()
     signal sortMenuRequested()
     signal inspectorToggleRequested()
+    signal aboutRequested()
+    signal settingsRequested(int section)
+    signal checkForUpdatesRequested()
 
     color: Theme.canvasSurface
     border.width: 0
@@ -87,6 +90,9 @@ Rectangle {
         onAddPaneRequested: root.addPaneRequested()
         onSortMenuRequested: root.sortMenuRequested()
         onInspectorToggleRequested: root.inspectorToggleRequested()
+        onAboutRequested: root.aboutRequested()
+        onSettingsRequested: function(section) { root.settingsRequested(section) }
+        onCheckForUpdatesRequested: root.checkForUpdatesRequested()
     }
 
     Item {

@@ -26,7 +26,9 @@ Rectangle {
     signal openFolderRequested()
     signal addPaneRequested()
     signal toggleSidebarRequested()
-    signal settingsRequested()
+    signal settingsRequested(int section)
+    signal aboutRequested()
+    signal checkForUpdatesRequested()
 
     color: Theme.shellSurface
     clip: true
@@ -317,8 +319,8 @@ Rectangle {
         }
     }
 
-    // 0. Minimal Top Bar — vertically baseline-aligned with TopToolbar (Windows/multi-pane)
-    // or right-hand PaneHeader (macOS single-pane)
+    // 0. Linear / Codex-style Brand Top Bar — vertically baseline-aligned with TopToolbar
+    // (Windows/multi-pane) or right-hand PaneHeader (macOS single-pane)
     Item {
         id: sidebarBrandRow
         anchors.left: parent.left
@@ -329,11 +331,108 @@ Rectangle {
         anchors.rightMargin: 8
         height: root.topBarHeight
 
+        readonly property bool updateAvailable:
+            !!root.settingsController &&
+            ["available", "downloaded", "ready"].indexOf(root.settingsController.updateState) >= 0
+
+        Button {
+            id: sidebarBrandButton
+            objectName: "sidebarBrandButton"
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            height: 28
+            width: Math.min(parent.width - 34, brandRow.implicitWidth + 14)
+            padding: 0
+            hoverEnabled: true
+            focusPolicy: Qt.StrongFocus
+            Accessible.name: "Lumen"
+            onClicked: {
+                if (brandMenu.visible) {
+                    brandMenu.close()
+                } else {
+                    const pt = sidebarBrandButton.mapToItem(root, 0, sidebarBrandButton.height + 4)
+                    brandMenu.popup(pt.x, pt.y)
+                }
+            }
+            background: Rectangle {
+                radius: 6
+                color: brandMenu.visible ? Theme.pressedSurface
+                     : sidebarBrandButton.down ? Theme.pressedSurface
+                     : sidebarBrandButton.hovered ? Theme.softHover : "transparent"
+                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                Rectangle {
+                    visible: sidebarBrandButton.visualFocus
+                    anchors.fill: parent
+                    anchors.margins: -1
+                    radius: parent.radius + 1
+                    color: "transparent"
+                    border.width: 1.5
+                    border.color: Theme.focusRing
+                }
+            }
+            contentItem: Item {
+                Row {
+                    id: brandRow
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 16
+                        height: 16
+
+                        Image {
+                            anchors.fill: parent
+                            source: "qrc:/brand/logo.svg"
+                            sourceSize: Qt.size(32, 32)
+                            fillMode: Image.PreserveAspectFit
+                            smooth: true
+                            mipmap: true
+                        }
+
+                        Rectangle {
+                            visible: sidebarBrandRow.updateAvailable
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.rightMargin: -2
+                            anchors.topMargin: -1
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: Theme.accent
+                            border.width: 1
+                            border.color: Theme.shellSurface
+                        }
+                    }
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Lumen"
+                        color: Theme.graphiteInk
+                        font.family: Theme.uiFont
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 10
+                        height: 10
+                        source: root.iconPrefix + "chevron-down.svg"
+                        sourceSize: Qt.size(20, 20)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        opacity: (sidebarBrandButton.hovered || brandMenu.visible) ? 0.85 : 0.48
+                    }
+                }
+            }
+        }
+
         AppIconButton {
             id: sidebarCollapseButton
             objectName: "sidebarCollapseButton"
-            anchors.left: parent.left
-            anchors.leftMargin: 2
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             controlSize: 28
             renderedIconSize: 15
@@ -342,6 +441,14 @@ Rectangle {
             shortcutText: root.navigatorShortcutText
             onClicked: root.toggleSidebarRequested()
         }
+    }
+
+    AppBrandMenu {
+        id: brandMenu
+        settingsController: root.settingsController
+        onAboutRequested: root.aboutRequested()
+        onSettingsRequested: function(section) { root.settingsRequested(section) }
+        onCheckForUpdatesRequested: root.checkForUpdatesRequested()
     }
 
     // 1. Primary Quick-Action Stack (Open folder + Add split pane)
@@ -947,7 +1054,7 @@ Rectangle {
             focusPolicy: Qt.StrongFocus
             text: qsTranslate("TopToolbar.ui", "Settings")
             Accessible.name: text
-            onClicked: root.settingsRequested()
+            onClicked: root.settingsRequested(0)
             background: Rectangle {
                 radius: 7
                 color: sidebarSettingsButton.down ? Theme.pressedSurface
