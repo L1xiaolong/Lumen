@@ -680,12 +680,7 @@ Rectangle {
                 padding: 5
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-                background: Rectangle {
-                    color: Theme.raisedSurface
-                    border.color: Theme.borderStrong
-                    radius: Theme.popupRadius
-                    border.width: Theme.popupBorderWidth
-                }
+                background: ElevatedSurface { level: 1 }
                 enter: Transition {
                     ParallelAnimation {
                         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Easing.OutCubic }
@@ -803,12 +798,7 @@ Rectangle {
             padding: 5
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-            background: Rectangle {
-                color: Theme.raisedSurface
-                border.color: Theme.borderStrong
-                border.width: Theme.popupBorderWidth
-                radius: Theme.popupRadius
-            }
+            background: ElevatedSurface { level: 1 }
             enter: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Easing.OutCubic }
@@ -925,12 +915,7 @@ Rectangle {
                     if (root.controller) root.controller.setFilterText("")
                 }
             }
-            background: Rectangle {
-                radius: Theme.popupRadius
-                color: Theme.raisedSurface
-                border.width: Theme.popupBorderWidth
-                border.color: Theme.borderStrong
-            }
+            background: ElevatedSurface { level: 1 }
             enter: Transition {
                 ParallelAnimation {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Easing.OutCubic }
@@ -1230,12 +1215,7 @@ Rectangle {
                 width: 186
                 padding: 5
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                background: Rectangle {
-                    radius: Theme.popupRadius
-                    color: Theme.raisedSurface
-                    border.width: Theme.popupBorderWidth
-                    border.color: Theme.borderStrong
-                }
+                background: ElevatedSurface { level: 1 }
                 contentItem: Column {
                     spacing: 2
                     Repeater {

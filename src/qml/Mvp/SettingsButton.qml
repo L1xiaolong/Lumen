@@ -6,8 +6,8 @@ Button {
     property bool primary: false
     property bool destructive: false
 
-    implicitHeight: 28
-    implicitWidth: Math.max(68, label.implicitWidth + 24)
+    implicitHeight: 32
+    implicitWidth: Math.max(80, label.implicitWidth + 24)
     leftPadding: 12
     rightPadding: 12
     hoverEnabled: true
@@ -21,7 +21,7 @@ Button {
         text: root.text
         color: (root.primary || root.destructive) ? "#FFFFFF" : Theme.graphiteInk
         font.family: Theme.uiFont
-        font.pixelSize: 12
+        font.pixelSize: 13
         font.weight: (root.primary || root.destructive) ? Theme.emphasisFontWeight : Theme.bodyFontWeight
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
@@ -29,7 +29,7 @@ Button {
     }
 
     background: Rectangle {
-        radius: 6
+        radius: 7
         color: root.primary
                ? (root.down ? Theme.primaryButtonPressed : root.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
                : root.destructive

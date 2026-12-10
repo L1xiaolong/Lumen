@@ -10,15 +10,21 @@ Dialog {
     property bool showCancelButton: true
     property bool destructive: false
     property bool completedWithError: false
+    property string tone: destructive ? "danger" : "info"
+    property string iconName: "info"
+    property var previewPaths: []
+    property string previewDetail: ""
+    property bool allowSkip: false
+    readonly property bool skipNextTime: skipCheck.checked
     signal confirmed()
 
     modal: true
     focus: true
-    width: Math.min(440, parent ? parent.width - 48 : 440)
-    height: dialogContent.implicitHeight + 40
+    width: Math.min(400, parent ? parent.width - 48 : 400)
+    height: dialogContent.implicitHeight + 24
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    padding: 20
+    padding: 24
     closePolicy: Popup.CloseOnEscape
     onOpened: {
         if (destructive && showCancelButton && !completedWithError)
@@ -27,6 +33,7 @@ Dialog {
             confirmButton.forceActiveFocus()
     }
     function showConfirmation() {
+        skipCheck.checked = false
         completedWithError = false
         errorLabel.text = ""
         open()
@@ -47,31 +54,13 @@ Dialog {
     enter: Transition {
         ParallelAnimation {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
-            NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
         }
     }
     exit: Transition {
-        ParallelAnimation {
-            NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motionFast; easing.type: Easing.InCubic }
-            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: Theme.motionFast; easing.type: Easing.InCubic }
-        }
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
     }
-    background: Rectangle {
-        color: Theme.raisedSurface
-        radius: 10
-        border.color: Theme.borderStrong
-        border.width: Theme.popupBorderWidth
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: -3
-            z: -1
-            radius: 13
-            color: "transparent"
-            border.width: 3
-            border.color: Theme.elevationHalo
-        }
-    }
+    background: ElevatedSurface {}
     contentItem: Column {
         id: dialogContent
         spacing: 16
@@ -87,41 +76,86 @@ Dialog {
                 root.confirmAction()
             }
         }
-        Text {
+        Row {
             width: parent.width
-            text: root.completedWithError ? qsTr("Operation incomplete") : root.dialogTitle
-            color: Theme.graphiteInk
-            font.family: Theme.uiFont
-            font.pixelSize: Theme.titleFontSize
-            font.weight: Theme.emphasisFontWeight
-            wrapMode: Text.Wrap
+            spacing: 12
+            Rectangle {
+                width: 40
+                height: 40
+                radius: 20
+                color: root.tone === "danger" || root.completedWithError ? Theme.dangerSurface : Theme.accentSurface
+                Image {
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 20
+                    source: Theme.iconPrefix + (root.completedWithError ? "info" : root.iconName) + ".svg"
+                }
+            }
+            Column {
+                width: parent.width - 52
+                spacing: 6
+                Text {
+                    width: parent.width
+                    text: root.completedWithError ? qsTr("Operation incomplete") : root.dialogTitle
+                    color: Theme.graphiteInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    width: parent.width
+                    text: root.completedWithError ? errorLabel.text : root.message
+                    textFormat: Text.PlainText
+                    color: root.completedWithError ? Theme.danger : Theme.mutedInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: 13
+                    lineHeight: 1.4
+                    wrapMode: Text.Wrap
+                }
+            }
         }
-        Text {
+        SelectionPreview {
             width: parent.width
-            text: root.completedWithError ? errorLabel.text : root.message
-            textFormat: Text.PlainText
-            color: root.completedWithError ? Theme.danger : Theme.mutedInk
-            wrapMode: Text.Wrap
-            font.family: Theme.uiFont
-            font.pixelSize: 12
-            lineHeight: Theme.descriptionLineHeight
+            visible: root.visible && !root.completedWithError && paths.length > 0
+            paths: root.previewPaths
+            detail: root.previewDetail
+        }
+        AppCheckBox {
+            id: skipCheck
+            visible: root.allowSkip && !root.completedWithError
+            text: qsTr("Don’t ask again")
         }
         Text { id: errorLabel; visible: false }
-        Row {
-            anchors.right: parent.right
-            spacing: 8
-            SettingsButton {
-                id: cancelButton
-                visible: root.showCancelButton && !root.completedWithError
-                text: qsTr("Cancel")
-                onClicked: root.close()
+        Item {
+            x: -root.padding + 1
+            width: root.width - 2
+            height: 58
+            Rectangle {
+                anchors.fill: parent
+                radius: 13
+                color: Theme.subtleSurface
+                Rectangle { width: parent.width; height: 13; color: parent.color }
+                Rectangle { width: parent.width; height: 1; color: Theme.borderSubtle }
             }
-            SettingsButton {
-                id: confirmButton
-                text: root.completedWithError ? qsTr("Close") : root.confirmText
-                primary: !root.destructive || root.completedWithError
-                destructive: root.destructive && !root.completedWithError
-                onClicked: root.confirmAction()
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 24
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 8
+                SettingsButton {
+                    id: cancelButton
+                    visible: root.showCancelButton && !root.completedWithError
+                    text: qsTr("Cancel")
+                    onClicked: root.close()
+                }
+                SettingsButton {
+                    id: confirmButton
+                    text: root.completedWithError ? qsTr("Close") : root.confirmText
+                    primary: !root.destructive || root.completedWithError
+                    destructive: root.destructive && !root.completedWithError
+                    onClicked: root.confirmAction()
+                }
             }
         }
     }

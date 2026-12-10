@@ -21,32 +21,43 @@ AppMenu {
 
     // Menu.visible controls the popup. Filter the entry in its parent instead.
     delegate: AppMenuItem {
+        iconName: "fit"
         visible: subMenu !== imageOperations || !root.isFolder
     }
 
     AppMenuItem {
+        visible: root.controller.selectionCount > 1
+        enabled: false
+        text: qsTr("%1 items selected").arg(root.controller.selectionCount)
+    }
+    AppMenuItem {
+        iconName: "fullscreen"
         visible: !root.isFolder
         text: qsTr("Open full screen")
         onTriggered: root.openRequested()
     }
     AppMenuItem {
+        iconName: "folder-open"
         visible: root.isFolder
         text: qsTr("Open folder")
         onTriggered: root.openRequested()
     }
     AppMenuItem {
+        iconName: "compare"
         visible: !root.isFolder
         text: qsTr("Compare selected")
         enabled: root.workspaceController.canCompare
         onTriggered: root.workspaceController.compareSelected()
     }
     AppMenuItem {
+        iconName: "settings"
         visible: root.isRawFile
         text: qsTr("RAW/YUV parameters…")
         enabled: root.controller.canEditRaw
         onTriggered: root.controller.editSelectedRawParameters()
     }
     AppMenuItem {
+        iconName: "save"
         objectName: "imageExportAction"
         visible: !root.isFolder
         enabled: root.exportCount > 0
@@ -59,17 +70,20 @@ AppMenu {
         onResizeRequested: root.resizeRequested()
     }
     AppMenuItem {
+        iconName: "rotate-ccw-square"
         visible: !root.isFolder && root.controller.canRestoreSelected
         text: qsTr("Restore original")
         onTriggered: root.controller.restoreSelected()
     }
     AppMenuItem {
+        iconName: "folder-open"
         visible: root.isFolder
         text: qsTr("Paste into folder")
         enabled: root.controller.canPaste
         onTriggered: root.controller.pasteItemsInto(root.itemPath)
     }
     AppMenuItem {
+        iconName: "folder-pane-plus"
         objectName: "itemAddProjectAction"
         visible: root.isFolder && !!root.workspaceController && root.workspaceController.addProject !== undefined
         text: qsTr("Add to Projects")
@@ -77,21 +91,26 @@ AppMenu {
     }
     AppMenuSeparator {}
     AppMenuItem {
+        iconName: "cut"
         text: qsTr("Cut")
         shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"
         onTriggered: root.controller.copySelected(true)
     }
     AppMenuItem {
+        iconName: "copy"
         text: qsTr("Copy")
         shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"
         onTriggered: root.controller.copySelected(false)
     }
+    AppMenuSeparator {}
     AppMenuItem {
+        iconName: "rename"
         text: qsTr("Rename…")
         enabled: root.controller.selectionCount === 1
         onTriggered: root.controller.renameSelected()
     }
     AppMenuItem {
+        iconName: "trash"
         text: qsTr("Move to Trash")
         shortcutText: FileShortcuts.label(FileShortcuts.bindings.trash.slice(0, 1))
         destructive: true
@@ -99,11 +118,13 @@ AppMenu {
     }
     AppMenuSeparator {}
     AppMenuItem {
+        iconName: "folder-open"
         text: (Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : qsTr("Show in File Explorer"))
         enabled: root.controller.selectionCount === 1
         onTriggered: root.controller.revealSelected()
     }
     AppMenuItem {
+        iconName: "info"
         text: qsTr("Properties")
         shortcutText: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1))
         enabled: root.controller.selectionCount === 1

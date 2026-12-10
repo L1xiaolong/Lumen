@@ -90,15 +90,14 @@ Button {
         delay: 500
         contentItem: Text {
             text: buttonTip.text
-            color: control.forceDark ? Theme.inspectionText : Theme.graphiteInk
+            color: "white"
             font.family: Theme.uiFont
             font.pixelSize: Theme.captionFontSize
         }
-        background: Rectangle {
-            color: control.forceDark ? Theme.inspectionOverlay : Theme.raisedSurface
+        background: ElevatedSurface {
+            level: 1
+            color: "#E6202024"
             radius: Theme.radiusMd
-            border.width: 1
-            border.color: control.forceDark ? Theme.inspectionOverlayBorder : Theme.borderStrong
         }
     }
 }

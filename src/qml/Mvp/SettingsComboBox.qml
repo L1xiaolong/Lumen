@@ -5,7 +5,7 @@ import QtQuick.Controls
 
 ComboBox {
     id: root
-    implicitHeight: 28
+    implicitHeight: 32
     implicitWidth: 200
     leftPadding: 10
     rightPadding: 26
@@ -94,21 +94,6 @@ ComboBox {
             currentIndex: root.highlightedIndex
             ScrollBar.vertical: AppScrollBar {}
         }
-        background: Rectangle {
-            radius: Theme.popupRadius
-            color: Theme.raisedSurface
-            border.color: Theme.borderStrong
-            border.width: Theme.popupBorderWidth
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: -2
-                z: -1
-                radius: Theme.popupRadius + 2
-                color: "transparent"
-                border.width: 2
-                border.color: Theme.elevationHalo
-            }
-        }
+        background: ElevatedSurface { level: 1 }
     }
 }
