@@ -337,16 +337,21 @@ ApplicationWindow {
         }
     }
     onVisibleChanged: if (visible) browseActivated = true
+    Binding {
+        target: windowChrome
+        property: "captionButtonsEnabled"
+        value: !window.showingCompare && !window.showingFullScreen
+    }
     WindowCaptionButtons {
         objectName: "windowCaptionButtons"
         anchors.top: parent.top
         anchors.right: parent.right
         z: 200
         controller: windowChrome
-        enabled: !window.fullScreenUsesWindow
+        enabled: !window.fullScreenUsesWindow && !window.showingCompare
         maximized: window.visibility === Window.Maximized
-        forceDark: window.showingCompare
-        visible: windowChrome.supported && window.visibility !== Window.FullScreen
+        forceDark: false
+        visible: windowChrome.supported && !window.showingCompare && window.visibility !== Window.FullScreen
     }
     Rectangle {
         anchors.fill: parent
@@ -368,7 +373,7 @@ ApplicationWindow {
         sourceComponent: Component {
     ComparePage {
         titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
-        captionButtonsWidth: windowChrome.captionButtonsWidth
+        captionButtonsWidth: 0
         controller: compareController
         undoController: browseController.activePane
         externalModalVisible: window.modalVisible

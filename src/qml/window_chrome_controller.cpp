@@ -107,6 +107,13 @@ void WindowChromeController::setCaptionState(int hovered, int pressed) {
     emit captionStateChanged();
 }
 
+void WindowChromeController::setCaptionButtonsEnabled(bool enabled) {
+    if (captionButtonsEnabled_ == enabled) return;
+    captionButtonsEnabled_ = enabled;
+    if (!captionButtonsEnabled_) setCaptionState(-1, -1);
+    emit captionButtonsEnabledChanged();
+}
+
 void WindowChromeController::activateCaptionButton(int index) {
     // Resize/show operations must run after the native input callback has returned.
     QTimer::singleShot(0, this, [this, index] {
@@ -143,7 +150,8 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
         const qreal x = point.x / scale;
         const qreal y = point.y / scale;
         const qreal width = bounds.right / scale;
-        if (fullscreen || y < 0 || y >= window_->property("unifiedTitleBarHeight").toReal()
+        if (fullscreen || !captionButtonsEnabled_ || y < 0
+            || y >= window_->property("unifiedTitleBarHeight").toReal()
             || x < width - captionButtonsWidth() || x >= width) return -1;
         return qBound(0, static_cast<int>((x - width + captionButtonsWidth()) / 46), 2);
     };
