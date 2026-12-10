@@ -261,6 +261,13 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     });
     auto* menu = page ? page->findChild<QObject*>(QStringLiteral("fullScreenContextMenu")) : nullptr;
     if (!menu) return failure("no full-screen context menu");
+    const auto* fileInfo = page->findChild<QQuickItem*>(QStringLiteral("fullScreenImageInfo"));
+    const auto* thumbnail = page->findChild<QQuickItem*>(QStringLiteral("fullScreenNavigationOverlay"));
+    const auto* pixelInfo = page->findChild<QQuickItem*>(QStringLiteral("fullScreenPixelInfo"));
+    if (!fileInfo || !thumbnail || !pixelInfo)
+        return failure("an optional full-screen overlay was missing");
+    if (!fileInfo->isVisible() || thumbnail->isVisible() || pixelInfo->isVisible())
+        return failure("full-screen overlay visibility did not match the defaults");
     const QPoint where(viewer.width() / 2, viewer.height() / 3);
     RightPressObserver press;
     viewer.installEventFilter(&press);
@@ -332,6 +339,44 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     if (!QTest::qWaitFor([&] { return settings.updateState() == QStringLiteral("error"); }, 3000))
         return failure("the update result did not return to the UI thread");
 
+    auto* displayMenu = page->findChild<QObject*>(QStringLiteral("fullScreenDisplayMenu"));
+    QQuickItem* displayRow = nullptr;
+    for (int index = 0; index < itemCount && !displayRow; ++index) {
+        QQuickItem* row = nullptr;
+        if (QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem*, row), Q_ARG(int, index)) &&
+            row && row->property("subMenu").value<QObject*>() == displayMenu)
+            displayRow = row;
+    }
+    if (!displayMenu || !displayRow) return failure("no Display submenu");
+    const auto openContextMenu = [&] {
+        QTest::mouseClick(&viewer, Qt::RightButton, Qt::NoModifier, where);
+        return QTest::qWaitFor([&] { return menu->property("opened").toBool(); }, 3000);
+    };
+    const auto toggleDisplayAction = [&](const QString& name) {
+        auto* action = displayMenu->findChild<QQuickItem*>(name);
+        if (!action) return false;
+        QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, center(*displayRow));
+        if (!QTest::qWaitFor([&] { return displayMenu->property("opened").toBool() && action->isVisible(); }, 3000))
+            return false;
+        QTest::mouseClick(&viewer, Qt::LeftButton, Qt::NoModifier, center(*action));
+        return QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 3000);
+    };
+    if (!toggleDisplayAction(QStringLiteral("toggleFullScreenFileInformationAction")) || fileInfo->isVisible())
+        return failure("the Display menu did not hide file information");
+    const auto thumbnailAction = QStringLiteral("toggleFullScreenThumbnailAction");
+    if (!openContextMenu() || !toggleDisplayAction(thumbnailAction) || !thumbnail->isVisible() ||
+        !openContextMenu() || !toggleDisplayAction(thumbnailAction) || thumbnail->isVisible() ||
+        !openContextMenu() || !toggleDisplayAction(thumbnailAction) || !thumbnail->isVisible())
+        return failure("the Display menu did not toggle the thumbnail on and off");
+    if (!openContextMenu() || !toggleDisplayAction(QStringLiteral("toggleFullScreenPixelValueAction")) ||
+        !page->property("pixelValueVisible").toBool())
+        return failure("the Display menu did not enable pixel values");
+    const QPoint imageCenter(viewer.width() / 2, viewer.height() / 2);
+    QTest::mouseMove(&viewer, imageCenter);
+    if (!QTest::qWaitFor([&] { return pixelInfo->isVisible(); }, 3000))
+        return failure("the enabled pixel readout did not appear over the image");
+    if (!openContextMenu()) return failure("could not re-open the full-screen menu");
+
     if (nativeMouse) {
         QTest::keyClick(&viewer, Qt::Key_Escape);
         if (!QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 1000) ||
@@ -365,8 +410,11 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                    viewer.isExposed();
         }, 12000))
         return failure("the full-screen viewer did not re-open and render");
+    if (!fileInfo->isVisible() || page->property("thumbnailVisible").toBool() ||
+        page->property("pixelValueVisible").toBool())
+        return failure("the display options did not reset after re-entering full screen");
     QTest::mouseDClick(&viewer, Qt::LeftButton, Qt::NoModifier,
-                       QPoint(viewer.width() / 2, viewer.height() / 2));
+                       imageCenter);
     if (!QTest::qWaitFor([&] {
             return window.visibility() == initialVisibility && window.geometry() == initialGeometry &&
                    !viewer.isVisible() && !window.property("showingFullScreen").toBool() &&
