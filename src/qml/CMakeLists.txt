@@ -36,7 +36,7 @@ endif()
 qt_add_qml_module(LumenQml
     URI MvpViewQml
     VERSION 1.0
-    SOURCES file_shortcuts.h
+    SOURCES file_shortcuts.h window_trash_shortcut.h
     QML_FILES
         Main.qml
         Mvp/Theme.qml
