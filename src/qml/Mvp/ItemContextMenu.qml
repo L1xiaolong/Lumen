@@ -19,6 +19,15 @@ AppMenu {
     signal resizeRequested()
     signal exportRequested()
 
+    WindowTrashShortcut {
+        targetWindow: root.opened && root.parent ? root.parent.Window.window : null
+        enabled: root.opened && root.controller.selectionCount > 0
+        onActivated: {
+            root.dismiss()
+            root.controller.moveSelectedToTrash()
+        }
+    }
+
     // Menu.visible controls the popup. Filter the entry in its parent instead.
     delegate: AppMenuItem {
         iconName: "fit"

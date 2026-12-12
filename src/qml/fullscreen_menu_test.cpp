@@ -389,6 +389,40 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
         return failure("the enabled pixel readout did not appear over the image");
     if (!openContextMenu()) return failure("could not re-open the full-screen menu");
 
+    {
+        const bool previousConfirmTrash = settings.confirmTrash();
+        settings.setConfirmTrash(true);
+        const auto restoreSetting = qScopeGuard([&] { settings.setConfirmTrash(previousConfirmTrash); });
+        auto* confirmation = page->findChild<QObject*>(QStringLiteral("fullScreenTrashConfirmationDialog"));
+        if (!confirmation) return failure("no Trash confirmation dialog");
+        const auto pressTrashShortcut = [&] {
+#ifdef Q_OS_MACOS
+            QTest::keyClick(&viewer, Qt::Key_Backspace, Qt::ControlModifier);
+#else
+            QTest::keyClick(&viewer, Qt::Key_Delete);
+#endif
+        };
+#ifdef Q_OS_MACOS
+        QTest::keyClick(&viewer, Qt::Key_Backspace);
+        if (confirmation->property("visible").toBool())
+            return failure("Backspace alone triggered Trash");
+#endif
+        pressTrashShortcut();
+        if (!QTest::qWaitFor([&] {
+                return confirmation->property("opened").toBool() && !menu->property("visible").toBool();
+            }, 3000))
+            return failure("the Trash shortcut did not work with the context menu open");
+        QTest::keyClick(&viewer, Qt::Key_Escape);
+        if (!QTest::qWaitFor([&] { return !confirmation->property("visible").toBool(); }, 1000))
+            return failure("could not cancel Trash");
+        pressTrashShortcut();
+        if (!QTest::qWaitFor([&] { return confirmation->property("opened").toBool(); }, 3000))
+            return failure("the Trash shortcut did not work on the image");
+        QTest::keyClick(&viewer, Qt::Key_Escape);
+        if (!QTest::qWaitFor([&] { return !confirmation->property("visible").toBool(); }, 1000) || !openContextMenu())
+            return failure("could not return to the context menu after canceling Trash");
+    }
+
     if (nativeMouse) {
         QTest::keyClick(&viewer, Qt::Key_Escape);
         if (!QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 1000) ||

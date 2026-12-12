@@ -116,8 +116,9 @@ Item {
         propertiesDialog.visible || renameDialog.visible || trashDialog.visible ||
         Boolean(rawDialogLoader.item && rawDialogLoader.item.visible) ||
         frameExportDialog.blockingPopupVisible
-    readonly property bool imageShortcutsEnabled: root.visible && !externalModalVisible &&
-        !hasBlockingModal && !fullScreenContextMenu.visible && !shortcutContext.textInputFocused
+    readonly property bool acceptsImageInput: root.visible && !externalModalVisible &&
+        !hasBlockingModal && !shortcutContext.textInputFocused
+    readonly property bool imageShortcutsEnabled: acceptsImageInput && !fullScreenContextMenu.visible
 
     function editRawParameters() {
         if (!rawController || !root.controller.rawFile) return
@@ -624,11 +625,14 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgDown"; onActivated: root.controller.showNext() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequences: [StandardKey.Copy]; onActivated: root.controller.copyCurrent(false) }
     Shortcut { enabled: root.imageShortcutsEnabled && Qt.platform.os !== "osx"; sequences: [StandardKey.Cut]; onActivated: root.controller.copyCurrent(true) }
-    Shortcut {
-        enabled: root.imageShortcutsEnabled && root.controller.currentPath.length > 0
-        sequences: FileShortcuts.bindings.trash
-        autoRepeat: false
-        onActivated: root.requestMoveCurrentToTrash()
+    WindowTrashShortcut {
+        targetWindow: root.Window.window
+        enabled: root.acceptsImageInput && root.controller.currentPath.length > 0
+        onActivated: {
+            if (fullScreenContextMenu.visible)
+                fullScreenContextMenu.dismiss()
+            root.requestMoveCurrentToTrash()
+        }
     }
     Shortcut {
         enabled: root.imageShortcutsEnabled && root.controller.currentPath.length > 0
