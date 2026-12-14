@@ -1,5 +1,7 @@
 #include "qml/fullscreen_menu_test.h"
 #include "qml/app_settings.h"
+#include "qml/browse_controller.h"
+#include "qml/full_screen_controller.h"
 
 #include <OpenEXR/ImfChannelList.h>
 #include <OpenEXR/ImfFrameBuffer.h>
@@ -12,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMouseEvent>
 #include <QNetworkProxy>
 #include <QQuickItem>
@@ -33,6 +36,8 @@
 
 namespace mvpview {
 namespace {
+
+const auto nextImageName = QStringLiteral("viewed-last.png");
 
 template <typename Predicate>
 QQuickItem* findVisibleItem(QQuickItem* parent, const Predicate& predicate) {
@@ -159,6 +164,9 @@ QString createFullScreenMenuFixture(const QString& directory) {
     namespace Exr = OPENEXR_IMF_NAMESPACE;
     const QString photos = QDir(directory).filePath(QStringLiteral("photos"));
     if (!QDir().mkpath(photos)) return {};
+    QImage nextImage(32, 32, QImage::Format_RGB32);
+    nextImage.fill(Qt::blue);
+    if (!nextImage.save(QDir(photos).filePath(nextImageName))) return {};
     const auto path = QDir(photos).filePath(QStringLiteral("test.exr"));
     constexpr int width = 4032;
     constexpr int height = 3024;
@@ -423,11 +431,31 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
             return failure("could not return to the context menu after canceling Trash");
     }
 
+    QTest::keyClick(&viewer, Qt::Key_Escape);
+    if (!QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 1000) ||
+        !window.property("showingFullScreen").toBool())
+        return failure("Escape did not dismiss the menu while leaving the viewer open");
+
+    const auto* browser = window.property("browsePage").value<QObject*>();
+    auto* browsePane = browser ? qobject_cast<BrowseController*>(browser->property("controller").value<QObject*>()) : nullptr;
+    const QString lastViewedPath = QFileInfo(fixturePath).dir().filePath(nextImageName);
+    const bool usingGeneratedFixture = qEnvironmentVariableIsEmpty("LUMEN_FULLSCREEN_TEST_EXR");
+    if (usingGeneratedFixture) {
+        auto* fullScreen = qobject_cast<FullScreenController*>(page->property("controller").value<QObject*>());
+        if (!browsePane || !fullScreen || !fullScreen->paths().contains(lastViewedPath) ||
+            browsePane->selectedPaths() != QStringList{fixturePath})
+            return failure("the browser and viewer did not start on the first image");
+        if (nativeMouse)
+            QTest::keyClick(&viewer, Qt::Key_Right);
+        else if (fullScreen->paths().indexOf(lastViewedPath) > fullScreen->currentIndex())
+            fullScreen->showNext();
+        else
+            fullScreen->showPrevious();
+        if (!QTest::qWaitFor([&] { return fullScreen->currentPath() == lastViewedPath; }, 1000))
+            return failure("could not switch to the next full-screen image");
+    }
+
     if (nativeMouse) {
-        QTest::keyClick(&viewer, Qt::Key_Escape);
-        if (!QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }, 1000) ||
-            !window.property("showingFullScreen").toBool())
-            return failure("Escape did not dismiss the menu while leaving the viewer open");
         QTest::keyClick(&viewer, Qt::Key_Escape);
     } else {
         // Exercise the same exit path on runners that grant exposure without desktop focus.
@@ -445,11 +473,18 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                     << "menu visible" << menu->property("visible").toBool();
         return failure("the browser and its window placement were not restored");
     }
+    if (usingGeneratedFixture) {
+        const auto* grid = browser->findChild<QQuickItem*>(QStringLiteral("paneContactSheet-0"));
+        if (browsePane->selectedPaths() != QStringList{lastViewedPath} || !grid ||
+            grid->property("currentIndex").toInt() != browsePane->thumbnailIndexForPath(lastViewedPath))
+            return failure("the browser did not select and focus the last image viewed in full screen");
+    }
 
     // Re-enter and leave with a double-click on the image canvas: the pointer
     // equivalent of the Escape exit.
     if (!QMetaObject::invokeMethod(&window, "openFullScreen",
-            Q_ARG(QVariant, QVariant(QStringList{fixturePath})), Q_ARG(QVariant, 0)))
+            Q_ARG(QVariant, QVariant(QStringList{fixturePath})), Q_ARG(QVariant, 0),
+            Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(nullptr)))))
         return failure("could not re-open the full-screen viewer");
     if (!QTest::qWaitFor([&] {
             return window.property("showingFullScreen").toBool() && viewer.isVisible() &&

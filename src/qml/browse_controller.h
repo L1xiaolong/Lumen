@@ -156,6 +156,7 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void clearRecentLocations();
     Q_INVOKABLE void activatePath(const QString& path);
     Q_INVOKABLE void selectPath(const QString& path, bool extend = false, bool toggle = false);
+    Q_INVOKABLE void selectViewedImage(const QString& path);
     Q_INVOKABLE void removeSelectedPath(const QString& path);
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE QString registerThumbnailViewport();
@@ -219,6 +220,7 @@ class BrowseController final : public QObject {
     void recentFoldersChanged();
     void recentLocationsChanged();
     void selectionChanged();
+    void viewedImageSelected(const QString& path);
     void statusTextChanged();
     void navigationStateChanged();
     void clipboardStateChanged();
