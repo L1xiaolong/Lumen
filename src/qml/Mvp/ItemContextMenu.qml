@@ -30,7 +30,7 @@ AppMenu {
 
     // Menu.visible controls the popup. Filter the entry in its parent instead.
     delegate: AppMenuItem {
-        iconName: "fit"
+        iconName: subMenu === copyAsMenu ? "copy" : subMenu === imageOperations ? "fit" : ""
         visible: subMenu !== imageOperations || !root.isFolder
     }
 
@@ -92,11 +92,34 @@ AppMenu {
         onTriggered: root.controller.pasteItemsInto(root.itemPath)
     }
     AppMenuItem {
+        iconName: "folder-move"
+        visible: root.isFolder && Qt.platform.os === "osx"
+        text: qsTranslate("FolderNavigator", "Move here")
+        enabled: root.controller.canPaste
+        onTriggered: root.controller.pasteItemsInto(root.itemPath, true)
+    }
+    AppMenuItem {
         iconName: "folder-pane-plus"
         objectName: "itemAddProjectAction"
         visible: root.isFolder && !!root.workspaceController && root.workspaceController.addProject !== undefined
         text: qsTr("Add to Projects")
         onTriggered: root.workspaceController.addProject(root.itemPath, true)
+    }
+    AppMenuSeparator {}
+    AppMenuItem {
+        iconName: "folder-new"
+        text: qsTr("New folder with selection…")
+        onTriggered: root.controller.organizeRequested(true, true)
+    }
+    AppMenuItem {
+        iconName: "folder-move"
+        text: qsTr("Move to…")
+        onTriggered: root.controller.organizeRequested(true, false)
+    }
+    AppMenuItem {
+        iconName: "folder-copy"
+        text: qsTr("Copy to…")
+        onTriggered: root.controller.organizeRequested(false, false)
     }
     AppMenuSeparator {}
     AppMenuItem {
@@ -111,11 +134,51 @@ AppMenu {
         shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"
         onTriggered: root.controller.copySelected(false)
     }
+    AppMenuItem {
+        iconName: "duplicate"
+        text: qsTr("Duplicate")
+        shortcutText: Qt.platform.os === "osx" ? "⌘D" : "Ctrl+D"
+        onTriggered: root.controller.duplicateSelected()
+    }
+    AppMenu {
+        id: copyAsMenu
+        title: qsTr("Copy as")
+        AppMenuItem {
+            iconName: "link"
+            text: qsTr("Copy path")
+            onTriggered: root.controller.copyNames(root.controller.selectedPaths, true)
+        }
+        AppMenuItem {
+            iconName: "file-text"
+            text: qsTr("Copy filename")
+            onTriggered: root.controller.copyNames(root.controller.selectedPaths, false)
+        }
+        AppMenuItem {
+            iconName: "thumbnail-preview"
+            text: qsTr("Copy image")
+            enabled: !root.isFolder && root.controller.selectionCount === 1
+            onTriggered: root.controller.copyImage(root.itemPath)
+        }
+    }
+    AppMenuItem {
+        iconName: "pane-copy"
+        visible: root.workspaceController.paneCount === 2
+        text: qsTr("Copy to other pane")
+        shortcutText: "F5"
+        onTriggered: root.workspaceController.transferToOtherPane(false)
+    }
+    AppMenuItem {
+        iconName: "pane-move"
+        visible: root.workspaceController.paneCount === 2
+        text: qsTr("Move to other pane")
+        shortcutText: "F6"
+        onTriggered: root.workspaceController.transferToOtherPane(true)
+    }
     AppMenuSeparator {}
     AppMenuItem {
         iconName: "rename"
-        text: qsTr("Rename…")
-        enabled: root.controller.selectionCount === 1
+        text: root.controller.selectionCount > 1 ? qsTr("Batch rename…") : qsTr("Rename…")
+        enabled: root.controller.selectionCount > 0
         onTriggered: root.controller.renameSelected()
     }
     AppMenuItem {

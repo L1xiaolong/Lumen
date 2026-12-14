@@ -420,6 +420,7 @@ ApplicationWindow {
         sourceComponent: Component {
             FullScreenPage {
                 controller: fullScreenController
+                workspaceController: browseController
                 undoController: browseController.activePane
                 rawController: fullScreenRawParametersController
                 externalModalVisible: window.modalVisible

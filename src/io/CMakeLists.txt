@@ -85,6 +85,8 @@ qt_add_library(mvpview_io STATIC
     image_exporter.h
     image_exporter.cpp
     single_file_rename.h
+    batch_rename.cpp
+    batch_rename.h
     single_file_rename.cpp
     drop_copy_operation.h
     drop_copy_operation.cpp

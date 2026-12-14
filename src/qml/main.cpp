@@ -196,6 +196,8 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     mvpview::ImagePropertiesController imagePropertiesController(browseController.loader());
     mvpview::ImagePropertiesController fullScreenPropertiesController(browseController.loader());
     mvpview::FullScreenController fullScreenController(browseController.loader());
+    QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::fileMoved,
+                     &fullScreenController, &mvpview::FullScreenController::applyFileMove);
     QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
                      &fullScreenController, &mvpview::FullScreenController::applyFileUndo);
     QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,

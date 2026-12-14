@@ -255,6 +255,7 @@ BrowseController* BrowseWorkspaceController::createPane(const QString& initialDi
 }
 
 void BrowseWorkspaceController::connectPane(BrowseController* pane) {
+    connect(pane, &BrowseController::fileMoved, this, &BrowseWorkspaceController::fileMoved);
     connect(pane, &BrowseController::folderRelocated, this, &BrowseWorkspaceController::followFolderChange);
     connect(pane, &BrowseController::filePathUndone, this, [this](const QString& before, const QString& after) {
         if (!before.isEmpty() && QFileInfo(after).isDir()) followFolderChange(before, after);
@@ -294,14 +295,6 @@ void BrowseWorkspaceController::connectPane(BrowseController* pane) {
             [this, pane] { synchronizeSortOrder(pane); });
     connect(pane, &BrowseController::gridCellWidthChanged, this,
             [this, pane] { synchronizeGridCellWidth(pane); });
-    connect(pane, &BrowseController::transferConfirmationRequested, this,
-            [this, pane](bool move, int itemCount, const QString& targetDirectory) {
-                if (pendingTransferPane_ && pendingTransferPane_ != pane) {
-                    pendingTransferPane_->cancelPendingTransfer();
-                }
-                pendingTransferPane_ = pane;
-                emit transferConfirmationRequested(move, itemCount, targetDirectory);
-            });
 }
 
 void BrowseWorkspaceController::synchronizeRecentLocations(BrowseController* source) {
@@ -312,16 +305,6 @@ void BrowseWorkspaceController::synchronizeRecentLocations(BrowseController* sou
     for (BrowseController* pane : panes_)
         if (pane != source) pane->setSharedRecentLocations(recent);
     synchronizingRecentLocations_ = false;
-}
-
-void BrowseWorkspaceController::confirmPendingTransfer() {
-    BrowseController* pane = std::exchange(pendingTransferPane_, nullptr);
-    if (pane) pane->confirmPendingTransfer();
-}
-
-void BrowseWorkspaceController::cancelPendingTransfer() {
-    BrowseController* pane = std::exchange(pendingTransferPane_, nullptr);
-    if (pane) pane->cancelPendingTransfer();
 }
 
 void BrowseWorkspaceController::synchronizeRecentFolders(BrowseController* source) {
@@ -424,7 +407,6 @@ bool BrowseWorkspaceController::openDroppedUrls(const QList<QUrl>& urls, int tar
         const int count = std::min<int>(static_cast<int>(dirs.size()), 4);
         while (panes_.size() > count) {
             BrowseController* extra = panes_.takeLast();
-            if (pendingTransferPane_ == extra) pendingTransferPane_ = nullptr;
             extra->deleteLater();
         }
         while (panes_.size() < count) {
@@ -471,6 +453,18 @@ bool BrowseWorkspaceController::openDroppedUrls(const QList<QUrl>& urls, int tar
     return false;
 }
 
+void BrowseWorkspaceController::transferToOtherPane(bool move) {
+    auto* source = activeBrowsePane();
+    if (!source || panes_.size() != 2 || source->selectionCount() == 0) return;
+    const auto target = panes_.at(1 - activePaneIndex_)->currentDirectory();
+    if (target.isEmpty() || QDir(target) == QDir(source->currentDirectory())) {
+        emit source->clipboardMessage(tr("Open a different folder in the other pane."));
+        return;
+    }
+    const auto error = source->organize(source->selectedPaths(), target, move);
+    if (!error.isEmpty()) emit source->clipboardMessage(error);
+}
+
 void BrowseWorkspaceController::activatePane(int index) {
     if (index < 0 || index >= panes_.size() || activePaneIndex_ == index) return;
     activePaneIndex_ = index;
@@ -483,7 +477,6 @@ void BrowseWorkspaceController::closePane(int index) {
     if (panes_.at(index)->transformBusy()) return;
     if (panes_.size() == 1) {
         BrowseController* removed = panes_.takeFirst();
-        if (pendingTransferPane_ == removed) pendingTransferPane_ = nullptr;
         panes_.append(createPane({}, true));
         activePaneIndex_ = 0;
         removed->deleteLater();
@@ -496,7 +489,6 @@ void BrowseWorkspaceController::closePane(int index) {
     }
     const int previousActiveIndex = activePaneIndex_;
     BrowseController* removed = panes_.takeAt(index);
-    if (pendingTransferPane_ == removed) pendingTransferPane_ = nullptr;
     const bool closedActive = activePaneIndex_ == index;
     if (panes_.isEmpty()) {
         activePaneIndex_ = -1;
@@ -915,9 +907,14 @@ void BrowseWorkspaceController::followFolderChange(const QString& before, const 
     }
     for (auto* pane : std::as_const(panes_)) {
         const QString current = pane->currentDirectory();
-        if (pathWithinRoot(current, before))
-            pane->navigateToDirectory(after.isEmpty() ? QFileInfo(before).absolutePath()
-                                                       : after + current.mid(before.size()));
+        if (!pathWithinRoot(current, before)) continue;
+        if (!after.isEmpty()) {
+            pane->navigateToDirectory(after + current.mid(before.size()));
+            continue;
+        }
+        QDir fallback(QFileInfo(before).absolutePath());
+        while (!fallback.exists() && fallback.cdUp()) {}
+        if (fallback.exists()) pane->navigateToDirectory(fallback.absolutePath());
     }
     scheduleProjectAvailabilityCheck();
 }

@@ -166,6 +166,11 @@ Item {
         sequences: [StandardKey.Undo]
         onActivated: root.undoController.undoOperation()
     }
+    Shortcut {
+        sequences: Qt.platform.os === "osx" ? ["Ctrl+Shift+Z"] : ["Ctrl+Y", "Ctrl+Shift+Z"]
+        enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canRedoOperation
+        onActivated: root.undoController.redoOperation()
+    }
     Connections {
         target: root.undoController
         function onUndoOperationFinished(message, failed) {

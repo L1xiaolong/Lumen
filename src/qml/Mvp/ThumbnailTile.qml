@@ -289,6 +289,7 @@ Item {
             }
             Text {
                 id: gridName
+                readonly property string renamePath: root.activePane ? root.path : ""
                 objectName: "gridFileName"
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -395,6 +396,7 @@ Item {
                     }
                     Text {
                         id: listName
+                        readonly property string renamePath: root.activePane ? root.path : ""
                         objectName: "listFileName"
                         anchors.fill: parent
                         anchors.leftMargin: 56

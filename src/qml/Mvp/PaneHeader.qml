@@ -210,13 +210,13 @@ Rectangle {
             anchors.fill: parent
             z: -1
             onEntered: function(drag) {
-                if (drag.hasUrls) {
+                if (drag.hasUrls && !drag.source && !root.controller.isInternalFileDrag(drag.urls)) {
                     root.activate()
                     drag.acceptProposedAction()
-                }
+                } else drag.accepted = false
             }
             onDropped: function(drop) {
-                if (drop.hasUrls && root.workspaceController && root.workspaceController.openDroppedUrls !== undefined) {
+                if (drop.hasUrls && !drop.source && !root.controller.isInternalFileDrag(drop.urls) && root.workspaceController && root.workspaceController.openDroppedUrls !== undefined) {
                     if (root.workspaceController.openDroppedUrls(drop.urls, root.paneIndex))
                         drop.acceptProposedAction()
                 }

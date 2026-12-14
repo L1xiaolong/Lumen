@@ -21,7 +21,7 @@ QVariantMap fileShortcutBindings() {
     };
 #else
     return {
-        {"trash", QStringList{"Delete", "Ctrl+D"}},
+        {"trash", QStringList{"Delete"}},
         {"rename", QStringList{"F2"}},
         {"open", QStringList{"Return", "Enter"}},
         {"properties", QStringList{"Alt+Return", "Alt+Enter"}},

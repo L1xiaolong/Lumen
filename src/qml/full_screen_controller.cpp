@@ -367,8 +367,15 @@ void FullScreenController::removeIndex(int index) {
     }
 }
 
+void FullScreenController::applyFileMove(const QString& source, const QString&) {
+    const auto index = paths_.indexOf(source);
+    if (index < 0) return;
+    trashedIndices_.insert(source, static_cast<int>(index));
+    removeIndex(static_cast<int>(index));
+}
+
 void FullScreenController::applyFileUndo(const QString& previousPath, const QString& restoredPath) {
-    if (previousPath.isEmpty()) {
+    if (previousPath.isEmpty() || trashedIndices_.contains(restoredPath)) {
         const auto trashed = trashedIndices_.find(restoredPath);
         if (trashed == trashedIndices_.end() || paths_.isEmpty()) return;
         const int index = std::min(trashed.value(), static_cast<int>(paths_.size()));

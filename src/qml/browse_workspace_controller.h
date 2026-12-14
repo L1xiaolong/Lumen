@@ -67,6 +67,7 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void addFileManagerPane();
     Q_INVOKABLE void openDirectoryInNewPane(const QString& path);
     Q_INVOKABLE bool openDroppedUrls(const QList<QUrl>& urls, int targetPaneIndex = -1);
+    Q_INVOKABLE void transferToOtherPane(bool move);
     Q_INVOKABLE void activatePane(int index);
     Q_INVOKABLE void closePane(int index);
     Q_INVOKABLE void selectPath(int paneIndex, const QString& path, bool extend = false,
@@ -81,8 +82,6 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void compareSelected();
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void startDeferredInitialDirectory();
-    Q_INVOKABLE void confirmPendingTransfer();
-    Q_INVOKABLE void cancelPendingTransfer();
     Q_INVOKABLE void addProject(const QString& path, bool pin = false);
     Q_INVOKABLE void removeProject(const QString& path);
     Q_INVOKABLE void undoRemoveProject();
@@ -99,6 +98,7 @@ class BrowseWorkspaceController final : public QObject {
     void workspaceSelectionChanged();
     void statusTextChanged();
     void imageTransformed(const QString& path);
+    void fileMoved(const QString& source, const QString& destination);
     void filePathUndone(const QString& previousPath, const QString& restoredPath);
     void undoOperationFinished(const QString& message, bool failed);
     void paneDirectoriesChanged();
@@ -110,8 +110,6 @@ class BrowseWorkspaceController final : public QObject {
     void directoryOpenFailed(const QString& path, const QString& message);
     void directoryAccessDenied(const QString& path);
     void recentDirectoryMissing(const QString& path);
-    void transferConfirmationRequested(bool move, int itemCount,
-                                       const QString& targetDirectory);
 
   private:
     struct ProjectEntry {
@@ -162,7 +160,6 @@ class BrowseWorkspaceController final : public QObject {
     bool synchronizingSortOrder_ = false;
     bool synchronizingGridWidth_ = false;
     int thumbnailRevision_ = 0;
-    BrowseController* pendingTransferPane_ = nullptr;
 };
 
 } // namespace mvpview

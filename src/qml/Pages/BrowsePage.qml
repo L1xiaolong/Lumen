@@ -100,10 +100,10 @@ Rectangle {
         Boolean(rawParametersPanelLoader.item && rawParametersPanelLoader.item.blockingPopupVisible) ||
         imageResizeDialog.visible ||
         imageExportDialog.blockingPopupVisible ||
-        newFolderDialog.visible ||
-        renameDialog.visible ||
+        organizeDialog.visible || newFolderDialog.visible ||
+        batchRename.visible || inlineRename.visible || renameDialog.visible ||
         trashDialog.visible ||
-        transferDialog.visible ||
+        transferStatus.conflictPending ||
         directoryErrorDialog.visible ||
         directoryAccessDialog.visible ||
         missingRecentDirectoryDialog.visible ||
@@ -118,6 +118,32 @@ Rectangle {
                                                     rawParametersPanelLoader.item.inputFocused) &&
                                                   root.contentInteractionEnabled
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
+    readonly property bool dualTransfer: workspaceController.paneCount === 2 && controller.selectionCount > 0
+    function renameLabel(item, path) {
+        if (!item.visible) return null
+        if (item.renamePath === path) {
+            let inside = true
+            for (let ancestor = item.parent; ancestor; ancestor = ancestor.parent) {
+                if (ancestor.clip || ancestor === root) {
+                    const position = item.mapToItem(ancestor, 0, 0, item.width, item.height)
+                    if (position.x < 0 || position.y < 0 ||
+                            position.x + position.width > ancestor.width ||
+                            position.y + position.height > ancestor.height) {
+                        inside = false
+                        break
+                    }
+                }
+                if (ancestor === root) break
+            }
+            if (inside) return item
+        }
+        for (const child of item.children) {
+            const match = renameLabel(child, path)
+            if (match) return match
+        }
+        return null
+    }
+
     function activePaneHeader(item) {
         const candidate = item || root
         if (candidate.visible && candidate.objectName === "paneHeader-" + root.workspaceController.activePaneIndex)
@@ -320,6 +346,7 @@ Rectangle {
     // Codex full-height Project Navigator (reaches top edge; collapses with Cmd/Ctrl+B).
     FolderNavigator {
         id: navigator
+        enabled: !transferStatus.conflictPending
         onNewFolderRequested: path => newFolderDialog.openIn(path)
         onRenameFolderRequested: (path, name) => {
             renameDialog.folderPath = path
@@ -1390,6 +1417,7 @@ Rectangle {
                                 anchors.leftMargin: 5
                                 anchors.rightMargin: 5
                                 anchors.bottomMargin: 3
+                                readonly property string renamePath: galleryDelegate.path
                                 text: galleryDelegate.fileName
                                 elide: Text.ElideMiddle
                                 horizontalAlignment: Text.AlignHCenter
@@ -1823,19 +1851,19 @@ Rectangle {
     // including the large gallery preview. Internal thumbnail drags are intentionally ignored.
     DropArea {
         id: workspaceDropArea
-        enabled: root.displayMode === 2 && root.workspaceController.paneCount === 1
+        enabled: root.contentInteractionEnabled && root.displayMode === 2 && root.workspaceController.paneCount === 1
         property bool externalDragActive: false
         anchors.fill: workspaceCard
         anchors.topMargin: galleryPaneHeader.height
         z: 80
         onEntered: function (drag) {
-            externalDragActive = drag.source === null && drag.hasUrls;
+            externalDragActive = drag.source === null && drag.hasUrls && !root.controller.isInternalFileDrag(drag.urls);
             if (externalDragActive)
                 drag.acceptProposedAction();
         }
         onExited: externalDragActive = false
         onDropped: function (drop) {
-            if (drop.source === null && drop.hasUrls) {
+            if (drop.source === null && drop.hasUrls && !root.controller.isInternalFileDrag(drop.urls)) {
                 if (root.workspaceController.openDroppedUrls !== undefined)
                     root.workspaceController.openDroppedUrls(drop.urls, 0);
                 else
@@ -1997,10 +2025,23 @@ Rectangle {
             onTriggered: root.controller.pasteItems()
         }
         AppMenuItem {
+            visible: Qt.platform.os === "osx"
+            text: qsTranslate("FolderNavigator", "Move here")
+            enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
+            shortcutText: "⌥⌘V"
+            onTriggered: root.controller.pasteItems(true)
+        }
+        AppMenuItem {
             visible: !!root.controller && root.controller.canUndoOperation
             text: qsTr("Undo")
             shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
             onTriggered: root.controller.undoOperation()
+        }
+        AppMenuItem {
+            visible: !!root.controller && root.controller.canRedoOperation
+            text: qsTranslate("BrowsePage", "Redo")
+            shortcutText: Qt.platform.os === "osx" ? "⇧⌘Z" : "Ctrl+Y"
+            onTriggered: root.controller.redoOperation()
         }
         AppMenuSeparator {}
         AppMenuItem {
@@ -2037,6 +2078,11 @@ Rectangle {
         onResizeRequested: imageResizeDialog.openForSelection(root.controller)
         onExportRequested: imageExportDialog.openForSelection(root.controller)
     }
+
+    InlineRename { id: inlineRename }
+    BatchRenameDialog { id: batchRename }
+    OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
+    TransferStatus { id: transferStatus; workspace: root.workspaceController }
 
     PlatformDialogs.FolderDialog {
         id: folderPicker
@@ -2129,25 +2175,6 @@ Rectangle {
             if (!folderPath && !error && skipNextTime && root.settingsController)
                 root.settingsController.confirmTrash = false
             complete(error)
-        }
-    }
-
-    AppConfirmDialog {
-        id: transferDialog
-        objectName: "transferConfirmationDialog"
-        parent: root
-        property bool transferPending: false
-        destructive: false
-        onConfirmed: {
-            transferPending = false
-            root.workspaceController.confirmPendingTransfer()
-            complete("")
-        }
-        onClosed: {
-            if (transferPending) {
-                transferPending = false
-                root.workspaceController.cancelPendingTransfer()
-            }
         }
     }
 
@@ -2363,7 +2390,21 @@ Rectangle {
             folderPicker.open()
         }
 
+        function onOrganizeRequested(move, group) {
+            organizeDialog.begin(root.controller, root.controller.selectedPaths, move, group)
+        }
+        function onClipboardMessage(message) {
+            statusRail.undoMessage = message
+            statusRail.undoFailed = false
+            undoStatusTimer.restart()
+        }
+        function onBatchRenameRequested() { batchRename.begin(root.controller) }
         function onRenameRequested(currentName, isFile) {
+            const target = root.renameLabel(root, root.controller.selectedPaths[0])
+            if (target) {
+                inlineRename.begin(root.controller, target, currentName, isFile)
+                return
+            }
             renameDialog.folderPath = ""
             renameDialog.selectFileBaseName = isFile
             renameDialog.openWith(currentName)
@@ -2424,23 +2465,6 @@ Rectangle {
         function onRecentDirectoryMissing(path) {
             missingRecentDirectoryDialog.path = path
             missingRecentDirectoryDialog.showConfirmation()
-        }
-
-        function onTransferConfirmationRequested(move, itemCount, targetDirectory) {
-            transferDialog.dialogTitle = move ? qsTr("Move items?") : qsTr("Copy items?")
-            transferDialog.confirmText = move ? qsTr("Move") : qsTr("Copy")
-            const target = String(targetDirectory)
-            if (itemCount === 1) {
-                transferDialog.message = move
-                        ? qsTr("Move 1 item to “%1”?").arg(target)
-                        : qsTr("Copy 1 item to “%1”?").arg(target)
-            } else {
-                transferDialog.message = move
-                        ? qsTr("Move %1 items to “%2”?").arg(itemCount).arg(target)
-                        : qsTr("Copy %1 items to “%2”?").arg(itemCount).arg(target)
-            }
-            transferDialog.transferPending = true
-            transferDialog.showConfirmation()
         }
     }
 
@@ -2509,6 +2533,29 @@ Rectangle {
         onActivated: root.controller.pasteItems(true)
     }
     Shortcut {
+        sequence: "Ctrl+D"
+        enabled: root.fileShortcutsEnabled && root.controller.selectionCount > 0
+        autoRepeat: false
+        onActivated: root.controller.duplicateSelected()
+    }
+    Shortcut {
+        sequence: "F5"
+        enabled: root.fileShortcutsEnabled && root.dualTransfer
+        autoRepeat: false
+        onActivated: root.workspaceController.transferToOtherPane(false)
+    }
+    Shortcut {
+        sequence: "F6"
+        enabled: root.fileShortcutsEnabled && root.dualTransfer
+        autoRepeat: false
+        onActivated: root.workspaceController.transferToOtherPane(true)
+    }
+    Shortcut {
+        sequences: root.macOS ? ["Ctrl+Shift+Z"] : ["Ctrl+Y", "Ctrl+Shift+Z"]
+        enabled: root.fileShortcutsEnabled && !!root.controller && root.controller.canRedoOperation
+        onActivated: root.controller.redoOperation()
+    }
+    Shortcut {
         sequences: [StandardKey.Undo]
         enabled: root.fileShortcutsEnabled && !!root.controller && !!root.controller.canUndoOperation
         onActivated: root.controller.undoOperation()
@@ -2520,7 +2567,7 @@ Rectangle {
     }
     Shortcut {
         sequence: root.configuredShortcut("rename", FileShortcuts.bindings.rename[0])
-        enabled: root.fileShortcutsEnabled && root.controller.selectionCount === 1
+        enabled: root.fileShortcutsEnabled && root.controller.selectionCount > 0
         onActivated: root.controller.renameSelected()
     }
     Shortcut {
@@ -2565,7 +2612,7 @@ Rectangle {
         onActivated: root.toggleInspectorPanel()
     }
     Shortcut {
-        sequences: FileShortcuts.bindings.refresh
+        sequences: root.dualTransfer ? ["Ctrl+R"] : FileShortcuts.bindings.refresh
         enabled: root.fileShortcutsEnabled
         onActivated: root.controller.refresh()
     }

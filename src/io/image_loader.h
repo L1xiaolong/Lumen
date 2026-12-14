@@ -104,6 +104,7 @@ class ImageLoader final : public QObject {
     [[nodiscard]] bool hasInteractiveWork() const;
     [[nodiscard]] bool fastScrolling() const;
     void clearCache();
+    void invalidatePaths(const QStringList& paths);
     // Releases large preview/full-resolution frames while retaining inexpensive thumbnails.
     void clearTransientCaches();
 

@@ -38,6 +38,11 @@ public:
         QMutexLocker lock(&mutex_); cache_.put(key, frame, frame->byteSize());
     }
     qsizetype cost() const { QMutexLocker lock(&mutex_); return cache_.cost(); }
+    template<typename Predicate>
+    void eraseIf(Predicate matches) {
+        QMutexLocker lock(&mutex_);
+        cache_.eraseIf(matches);
+    }
     void clear() { QMutexLocker lock(&mutex_); cache_.clear(); }
     void setBudget(qsizetype bytes) { QMutexLocker lock(&mutex_); cache_.setMaximumCost(bytes); }
     void setRetirer(WeightedLruCache<SourceFrame>::Retirer retirer) {

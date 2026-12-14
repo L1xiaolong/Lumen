@@ -71,6 +71,10 @@ qt_add_qml_module(LumenQml
         Mvp/PaneHeader.qml
         Mvp/CompareStagingDock.qml
         Mvp/CompareLumaHistogram.qml
+        Mvp/BatchRenameDialog.qml
+        Mvp/InlineRename.qml
+        Mvp/OrganizeDialog.qml
+        Mvp/TransferStatus.qml
         Mvp/FileDropArea.qml
         Mvp/FolderNavigator.qml
         Mvp/InspectorHeader.qml
@@ -134,6 +138,8 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-new.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-open.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-move.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-copy.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-pane-plus.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/windows-folder.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/macos-folder.svg
@@ -141,12 +147,15 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/search.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sort.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/copy.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/duplicate.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/file-text.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/cut.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/rename.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/trash.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/save.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/keyboard.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/link.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/pin.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/unlink.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/compare.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/cover.svg
@@ -158,6 +167,8 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/actual-size.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/smooth-display.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/side-by-side.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/pane-copy.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/pane-move.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/split-vertical.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/fit.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/fullscreen.svg

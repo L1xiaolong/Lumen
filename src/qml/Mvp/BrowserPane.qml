@@ -413,13 +413,13 @@ Rectangle {
             id: blankDropArea
             anchors.fill: parent
             onEntered: function(drag) {
-                if (drag.hasUrls) {
+                if (drag.hasUrls && !drag.source && !root.controller.isInternalFileDrag(drag.urls)) {
                     root.activate()
                     drag.acceptProposedAction()
-                }
+                } else drag.accepted = false
             }
             onDropped: function(drop) {
-                if (drop.hasUrls) {
+                if (drop.hasUrls && !drop.source && !root.controller.isInternalFileDrag(drop.urls)) {
                     if (root.workspaceController && root.workspaceController.openDroppedUrls !== undefined)
                         root.workspaceController.openDroppedUrls(drop.urls, root.paneIndex)
                     else
@@ -446,7 +446,8 @@ Rectangle {
         anchors.bottom: parent.bottom
         controller: root.controller
         directory: root.controller.currentDirectory
-        enabled: directory.length > 0
+        showDropLabel: true
+        enabled: root.contentInteractionEnabled && directory.length > 0
         onHoveringChanged: if (hovering) root.activate()
     }
 
@@ -499,7 +500,8 @@ Rectangle {
             objectName: "paneEmptyMessage"
             width: parent.width
             readonly property bool formatFiltered: (root.controller.formatFilter || "all") !== "all"
-            text: root.controller.filterText.length > 0
+            text: subfolderStrip.visible ? qsTr("Open a subfolder above to browse its images")
+                  : root.controller.filterText.length > 0
                   ? qsTr("No files match “%1”").arg(root.controller.filterText)
                   : formatFiltered
                     ? qsTr("No matching images for this format filter")
@@ -535,9 +537,26 @@ Rectangle {
         }
     }
 
-    // Compact Subfolder Chip Strip in Grid Mode (replaces giant gray folder tiles!)
+    // Grid mode keeps folders in a separate strip above the images.
     Rectangle {
         id: subfolderStrip
+        function revealSelection() {
+            if (!visible || root.controller.selectedPaths.length !== 1) return
+            const path = root.controller.selectedPaths[0]
+            const index = subfolders.findIndex(folder => folder.path === path)
+            const chip = index < 0 ? null : subfolderRepeater.itemAt(index)
+            if (!chip) return
+            const first = subfolderFlick.contentX
+            const last = first + subfolderFlick.width
+            if (chip.x < first) subfolderFlick.contentX = chip.x
+            else if (chip.x + chip.width > last)
+                subfolderFlick.contentX = chip.x + chip.width - subfolderFlick.width
+        }
+        onSubfoldersChanged: Qt.callLater(revealSelection)
+        Connections {
+            target: root.controller
+            function onSelectionChanged() { Qt.callLater(subfolderStrip.revealSelection) }
+        }
         objectName: "paneSubfolderStrip-" + root.paneIndex
         readonly property var allSubfolders: root.controller && root.controller.currentSubfolders !== undefined
             ? root.controller.currentSubfolders : []
@@ -548,7 +567,7 @@ Rectangle {
                 return String(item.name || "").toLowerCase().indexOf(query) >= 0
             })
         }
-        visible: !root.detailsMode && root.controller.currentDirectory.length > 0
+        visible: root.displayMode === 0 && root.controller.currentDirectory.length > 0
                  && subfolders.length > 0
                  && (root.controller.formatFilter || "all") === "all"
         anchors.left: parent.left
@@ -560,6 +579,7 @@ Rectangle {
 
         Flickable {
             id: subfolderFlick
+            acceptedButtons: Qt.NoButton
             anchors.fill: parent
             anchors.leftMargin: 16
             anchors.rightMargin: 16
@@ -596,6 +616,7 @@ Rectangle {
                 }
 
                 Repeater {
+                    id: subfolderRepeater
                     model: subfolderStrip.subfolders
                     delegate: Rectangle {
                         id: subChip
@@ -604,11 +625,30 @@ Rectangle {
                         width: subChipRow.implicitWidth + 18
                         height: 28
                         radius: 7
-                        color: subDrop.hovering ? Theme.accentSurface
+                        readonly property bool selected: root.controller.selectedPaths.includes(modelData.path)
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+                        Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
+                        Drag.onDragStarted: root.controller.setDraggingFiles(true)
+                        Drag.onDragFinished: root.controller.setDraggingFiles(false)
+                        Drag.hotSpot.x: width / 2
+                        Drag.hotSpot.y: height / 2
+
+                        DragHandler {
+                            target: null
+                            enabled: root.contentInteractionEnabled
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: {
+                                if (active && !subChip.selected)
+                                    root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, false)
+                                subChip.Drag.active = active
+                            }
+                        }
+                        color: selected || subDrop.hovering ? Theme.accentSurface
                              : subMouse.pressed ? Theme.pressedSurface
                              : subMouse.containsMouse ? Theme.softHover : Theme.subtleSurface
                         border.width: 1
-                        border.color: subDrop.hovering ? Theme.accent
+                        border.color: selected || subDrop.hovering ? Theme.accent
                                     : subMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
 
                         Row {
@@ -623,6 +663,7 @@ Rectangle {
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
+                                readonly property string renamePath: root.active ? subChip.modelData.path : ""
                                 text: subChip.modelData.name
                                 color: Theme.graphiteInk
                                 font.family: Theme.uiFont
@@ -646,13 +687,16 @@ Rectangle {
                             onClicked: function(mouse) {
                                 root.activate()
                                 if (mouse.button === Qt.RightButton) {
-                                    root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, false)
+                                    if (!subChip.selected)
+                                        root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, false)
                                     subChipMenu.itemPath = subChip.modelData.path
                                     const pt = subChip.mapToItem(root, mouse.x, mouse.y)
                                     subChipMenu.popup(pt.x, pt.y)
                                     return
                                 }
-                                if ((mouse.modifiers & Qt.AltModifier) && root.workspaceController &&
+                                if (mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) {
+                                    root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, true)
+                                } else if ((mouse.modifiers & Qt.AltModifier) && root.workspaceController &&
                                         root.workspaceController.openDirectoryInNewPane !== undefined) {
                                     root.workspaceController.openDirectoryInNewPane(subChip.modelData.path)
                                 } else {
@@ -663,6 +707,7 @@ Rectangle {
 
                         FileDropArea {
                             id: subDrop
+                            enabled: root.contentInteractionEnabled
                             anchors.fill: parent
                             controller: root.controller
                             directory: subChip.modelData.path
@@ -1078,33 +1123,100 @@ Rectangle {
         }
 
 
-        MouseArea {
-            anchors.fill: parent
-            enabled: root.contentInteractionEnabled
-            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
-            // Hand thumbnail presses to normal Qt hit testing. Composed event
-            // propagation can reach a pooled delegate after a row is removed.
-            onPressed: function(mouse) {
-                mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
-                                 contactSheet.isBlankAt(mouse.x, mouse.y)
+    }
+
+    MouseArea {
+        id: marquee
+        objectName: "paneSelectionArea-" + root.paneIndex
+        anchors.fill: contactSheet
+        anchors.leftMargin: -8
+        z: 1
+        clip: true
+        visible: contactSheet.visible
+        enabled: root.contentInteractionEnabled
+        acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
+        preventStealing: true
+        propagateComposedEvents: true
+        // The band owns the click after a blank-area drag. Only double-clicks
+        // need to pass through to the thumbnails below.
+        onClicked: mouse => { mouse.accepted = true }
+        onDoubleClicked: mouse => { mouse.accepted = false }
+        property bool selecting: false
+        property bool additive: false
+        property var initial: []
+        property real startX: 0
+        property real startY: 0
+        readonly property real offset: contactSheet.contentY - contactSheet.originY
+        readonly property real endY: mouseY + offset
+        readonly property real topY: Math.min(startY, endY)
+        readonly property real bottomY: Math.max(startY, endY)
+
+        function updateBand() {
+            const columns = root.detailsMode ? 1 : contactSheet.gridColumns
+            const cell = contactSheet.cellWidth
+            const row = contactSheet.cellHeight
+            const x1 = Math.min(startX, mouseX) - 8
+            const x2 = Math.max(startX, mouseX) - 8
+            const first = root.detailsMode ? 0 : Math.floor((x1 + 6) / cell)
+            const last = root.detailsMode ? 0 : Math.floor((x2 - 6) / cell)
+            root.controller.selectRectangle(columns, Math.floor((topY + (root.detailsMode ? 0 : 6)) / row),
+                Math.floor(bottomY / row), first, last, initial)
+        }
+        onPressed: mouse => {
+            const x = mouse.x - 8
+            mouse.accepted = mouse.button === Qt.BackButton || mouse.button === Qt.ForwardButton ||
+                (x < contactSheet.width - 10 && (x < 0 || contactSheet.isBlankAt(x, mouse.y)))
+            if (!mouse.accepted) return
+            root.activate()
+            selecting = false
+            startX = mouse.x
+            startY = mouse.y + offset
+            additive = !!(mouse.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.ShiftModifier))
+            initial = additive ? root.controller.selectedPaths.slice() : []
+        }
+        onPositionChanged: mouse => {
+            if (!(pressedButtons & Qt.LeftButton)) return
+            if (!selecting) {
+                if (Math.hypot(mouse.x - startX, endY - startY) < Qt.styleHints.startDragDistance) return
+                selecting = true
+                contactSheet.forceActiveFocus(Qt.MouseFocusReason)
+                contactSheet.keyboardNavigating = false
+                if (!additive) root.workspaceController.clearSelection()
             }
-            onClicked: function(mouse) {
-                root.activate()
-                if (mouse.button === Qt.BackButton) {
-                    root.controller.navigateBack()
-                    return
-                }
-                if (mouse.button === Qt.ForwardButton) {
-                    root.controller.navigateForward()
-                    return
-                }
-                if (!contactSheet.isBlankAt(mouse.x, mouse.y)) return
-                if (mouse.button === Qt.RightButton) {
-                    workspaceMenu.popup(mouse.x, mouse.y)
-                    return
-                }
-                root.workspaceController.clearSelection()
+            updateBand()
+        }
+        onReleased: mouse => {
+            if (selecting) {
+                updateBand()
+                selecting = false
+            } else if (mouse.button === Qt.BackButton) root.controller.navigateBack()
+            else if (mouse.button === Qt.ForwardButton) root.controller.navigateForward()
+            else if (mouse.button === Qt.RightButton) {
+                const point = mapToItem(root, mouse.x, mouse.y)
+                workspaceMenu.popup(point.x, point.y)
+            } else if (!additive) root.workspaceController.clearSelection()
+        }
+        onCanceled: selecting = false
+        Timer {
+            interval: 30
+            repeat: true
+            running: marquee.selecting && (marquee.mouseY < 20 || marquee.mouseY > marquee.height - 20)
+            onTriggered: {
+                const step = marquee.mouseY < 20 ? -16 : 16
+                contactSheet.contentY = contactSheet.originY + Math.max(0, Math.min(
+                    contactSheet.contentHeight - contactSheet.height, marquee.offset + step))
+                marquee.updateBand()
             }
+        }
+        Rectangle {
+            visible: marquee.selecting
+            x: Math.min(marquee.startX, marquee.mouseX)
+            y: marquee.topY - marquee.offset
+            width: Math.abs(marquee.mouseX - marquee.startX)
+            height: marquee.bottomY - marquee.topY
+            color: Theme.dropHighlightOverlay
+            border.color: Theme.accent
+            radius: 3
         }
     }
 
@@ -1217,10 +1329,23 @@ Rectangle {
             onTriggered: root.controller.pasteItems()
         }
         AppMenuItem {
+            visible: Qt.platform.os === "osx"
+            text: qsTranslate("FolderNavigator", "Move here")
+            enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
+            shortcutText: "⌥⌘V"
+            onTriggered: root.controller.pasteItems(true)
+        }
+        AppMenuItem {
             visible: !!root.controller && root.controller.canUndoOperation
             text: qsTr("Undo")
             shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
             onTriggered: root.controller.undoOperation()
+        }
+        AppMenuItem {
+            visible: !!root.controller && root.controller.canRedoOperation
+            text: qsTranslate("BrowsePage", "Redo")
+            shortcutText: Qt.platform.os === "osx" ? "⇧⌘Z" : "Ctrl+Y"
+            onTriggered: root.controller.redoOperation()
         }
         AppMenuSeparator {}
         AppMenuItem {

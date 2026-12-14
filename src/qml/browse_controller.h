@@ -35,6 +35,7 @@ struct NetworkFolderAccess {
     std::function<std::optional<QVector<ImageFileRecord>>(const QString&)> read;
 };
 
+enum class ConflictPolicy;
 class DirectoryScanner;
 class IImageDecoder;
 class ThumbnailModel;
@@ -51,6 +52,7 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
     Q_PROPERTY(QString selectedUriList READ selectedUriList NOTIFY selectionChanged)
     Q_PROPERTY(int selectionCount READ selectionCount NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap transferState READ transferState NOTIFY transferStateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
     Q_PROPERTY(bool canGoBack READ canGoBack NOTIFY navigationStateChanged)
     Q_PROPERTY(bool canGoForward READ canGoForward NOTIFY navigationStateChanged)
@@ -77,6 +79,7 @@ class BrowseController final : public QObject {
     Q_PROPERTY(bool canTransform READ canTransform NOTIFY selectionChanged)
     Q_PROPERTY(QStringList exportableSelection READ exportableSelection NOTIFY selectionChanged)
     Q_PROPERTY(bool transformBusy READ transformBusy NOTIFY transformBusyChanged)
+    Q_PROPERTY(bool canRedoOperation READ canRedoOperation NOTIFY selectionChanged)
     Q_PROPERTY(bool canUndoOperation READ canUndoOperation NOTIFY selectionChanged)
     Q_PROPERTY(bool canRestoreSelected READ canRestoreSelected NOTIFY selectionChanged)
     Q_PROPERTY(QSize selectedImageSize READ selectedImageSize NOTIFY selectionChanged)
@@ -125,6 +128,7 @@ class BrowseController final : public QObject {
     [[nodiscard]] QStringList exportableSelection() const;
     [[nodiscard]] bool transformBusy() const { return transformBusy_; }
     [[nodiscard]] bool canRestoreSelected() const;
+    [[nodiscard]] bool canRedoOperation() const;
     [[nodiscard]] bool canUndoOperation() const;
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
@@ -164,7 +168,6 @@ class BrowseController final : public QObject {
     Q_INVOKABLE int thumbnailIndexForPath(const QString& path) const;
     Q_INVOKABLE void setFilterText(const QString& text);
     Q_INVOKABLE void setFormatFilter(const QString& filter);
-    Q_INVOKABLE void setDirectoriesHidden(bool hidden);
     // Remembers where the user is in the current folder so the next launch reopens that spot.
     // Called from the QML grid as the offset changes; only the in-memory entry updates, the
     // persisted map is rewritten on navigation and shutdown.
@@ -177,6 +180,15 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void sortByColumn(int mode);
     Q_INVOKABLE void setDetailsColumnWidth(int column, int width);
     Q_INVOKABLE void setDisplayMode(int mode);
+    [[nodiscard]] QVariantMap transferState() const { return transferState_; }
+    Q_INVOKABLE void selectRectangle(int columns, int firstRow, int lastRow, int firstColumn,
+                                     int lastColumn, const QStringList& initial);
+    Q_INVOKABLE QString organize(const QStringList& paths, const QString& directory, bool move,
+                                 const QString& newFolder = {});
+    Q_INVOKABLE void resolveTransfer(const QString& choice);
+    Q_INVOKABLE QString parentFolder(const QString& path) const;
+    Q_INVOKABLE QString folderPath(const QUrl& url) const { return url.toLocalFile(); }
+    Q_INVOKABLE QUrl folderUrl(const QString& path) const { return QUrl::fromLocalFile(path); }
     Q_INVOKABLE QString createFolder(const QString& name);
     Q_INVOKABLE QString suggestedFolderName(const QString& directory, const QString& base) const;
     Q_INVOKABLE QString createFolderIn(const QString& directory, const QString& name);
@@ -184,6 +196,8 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString trashFolder(const QString& path);
     Q_INVOKABLE void copyFolderPath(const QString& path);
     Q_INVOKABLE void setDraggingFiles(bool dragging);
+    Q_INVOKABLE bool isInternalFileDrag(const QList<QUrl>& urls) const;
+    Q_INVOKABLE bool isAvailableFolder(const QString& path) const;
     Q_INVOKABLE bool copyModifierPressed() const;
     Q_INVOKABLE int fileDropAction(const QList<QUrl>& urls, const QString& directory, bool copy) const;
     Q_INVOKABLE void dropFiles(const QList<QUrl>& urls, const QString& directory, bool copy);
@@ -193,8 +207,6 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void copySelected(bool cut = false);
     Q_INVOKABLE void pasteItems(bool move = false);
     Q_INVOKABLE void pasteItemsInto(const QString& directory, bool move = false);
-    Q_INVOKABLE void confirmPendingTransfer();
-    Q_INVOKABLE void cancelPendingTransfer();
     Q_INVOKABLE void openDroppedUrls(const QList<QUrl>& urls);
     Q_INVOKABLE void renameSelected();
     Q_INVOKABLE QString renameSelectedTo(const QString& newName);
@@ -216,6 +228,12 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void cancelImageExport();
     Q_INVOKABLE QString restoreSelected();
     Q_INVOKABLE void undoOperation();
+    Q_INVOKABLE void redoOperation();
+    Q_INVOKABLE void duplicateSelected();
+    Q_INVOKABLE void copyNames(const QStringList& paths, bool absolute);
+    Q_INVOKABLE void copyImage(const QString& path, int frame = 0);
+    Q_INVOKABLE QVariantMap previewRename(const QStringList& paths, const QVariantMap& options) const;
+    Q_INVOKABLE void batchRename(const QStringList& paths, const QVariantMap& options);
     Q_INVOKABLE void setGalleryPath(const QString& path);
     Q_INVOKABLE QString probeGalleryPixel(int x, int y);
 
@@ -228,6 +246,10 @@ class BrowseController final : public QObject {
     void recentLocationsChanged();
     void selectionChanged();
     void viewedImageSelected(const QString& path);
+    void organizeRequested(bool move, bool group);
+    void transferStateChanged();
+    void transferFinished(const QString& summary, bool failed);
+    void fileMoved(const QString& source, const QString& destination);
     void statusTextChanged();
     void navigationStateChanged();
     void clipboardStateChanged();
@@ -247,10 +269,11 @@ class BrowseController final : public QObject {
     void rawParametersRequested(const QString& path);
     void directorySelectionRequested(const QUrl& initialFolder);
     void folderRelocated(const QString& before, const QString& after);
+    void batchRenameRequested();
+    void batchRenameFinished(const QString& error);
+    void clipboardMessage(const QString& message);
     void renameRequested(const QString& currentName, bool isFile);
     void trashConfirmationRequested(int itemCount);
-    void transferConfirmationRequested(bool move, int itemCount,
-                                       const QString& targetDirectory);
     void imageTransformed(const QString& path);
     void transformBusyChanged();
     void transformFinished(const QString& summary, const QStringList& errors);
@@ -291,9 +314,10 @@ class BrowseController final : public QObject {
     void requestGalleryFull();
     void applyGalleryFrame(const ImageFramePtr& frame, bool fullResolution);
     void updateSelection(const QStringList& paths);
-    void requestTransferPaths(const QStringList& paths, bool move,
-                              const QString& targetDirectory = {});
     void transferPaths(const QStringList& paths, bool move, const QString& targetDirectory, bool fromClipboard = false);
+    void runTransfer(const QStringList& paths, bool move, const QString& target, bool fromClipboard,
+                     ConflictPolicy policy, const QDateTime& created = {});
+    QString makeDirectory(const QString& directory, const QString& requestedName);
     [[nodiscard]] QStringList allImagePaths() const;
     void initialize(const QString& initialDirectory, bool startEmpty);
     [[nodiscard]] QString transformSelected(bool clockwise);
@@ -355,12 +379,16 @@ class BrowseController final : public QObject {
     QString selectionAnchorPath_;
     QString galleryInfoText_;
     QStringList draggingPaths_;
-    QStringList pendingTransferPaths_;
-    QString pendingTransferTarget_;
-    bool pendingTransferMove_ = false;
+    QVariantMap transferState_;
+    std::shared_ptr<std::atomic_bool> transferCancel_;
+    quint64 waitingTransfer_ = 0;
+    std::function<void(ConflictPolicy)> resumeTransfer_;
     QSize galleryImageSize_;
     ImageFramePtr galleryFrame_;
     QTimer* galleryUpgradeTimer_ = nullptr;
+    void applyHistory(bool redo);
+    quint64 clipboardRevision_ = 0;
+    LoadHandle clipboardHandle_;
     LoadHandle galleryPreviewHandle_;
     LoadHandle galleryFullHandle_;
     bool galleryFullRequested_ = false;

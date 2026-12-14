@@ -111,6 +111,30 @@
 <context>
     <name>BrowseController</name>
     <message>
+        <source>Moved %1 item(s)</source>
+        <translation>已移动 %1 项</translation>
+    </message>
+    <message>
+        <source>Copied %1 item(s)</source>
+        <translation>已复制 %1 项</translation>
+    </message>
+    <message>
+        <source> · Skipped %1</source>
+        <translation> · 已跳过 %1 项</translation>
+    </message>
+    <message>
+        <source> · Cancelled</source>
+        <translation> · 已取消</translation>
+    </message>
+    <message>
+        <source> · %1 error(s) · %2</source>
+        <translation> · %1 项出错 · %2</translation>
+    </message>
+    <message>
+        <source>Transfer cancelled.</source>
+        <translation>已取消传输。</translation>
+    </message>
+    <message>
         <source>Choose a folder first.</source>
         <translation>请先选择文件夹。</translation>
     </message>
@@ -382,6 +406,10 @@ Returned to the previous folder.</source>
 <context>
     <name>BrowsePage</name>
     <message>
+        <source>Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
         <source>Move “%1” and all its contents to the system Trash?</source>
         <translation>将“%1”及其全部内容移到系统废纸篓？</translation>
     </message>
@@ -643,6 +671,10 @@ Returned to the previous folder.</source>
 </context>
 <context>
     <name>BrowserPane</name>
+    <message>
+        <source>Open a subfolder above to browse its images</source>
+        <translation>打开上方的子文件夹以浏览其中的图片</translation>
+    </message>
     <message>
         <location filename="../Mvp/BrowserPane.qml" line="280"/>
         <source>Name</source>
@@ -1338,6 +1370,38 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>FileOperations</name>
+    <message>
+        <source>Name already in use: %1</source>
+        <translation>名称已被占用：%1</translation>
+    </message>
+    <message>
+        <source>Enter a valid filename.</source>
+        <translation>请输入有效的文件名。</translation>
+    </message>
+    <message>
+        <source>Select items to rename.</source>
+        <translation>请选择要重命名的项目。</translation>
+    </message>
+    <message>
+        <source>Check these files: %1</source>
+        <translation>请检查这些文件：%1</translation>
+    </message>
+    <message>
+        <source>Could not recreate %1.</source>
+        <translation>无法重新创建 %1。</translation>
+    </message>
+    <message>
+        <source>The restored item has changed.</source>
+        <translation>恢复的项目已被修改。</translation>
+    </message>
+    <message>
+        <source>Transfer cancelled.</source>
+        <translation>已取消传输。</translation>
+    </message>
+    <message>
+        <source>Cannot safely replace %1.</source>
+        <translation>无法安全替换 %1。</translation>
+    </message>
     <message>
         <source>The new folder has changed, is not empty, or is unavailable.</source>
         <translation>新建的文件夹已发生变化、包含内容或无法访问。</translation>
@@ -3374,6 +3438,50 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>ItemContextMenu</name>
+    <message>
+        <source>Batch rename…</source>
+        <translation>批量重命名…</translation>
+    </message>
+    <message>
+        <source>Duplicate</source>
+        <translation>创建副本</translation>
+    </message>
+    <message>
+        <source>Copy as</source>
+        <translation>复制内容</translation>
+    </message>
+    <message>
+        <source>Copy path</source>
+        <translation>复制绝对路径</translation>
+    </message>
+    <message>
+        <source>Copy filename</source>
+        <translation>复制文件名</translation>
+    </message>
+    <message>
+        <source>Copy image</source>
+        <translation>复制图片</translation>
+    </message>
+    <message>
+        <source>Copy to other pane</source>
+        <translation>复制到另一窗格</translation>
+    </message>
+    <message>
+        <source>Move to other pane</source>
+        <translation>移动到另一窗格</translation>
+    </message>
+    <message>
+        <source>New folder with selection…</source>
+        <translation>用选中项新建文件夹…</translation>
+    </message>
+    <message>
+        <source>Move to…</source>
+        <translation>移动到…</translation>
+    </message>
+    <message>
+        <source>Copy to…</source>
+        <translation>复制到…</translation>
+    </message>
     <message>
         <location filename="../Mvp/ItemContextMenu.qml" line="55"/>
         <source>Save As…</source>
@@ -5497,6 +5605,74 @@ Choose another folder or drop images here</source>
 <context>
     <name>mvpview::BrowseController</name>
     <message>
+        <source>Copied %1 path(s)</source>
+        <translation>已复制 %1 个路径</translation>
+    </message>
+    <message>
+        <source>Copied %1 name(s)</source>
+        <translation>已复制 %1 个名称</translation>
+    </message>
+    <message>
+        <source>Preparing image…</source>
+        <translation>正在准备图片…</translation>
+    </message>
+    <message>
+        <source>Could not copy image.</source>
+        <translation>无法复制图片。</translation>
+    </message>
+    <message>
+        <source>Image copied</source>
+        <translation>已复制图片</translation>
+    </message>
+    <message>
+        <source>Renaming %1 items…</source>
+        <translation>正在重命名 %1 项…</translation>
+    </message>
+    <message>
+        <source>Redoing %1…</source>
+        <translation>正在重做「%1」…</translation>
+    </message>
+    <message numerus="yes">
+        <source>Redid %1 for %n item(s)</source>
+        <translation><numerusform>已重做「%1」，共 %n 项</numerusform></translation>
+    </message>
+    <message>
+        <source>%1 · %2 failed · %3</source>
+        <translation>%1 · %2 项失败 · %3</translation>
+    </message>
+    <message>
+        <source>Moved %1 item(s)</source>
+        <translation>已移动 %1 项</translation>
+    </message>
+    <message>
+        <source>Copied %1 item(s)</source>
+        <translation>已复制 %1 项</translation>
+    </message>
+    <message>
+        <source> · Skipped %1</source>
+        <translation> · 已跳过 %1 项</translation>
+    </message>
+    <message>
+        <source> · Cancelled</source>
+        <translation> · 已取消</translation>
+    </message>
+    <message>
+        <source> · %1 error(s) · %2</source>
+        <translation> · %1 项出错 · %2</translation>
+    </message>
+    <message>
+        <source>Transfer cancelled.</source>
+        <translation>已取消传输。</translation>
+    </message>
+    <message>
+        <source>Choose a folder first.</source>
+        <translation>请先选择文件夹。</translation>
+    </message>
+    <message>
+        <source>Folder unavailable.</source>
+        <translation>文件夹不可用。</translation>
+    </message>
+    <message>
         <source>Undoing %1…</source>
         <translation>正在撤销「%1」…</translation>
     </message>
@@ -5928,6 +6104,150 @@ Returned to the previous folder.</source>
     <message>
         <source>Copy to %1</source>
         <translation>复制到 %1</translation>
+    </message>
+</context>
+<context>
+    <name>OrganizeDialog</name>
+    <message>
+        <source>New folder with selection</source>
+        <translation>用选中项新建文件夹</translation>
+    </message>
+    <message>
+        <source>Move %1 item(s) to</source>
+        <translation>将 %1 项移动到</translation>
+    </message>
+    <message>
+        <source>Copy %1 item(s) to</source>
+        <translation>将 %1 项复制到</translation>
+    </message>
+    <message>
+        <source>Browse…</source>
+        <translation>浏览…</translation>
+    </message>
+    <message>
+        <source>New subfolder (optional)</source>
+        <translation>新建子文件夹（可选）</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Create and move</source>
+        <translation>创建并移动</translation>
+    </message>
+    <message>
+        <source>Move</source>
+        <translation>移动</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation>复制</translation>
+    </message>
+    <message>
+        <source>Parent folder</source>
+        <translation>上一级文件夹</translation>
+    </message>
+</context>
+<context>
+    <name>TransferStatus</name>
+    <message>
+        <source>“%1” already exists</source>
+        <translation>“%1”已存在</translation>
+    </message>
+    <message>
+        <source>Moving %1 of %2</source>
+        <translation>正在移动第 %1 项，共 %2 项</translation>
+    </message>
+    <message>
+        <source>Copying %1 of %2</source>
+        <translation>正在复制第 %1 项，共 %2 项</translation>
+    </message>
+    <message>
+        <source>Apply to all conflicts. Replace sends existing items to Trash.</source>
+        <translation>以下操作将应用于本次所有同名项。替换会将原有项目移到废纸篓。</translation>
+    </message>
+    <message>
+        <source>Cancelling…</source>
+        <translation>正在取消…</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>替换</translation>
+    </message>
+    <message>
+        <source>Skip</source>
+        <translation>跳过</translation>
+    </message>
+    <message>
+        <source>Keep both</source>
+        <translation>保留两者</translation>
+    </message>
+</context>
+<context>
+    <name>BatchRenameDialog</name>
+    <message>
+        <source>Batch rename</source>
+        <translation>批量重命名</translation>
+    </message>
+    <message>
+        <source>Find</source>
+        <translation>查找</translation>
+    </message>
+    <message>
+        <source>Replace with</source>
+        <translation>替换为</translation>
+    </message>
+    <message>
+        <source>Prefix</source>
+        <translation>前缀</translation>
+    </message>
+    <message>
+        <source>Suffix</source>
+        <translation>后缀</translation>
+    </message>
+    <message>
+        <source>Append sequence</source>
+        <translation>追加序号</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>起始值</translation>
+    </message>
+    <message>
+        <source>Digits</source>
+        <translation>位数</translation>
+    </message>
+    <message>
+        <source>Original name</source>
+        <translation>原名称</translation>
+    </message>
+    <message>
+        <source>New name</source>
+        <translation>新名称</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Renaming…</source>
+        <translation>正在重命名…</translation>
+    </message>
+    <message>
+        <source>Rename %1 item(s)</source>
+        <translation>重命名 %1 项</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::BrowseWorkspaceController</name>
+    <message>
+        <source>Open a different folder in the other pane.</source>
+        <translation>请在另一窗格打开不同的文件夹。</translation>
     </message>
 </context>
 </TS>
