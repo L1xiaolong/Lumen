@@ -143,9 +143,10 @@ Item {
         }
     }
 
-    Drag.active: tileDragHandler.active && root.selected
     Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction
+    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+    Drag.onDragStarted: root.controller.setDraggingFiles(true)
+    Drag.onDragFinished: root.controller.setDraggingFiles(false)
     Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
     Drag.imageSource: tileDragHandler.active && root.requestThumbnail ? root.thumbnailUrl : ""
     Drag.hotSpot.x: Math.min(root.width / 2, 80)
@@ -530,28 +531,10 @@ Item {
         anchors.fill: parent
         active: root.directory
         sourceComponent: Component {
-            DropArea {
-                id: folderDropArea
+            FileDropArea {
                 anchors.fill: parent
-                onEntered: function(drag) {
-                    if (drag.hasUrls)
-                        drag.acceptProposedAction()
-                }
-                onDropped: function(drop) {
-                    if (!drop.hasUrls)
-                        return
-                    root.controller.copyDroppedUrlsInto(drop.urls, root.path)
-                    drop.acceptProposedAction()
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 3
-                    visible: folderDropArea.containsDrag
-                    radius: Theme.radius
-                    color: Theme.dropHighlightOverlay
-                    border.color: Theme.dropHighlightBorder
-                    border.width: 2
-                }
+                controller: root.controller
+                directory: root.path
             }
         }
     }
@@ -585,6 +568,7 @@ Item {
         onActiveChanged: {
             if (active && !root.selected)
                 root.selectionRequested(false, false);
+            root.Drag.active = active && root.controller.selectedPaths.includes(root.path)
         }
     }
 

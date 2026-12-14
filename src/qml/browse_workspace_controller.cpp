@@ -138,6 +138,24 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     connect(projectWatcher_, &QFileSystemWatcher::directoryChanged, this,
             [this](const QString&) { scheduleProjectAvailabilityCheck(); });
 
+    expandedWatcher_ = new QFileSystemWatcher(this);
+    auto* refreshTimer = new QTimer(this);
+    refreshTimer->setSingleShot(true);
+    refreshTimer->setInterval(150);
+    connect(expandedWatcher_, &QFileSystemWatcher::directoryChanged, this,
+            [this, refreshTimer](const QString& path) {
+        dirtyFolders_.insert(path);
+        refreshTimer->start();
+    });
+    connect(refreshTimer, &QTimer::timeout, this, [this] {
+        const auto pending = dirtyFolders_;
+        for (const auto& folder : pending) {
+            if (loadingProjectChildren_.contains(folder)) continue;
+            dirtyFolders_.remove(folder);
+            loadProjectChildren(folder);
+        }
+    });
+
     undoRemoveTimer_->setSingleShot(true);
     undoRemoveTimer_->setInterval(4500);
     connect(undoRemoveTimer_, &QTimer::timeout, this,
@@ -159,6 +177,7 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     loadSavedProjects();
 
     emptyPane_ = new BrowseController(loader_, {}, true, this);
+    connectPane(emptyPane_);
     panes_.append(createPane(deferInitialDirectory ? QString{} : initialDirectory,
                              deferInitialDirectory));
     if (deferInitialDirectory) {
@@ -236,6 +255,10 @@ BrowseController* BrowseWorkspaceController::createPane(const QString& initialDi
 }
 
 void BrowseWorkspaceController::connectPane(BrowseController* pane) {
+    connect(pane, &BrowseController::folderRelocated, this, &BrowseWorkspaceController::followFolderChange);
+    connect(pane, &BrowseController::filePathUndone, this, [this](const QString& before, const QString& after) {
+        if (!before.isEmpty() && QFileInfo(after).isDir()) followFolderChange(before, after);
+    });
     connect(pane, &BrowseController::imageTransformed, this, &BrowseWorkspaceController::imageTransformed);
     connect(pane, &BrowseController::filePathUndone, this, &BrowseWorkspaceController::filePathUndone);
     connect(pane, &BrowseController::undoOperationFinished, this, &BrowseWorkspaceController::undoOperationFinished);
@@ -875,6 +898,40 @@ void BrowseWorkspaceController::revealProjectInFileManager(const QString& path) 
     if (!clean.isEmpty()) (void)PlatformServices::openDirectoryInFileManager(clean);
 }
 
+void BrowseWorkspaceController::followFolderChange(const QString& before, const QString& after) {
+    bool changed = false;
+    if (!after.isEmpty()) {
+        for (auto& entry : projects_) {
+            if (!pathWithinRoot(entry.path, before)) continue;
+            entry.path = after + entry.path.mid(before.size());
+            entry.isRemoteOrRemovable = isNetworkOrRemovablePath(entry.path);
+            changed = true;
+        }
+    }
+    if (changed) {
+        saveProjects();
+        rebuildProjectWatcher();
+        emit projectsChanged();
+    }
+    for (auto* pane : std::as_const(panes_)) {
+        const QString current = pane->currentDirectory();
+        if (pathWithinRoot(current, before))
+            pane->navigateToDirectory(after.isEmpty() ? QFileInfo(before).absolutePath()
+                                                       : after + current.mid(before.size()));
+    }
+    scheduleProjectAvailabilityCheck();
+}
+
+void BrowseWorkspaceController::watchExpandedFolders(const QStringList& paths) {
+    const auto existing = expandedWatcher_->directories();
+    const QSet<QString> watched(existing.begin(), existing.end());
+    const QSet<QString> requested(paths.begin(), paths.end());
+    const auto removed = watched - requested;
+    const auto added = requested - watched;
+    if (!removed.isEmpty()) expandedWatcher_->removePaths(removed.values());
+    if (!added.isEmpty()) expandedWatcher_->addPaths(added.values());
+}
+
 void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
     const QString folder = favoriteFolderPath(path);
     if (folder.isEmpty() || loadingProjectChildren_.contains(folder)) return;
@@ -919,6 +976,7 @@ void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
                 if (!available) self->scheduleProjectAvailabilityCheck();
             }
             emit self->projectChildrenLoaded(folder, children, available);
+            if (self->dirtyFolders_.remove(folder)) self->loadProjectChildren(folder);
         }, Qt::QueuedConnection);
     }).detach();
 }

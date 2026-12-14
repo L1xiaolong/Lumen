@@ -71,6 +71,7 @@ qt_add_qml_module(LumenQml
         Mvp/PaneHeader.qml
         Mvp/CompareStagingDock.qml
         Mvp/CompareLumaHistogram.qml
+        Mvp/FileDropArea.qml
         Mvp/FolderNavigator.qml
         Mvp/InspectorHeader.qml
         Mvp/InspectorTabs.qml
@@ -130,6 +131,7 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/zoom-out.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/panorama.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/chevron-down.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-new.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-open.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/folder-pane-plus.svg
@@ -223,7 +225,8 @@ mvpview_enable_warnings(LumenQml)
 
 if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
     find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
-    target_sources(LumenQml PRIVATE fullscreen_menu_test.cpp fullscreen_menu_test.h)
+    target_sources(LumenQml PRIVATE fullscreen_menu_test.cpp fullscreen_menu_test.h
+        workspace_file_test.cpp workspace_file_test.h)
     target_link_libraries(LumenQml PRIVATE Qt6::Test OpenEXR::OpenEXR)
     if(APPLE)
         target_link_libraries(LumenQml PRIVATE "-framework CoreGraphics")
@@ -231,6 +234,10 @@ if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
         target_link_libraries(LumenQml PRIVATE user32)
     endif()
     target_compile_definitions(LumenQml PRIVATE MVPVIEW_ENABLE_UI_TESTS)
+    add_test(NAME workspace_files COMMAND LumenQml)
+    set_tests_properties(workspace_files PROPERTIES
+        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-workspace;QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30)
     foreach(mode IN ITEMS windowed maximized)
         add_test(NAME fullscreen_menu_${mode} COMMAND LumenQml)
         set_tests_properties(fullscreen_menu_${mode} PROPERTIES

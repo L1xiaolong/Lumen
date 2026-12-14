@@ -88,6 +88,7 @@ class BrowseWorkspaceController final : public QObject {
     Q_INVOKABLE void undoRemoveProject();
     Q_INVOKABLE void clearUndoProjectBanner();
     Q_INVOKABLE void setProjectPinned(const QString& path, bool pinned);
+    Q_INVOKABLE void watchExpandedFolders(const QStringList& paths);
     Q_INVOKABLE void loadProjectChildren(const QString& path);
     Q_INVOKABLE void refreshProjectsAvailability();
     Q_INVOKABLE void revealProjectInFileManager(const QString& path);
@@ -138,6 +139,9 @@ class BrowseWorkspaceController final : public QObject {
     void sortProjectsByPinned();
 
     ImageLoader* loader_ = nullptr;
+    void followFolderChange(const QString& before, const QString& after);
+    QFileSystemWatcher* expandedWatcher_ = nullptr;
+    QSet<QString> dirtyFolders_;
     QFileSystemWatcher* projectWatcher_ = nullptr;
     QTimer* projectWatchTimer_ = nullptr;
     QTimer* undoRemoveTimer_ = nullptr;

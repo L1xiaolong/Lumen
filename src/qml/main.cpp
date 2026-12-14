@@ -19,6 +19,7 @@
 
 #ifdef MVPVIEW_ENABLE_UI_TESTS
 #include "qml/fullscreen_menu_test.h"
+#include "qml/workspace_file_test.h"
 #endif
 
 #include <QCoreApplication>
@@ -183,6 +184,10 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     // QML and shader caches are also being populated; touching a slow or unavailable previous
     // directory here can otherwise prevent the first frame from appearing at all.
     mvpview::BrowseWorkspaceController browseController(decoder, initialDirectory, true);
+#ifdef MVPVIEW_ENABLE_UI_TESTS
+    if (!qEnvironmentVariableIsEmpty("LUMEN_WORKSPACE_TEST_DIRECTORY"))
+        return mvpview::testWorkspaceFiles(browseController);
+#endif
     while (browseController.paneCount() < initialFileManagerCount)
         browseController.addFileManagerPane();
     mvpview::CompareController compareController(browseController.loader());
@@ -462,7 +467,8 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName(QStringLiteral("MvpView"));
     QCoreApplication::setApplicationVersion(QStringLiteral(MVPVIEW_PROJECT_VERSION));
 #ifdef MVPVIEW_ENABLE_UI_TESTS
-    const QString uiTestDirectory = qEnvironmentVariable("LUMEN_FULLSCREEN_TEST_DIRECTORY");
+    const QString uiTestDirectory = qEnvironmentVariable("LUMEN_WORKSPACE_TEST_DIRECTORY",
+        qEnvironmentVariable("LUMEN_FULLSCREEN_TEST_DIRECTORY"));
     if (!uiTestDirectory.isEmpty()) {
         QStandardPaths::setTestModeEnabled(true);
         QSettings::setDefaultFormat(QSettings::IniFormat);

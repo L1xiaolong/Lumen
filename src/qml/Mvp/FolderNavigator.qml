@@ -23,6 +23,9 @@ Rectangle {
     property string openFolderShortcutText: Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"
     property string navigatorShortcutText: Qt.platform.os === "osx" ? "⌥⌘S" : "Ctrl+B"
 
+    signal newFolderRequested(string path)
+    signal renameFolderRequested(string path, string name)
+    signal trashFolderRequested(string path)
     signal openFolderRequested()
     signal addPaneRequested()
     signal toggleSidebarRequested()
@@ -52,6 +55,7 @@ Rectangle {
     property string menuOpenPath: ""
     property int treeRevision: 0
 
+    property string contextName: ""
     property string contextPath: ""
     property bool contextIsRoot: false
     property bool contextPinned: false
@@ -171,7 +175,7 @@ Rectangle {
                 const kKey = normalizePath(kid.path)
                 const exp = !!expandedPaths[kKey]
                 const cachedKids = childrenCache[kKey]
-                const hasKids = cachedKids !== undefined ? cachedKids.length > 0 : !!kid.hasChildren
+                const hasKids = exp && cachedKids !== undefined ? cachedKids.length > 0 : !!kid.hasChildren
                 result.push({
                     path: kid.path,
                     name: kid.name,
@@ -190,7 +194,7 @@ Rectangle {
             const rKey = normalizePath(p.path)
             const exp = !!expandedPaths[rKey]
             const cachedKids = childrenCache[rKey]
-            const hasKids = cachedKids !== undefined ? cachedKids.length > 0 : !!p.hasSubfolders
+            const hasKids = exp && cachedKids !== undefined ? cachedKids.length > 0 : !!p.hasSubfolders
             result.push({
                 path: p.path,
                 name: p.name,
@@ -205,6 +209,12 @@ Rectangle {
         return result
     }
 
+    onFlattenedNodesChanged: {
+        if (workspaceController && workspaceController.watchExpandedFolders !== undefined) {
+            const folders = flattenedNodes.filter(node => node.expanded).map(node => node.path)
+            workspaceController.watchExpandedFolders(folders)
+        }
+    }
     onCurrentPathChanged: revealCurrentPathInProjects()
     onProjectItemsChanged: revealCurrentPathInProjects()
 
@@ -560,6 +570,18 @@ Rectangle {
         }
     }
 
+    AppIconButton {
+        objectName: "sidebarNewFolderButton"
+        anchors.right: projectsHeader.right
+        anchors.verticalCenter: projectsHeader.verticalCenter
+        controlSize: 26
+        renderedIconSize: 16
+        enabled: root.currentPath.length > 0
+        iconSource: root.iconPrefix + "folder-new.svg"
+        toolTipText: qsTranslate("BrowsePage", "New folder")
+        onClicked: root.newFolderRequested(root.currentPath)
+    }
+
     // 3. Curated Projects & Sub-Projects Tree
     ListView {
         id: projectListView
@@ -653,6 +675,19 @@ Rectangle {
 
             width: projectListView.width
             height: isRootProject ? 34 : 30
+
+            FileDropArea {
+                id: nodeDrop
+                anchors.fill: parent
+                controller: root.controller
+                directory: nodeItem.modelData.path
+                z: 5
+                Timer {
+                    interval: 650
+                    running: nodeDrop.containsDrag && nodeItem.modelData.hasChildren && !nodeItem.modelData.expanded
+                    onTriggered: root.setExpanded(nodeItem.modelData.path, true)
+                }
+            }
 
             // Subtle vertical indent guides for nested sub-projects
             Repeater {
@@ -856,6 +891,7 @@ Rectangle {
                             onClicked: function(mouse) {
                                 mouse.accepted = true
                                 root.contextPath = nodeItem.modelData.path
+                                root.contextName = nodeItem.modelData.name
                                 root.contextIsRoot = nodeItem.isRootProject
                                 root.contextPinned = nodeItem.modelData.pinned
                                 root.menuOpenPath = nodeItem.modelData.path
@@ -878,6 +914,7 @@ Rectangle {
                         projectListView.currentIndex = nodeItem.index
                         if (mouse.button === Qt.RightButton) {
                             root.contextPath = nodeItem.modelData.path
+                            root.contextName = nodeItem.modelData.name
                             root.contextIsRoot = nodeItem.isRootProject
                             root.contextPinned = nodeItem.modelData.pinned
                             root.menuOpenPath = nodeItem.modelData.path
@@ -1124,6 +1161,33 @@ Rectangle {
         id: projectContextMenu
         onClosed: root.menuOpenPath = ""
         AppMenuItem {
+            text: qsTranslate("BrowsePage", "New folder…")
+            onTriggered: root.newFolderRequested(root.contextPath)
+        }
+        AppMenuItem {
+            text: qsTranslate("BrowsePage", "Rename")
+            onTriggered: root.renameFolderRequested(root.contextPath, root.contextName)
+        }
+        AppMenuItem {
+            text: qsTr("Paste into folder")
+            enabled: !!root.controller && root.controller.canPaste
+            onTriggered: root.controller.pasteItemsInto(root.contextPath, false)
+        }
+        AppMenuItem {
+            text: qsTr("Move here")
+            enabled: !!root.controller && root.controller.canPaste
+            onTriggered: root.controller.pasteItemsInto(root.contextPath, true)
+        }
+        AppMenuItem {
+            text: qsTr("Copy folder path")
+            onTriggered: root.controller.copyFolderPath(root.contextPath)
+        }
+        AppMenuItem {
+            text: qsTranslate("ItemContextMenu", "Move to Trash")
+            onTriggered: root.trashFolderRequested(root.contextPath)
+        }
+        AppMenuSeparator {}
+        AppMenuItem {
             text: qsTr("Open in split pane")
             shortcutText: root.macOS ? "⌥+Click" : "Alt+Click"
             enabled: root.canAddPane || root.paneCount > 1
@@ -1168,6 +1232,7 @@ Rectangle {
     // 8. Drag-and-drop external folders directly onto sidebar to add as Projects
     DropArea {
         id: sidebarDropArea
+        z: -1
         anchors.fill: parent
         property bool dragHovering: false
         onEntered: function(drag) {

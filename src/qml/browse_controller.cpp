@@ -21,6 +21,7 @@
 
 #include <QCoreApplication>
 #include <QClipboard>
+#include <QStorageInfo>
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
@@ -1222,6 +1223,21 @@ void BrowseController::applySorting(int mode, bool descending) {
 }
 
 QString BrowseController::createFolder(const QString& requestedName) {
+    return createFolderIn(currentDirectory_, requestedName);
+}
+
+QString BrowseController::suggestedFolderName(const QString& directory, const QString& base) const {
+    if (directory.isEmpty() || base.isEmpty()) return {};
+    const QDir parent(directory);
+    QString name = base;
+    for (int n = 2; parent.exists(name); ++n)
+        name = base + QLatin1Char(' ') + QString::number(n);
+    return name;
+}
+
+QString BrowseController::createFolderIn(const QString& directory, const QString& requestedName) {
+    if (!QDir::isAbsolutePath(directory) || !QFileInfo(directory).isDir())
+        return tr("Choose a folder first.");
     const QString name = requestedName.trimmed();
     if (name.isEmpty()) {
         return QCoreApplication::translate("FileOperations", "Enter a folder name.");
@@ -1230,7 +1246,7 @@ QString BrowseController::createFolder(const QString& requestedName) {
         name == QStringLiteral(".") || name == QStringLiteral("..")) {
         return QCoreApplication::translate("FileOperations", "The folder name contains unsupported characters. Use another name and try again.");
     }
-    const QString path = QDir(currentDirectory_).filePath(name);
+    const QString path = QDir(directory).filePath(name);
     if (conflictsWithTransform({path})) return transformInProgress();
     if (QFileInfo::exists(path)) {
         return QCoreApplication::translate("FileOperations", "An item named “%1” already exists. Use another name.").arg(name);
@@ -1244,9 +1260,36 @@ QString BrowseController::createFolder(const QString& requestedName) {
             QDir().rmdir(path)) return QString{};
         return QCoreApplication::translate("FileOperations", "The new folder has changed, is not empty, or is unavailable.");
     }, {}}});
-    rescanCurrentDirectory();
-    updateSelection({path});
+    if (directory == currentDirectory_) {
+        rescanCurrentDirectory();
+        updateSelection({path});
+    }
     return {};
+}
+
+QString BrowseController::renameFolder(const QString& path, const QString& name) {
+    const QFileInfo source(path);
+    if (!source.isDir() || source.isRoot() || source.isSymLink()) return tr("Folder unavailable.");
+    if (conflictsWithTransform({path})) return transformInProgress();
+    QString error;
+    const QString resolved = SingleFileRename::resolveName(source, name, error);
+    if (resolved.isEmpty() || resolved == source.fileName()) return error;
+    const QString destination = source.dir().filePath(resolved);
+    if (!renameFileWithUndo(path, destination, error)) return error;
+    emit folderRelocated(path, destination);
+    return {};
+}
+
+QString BrowseController::trashFolder(const QString& path) {
+    const QFileInfo source(path);
+    if (!source.isDir() || source.isRoot() || source.isSymLink()) return tr("Folder unavailable.");
+    QStringList errors;
+    if (trashFilesWithUndo({path}, errors)) emit folderRelocated(path, {});
+    return errors.join(QLatin1Char('\n'));
+}
+
+void BrowseController::copyFolderPath(const QString& path) {
+    QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path));
 }
 
 void BrowseController::refresh() {
@@ -1295,27 +1338,58 @@ void BrowseController::pasteItems(bool move) {
     requestTransferPaths(clipboard.paths, move || clipboard.cut);
 }
 
-void BrowseController::pasteItemsInto(const QString& directory) {
+void BrowseController::pasteItemsInto(const QString& directory, bool move) {
     const FileClipboardContents clipboard = FileClipboard::contents();
     if (clipboard.paths.isEmpty()) {
         setStatusText(QCoreApplication::translate("BrowseController", "The clipboard does not contain files"));
         return;
     }
-    requestTransferPaths(clipboard.paths, clipboard.cut, directory);
+    requestTransferPaths(clipboard.paths, move || clipboard.cut, directory);
 }
 
-void BrowseController::copyDroppedUrls(const QList<QUrl>& urls) {
-    copyDroppedUrlsInto(urls, currentDirectory_);
+void BrowseController::setDraggingFiles(bool dragging) {
+    draggingPaths_ = dragging ? selectedPaths_ : QStringList{};
 }
 
-void BrowseController::copyDroppedUrlsInto(const QList<QUrl>& urls, const QString& directory) {
+static QStringList localDropPaths(const QList<QUrl>& urls) {
     QStringList paths;
-    for (const QUrl& url : urls) {
-        if (url.isLocalFile()) {
-            paths.append(url.toLocalFile());
-        }
+    for (const auto& url : urls) {
+        if (!url.isLocalFile() || !QDir::isAbsolutePath(url.toLocalFile())) return {};
+        paths.append(url.toLocalFile());
     }
-    requestTransferPaths(paths, false, directory);
+    return paths;
+}
+
+bool BrowseController::copyModifierPressed() const {
+#ifdef Q_OS_MACOS
+    return QGuiApplication::queryKeyboardModifiers().testFlag(Qt::AltModifier);
+#else
+    return QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ControlModifier);
+#endif
+}
+
+int BrowseController::fileDropAction(const QList<QUrl>& urls, const QString& directory, bool copy) const {
+    const auto paths = localDropPaths(urls);
+    if (paths.isEmpty() || !QDir::isAbsolutePath(directory)) return Qt::IgnoreAction;
+    // Native drags may have a null QML source. Only move a live, in-process selection.
+    const bool internal = std::any_of(transformObservers.cbegin(), transformObservers.cend(),
+        [&paths](const BrowseController* pane) { return pane->draggingPaths_ == paths; });
+    const QDir target(directory);
+    if (std::all_of(paths.cbegin(), paths.cend(), [&target](const QString& path) {
+            return QFileInfo(path).dir() == target;
+        })) return Qt::IgnoreAction;
+    if (!internal || copy) return Qt::CopyAction;
+    const QStorageInfo volume(directory);
+    if (!volume.isValid() || !volume.isReady()) return Qt::CopyAction;
+    for (const auto& path : paths)
+        if (QStorageInfo(path) != volume) return Qt::CopyAction;
+    return Qt::MoveAction;
+}
+
+void BrowseController::dropFiles(const QList<QUrl>& urls, const QString& directory, bool copy) {
+    const int action = fileDropAction(urls, directory, copy);
+    if (action != Qt::IgnoreAction)
+        transferPaths(localDropPaths(urls), action == Qt::MoveAction, directory);
 }
 
 void BrowseController::confirmPendingTransfer() {
@@ -1323,7 +1397,7 @@ void BrowseController::confirmPendingTransfer() {
     const QStringList paths = std::exchange(pendingTransferPaths_, {});
     const QString target = std::exchange(pendingTransferTarget_, {});
     const bool move = std::exchange(pendingTransferMove_, false);
-    transferPaths(paths, move, target);
+    transferPaths(paths, move, target, true);
 }
 
 void BrowseController::cancelPendingTransfer() {
@@ -1380,6 +1454,7 @@ QString BrowseController::renameSelectedTo(const QString& requestedName) {
         return error;
     }
     diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("rename.complete"), context, true);
+    if (QFileInfo(destination).isDir()) emit folderRelocated(source.absoluteFilePath(), destination);
     updateSelection({destination});
     rescanCurrentDirectory();
     setStatusText(QCoreApplication::translate("BrowseController", "Renamed to %1").arg(newName));
@@ -2318,7 +2393,7 @@ void BrowseController::requestTransferPaths(const QStringList& paths, bool move,
 }
 
 void BrowseController::transferPaths(const QStringList& paths, bool move,
-                                     const QString& targetDirectory) {
+                                     const QString& targetDirectory, bool fromClipboard) {
     const QString target = targetDirectory.isEmpty() ? currentDirectory_
                                                       : QFileInfo(targetDirectory).absoluteFilePath();
     if (paths.isEmpty() || target.isEmpty() || !QFileInfo(target).isDir()) return;
@@ -2332,7 +2407,7 @@ void BrowseController::transferPaths(const QStringList& paths, bool move,
     const quint64 transfer = ++transferSerial;
     transfersInProgress.insert(transfer, std::move(affectedPaths));
     notifyTransformAvailability();
-    QThreadPool::globalInstance()->start([self, paths, target, move, transfer] {
+    QThreadPool::globalInstance()->start([self, paths, target, move, fromClipboard, transfer] {
         FileTransferResult result = FileTransferOperation::execute(
             paths, target, move ? FileTransferMode::Move : FileTransferMode::Copy);
         UndoItems items;
@@ -2349,27 +2424,27 @@ void BrowseController::transferPaths(const QStringList& paths, bool move,
         }
         QMetaObject::invokeMethod(
             QCoreApplication::instance(),
-            [self, paths, target, move, transfer, result = std::move(result), items = std::move(items)]() mutable {
+            [self, paths, target, move, fromClipboard, transfer, result = std::move(result), items = std::move(items)]() mutable {
                 transfersInProgress.remove(transfer);
                 if (!transformObservers.isEmpty()) recordUndoOperation(move ? UndoKind::Move : UndoKind::Copy, std::move(items));
                 notifyTransformAvailability();
                 if (!self) {
                     return;
                 }
-                if (move && result.errors.isEmpty()) {
+                if (fromClipboard && move && result.errors.isEmpty() && FileClipboard::contents().paths == paths) {
                     FileClipboard::clear();
                 }
-                const bool destinationIsCurrent = self->currentDirectory_ == target;
-                const bool sourceWasCurrent =
-                    std::any_of(paths.cbegin(), paths.cend(), [self](const QString& path) {
-                        return QFileInfo(path).absolutePath() == self->currentDirectory_;
-                    });
-                if (destinationIsCurrent) {
+                QSet<QString> affected{target};
+                if (move) {
+                    for (const auto& [source, destination] : result.completed) {
+                        affected.insert(QFileInfo(source).absolutePath());
+                        if (QFileInfo(destination).isDir()) emit self->folderRelocated(source, destination);
+                    }
+                }
+                if (self->currentDirectory_ == target && !result.destinationPaths.isEmpty())
                     self->updateSelection(result.destinationPaths);
-                }
-                if (destinationIsCurrent || sourceWasCurrent) {
-                    self->rescanCurrentDirectory();
-                }
+                for (auto* pane : std::as_const(transformObservers))
+                    if (affected.contains(pane->currentDirectory_)) pane->rescanCurrentDirectory();
                 self->setStatusText(
                     result.errors.isEmpty()
                         ? QStringLiteral("%1 %2 item(s)")
