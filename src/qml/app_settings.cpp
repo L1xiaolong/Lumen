@@ -169,19 +169,22 @@ bool shortcutsOverlap(const QString& first, const QString& second) {
 }
 
 bool isReservedShortcut(const QString& sequence, const QString& action) {
-    for (const auto key : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo,
+    for (const auto key : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo, QKeySequence::Redo,
                            QKeySequence::SelectAll}) {
         for (const auto& binding : QKeySequence::keyBindings(key)) {
             if (shortcutsOverlap(sequence, binding.toString(QKeySequence::PortableText)))
                 return true;
         }
     }
-    for (const auto* binding : {"F", "1", "B", "Esc", "Tab", "Backtab",
+    for (const auto* binding : {"F", "1", "B", "F5", "F6", "Ctrl+D", "Ctrl+Shift+Z", "Ctrl+Y", "Esc", "Tab", "Backtab",
                                 "Space", "Left", "Right", "Up", "Down", "Home", "End",
                                 "PgUp", "PgDown"}) {
         if (shortcutsOverlap(sequence, QLatin1String(binding)))
             return true;
     }
+    if (shortcutsOverlap(sequence, QStringLiteral("M")) ||
+        (action != QStringLiteral("compare") && shortcutsOverlap(sequence, QStringLiteral("C"))))
+        return true;
     static const auto fileBindings = fileShortcutBindings();
     for (auto it = fileBindings.cbegin(); it != fileBindings.cend(); ++it) {
         if (it.key() == QStringLiteral("rename")) continue; // Checked as a configurable binding.

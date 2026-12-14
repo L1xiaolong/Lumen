@@ -89,6 +89,7 @@ class FullScreenController final : public QObject {
     Q_INVOKABLE QString renameCurrentTo(const QString& requestedName);
     Q_INVOKABLE QString moveCurrentToTrash();
     Q_INVOKABLE QString revealCurrent();
+    void applyFileMove(const QString& source, const QString& destination);
     void applyFileUndo(const QString& previousPath, const QString& restoredPath);
 
   signals:

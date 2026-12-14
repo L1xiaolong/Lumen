@@ -1,6 +1,7 @@
 #include "io/drop_copy_operation.h"
 #include "io/image_transformer.h"
 
+#include <algorithm>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -24,11 +25,18 @@ QString copyName(const QFileInfo& source, int copyNumber) {
     return dot > 0 ? name.left(dot) + marker + name.mid(dot) : name + marker;
 }
 
+bool occupied(const QString& path) {
+    const QFileInfo info(path);
+    if (info.exists() || info.isSymLink()) return true;
+    for (const auto& companion : ImageTransformer::companionPaths(path))
+        if (QFileInfo::exists(companion) || QFileInfo(companion).isSymLink()) return true;
+    return false;
+}
+
 QString uniqueDestination(const QFileInfo& source, const QDir& target) {
     for (int copyNumber = 0;; ++copyNumber) {
         const QString candidate = target.filePath(copyName(source, copyNumber));
-        const QFileInfo info(candidate);
-        if (!info.exists() && !info.isSymLink()) {
+        if (!occupied(candidate)) {
             return candidate;
         }
     }
@@ -47,7 +55,9 @@ bool isInside(const QString& candidate, const QString& directory) {
     return child.startsWith(parent + QLatin1Char('/'));
 }
 
-bool copyEntry(const QFileInfo& source, const QString& destination, QStringList* errors) {
+bool copyEntry(const QFileInfo& source, const QString& destination, QStringList* errors,
+               const std::atomic_bool* cancel) {
+    if (cancel && cancel->load()) return false;
     if (source.isSymLink() || source.isJunction()) {
         errors->append(QCoreApplication::translate("FileOperations", "Symbolic links are not copied: %1").arg(source.fileName()));
         return false;
@@ -85,7 +95,8 @@ bool copyEntry(const QFileInfo& source, const QString& destination, QStringList*
             .entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
                            QDir::NoSort);
     for (const QFileInfo& child : children) {
-        complete = copyEntry(child, QDir(destination).filePath(child.fileName()), errors) && complete;
+        if (cancel && cancel->load()) return false;
+        complete = copyEntry(child, QDir(destination).filePath(child.fileName()), errors, cancel) && complete;
     }
     QFile::setPermissions(destination, source.permissions());
     return complete;
@@ -98,7 +109,8 @@ bool renameEntry(const QFileInfo& source, const QString& destination) {
                           : QFile::rename(source.absoluteFilePath(), destination);
 }
 
-bool transferEntry(const QFileInfo& source, const QString& destination, bool move, QStringList* errors) {
+bool transferEntry(const QFileInfo& source, const QString& destination, bool move, QStringList* errors,
+                   const std::atomic_bool* cancel = nullptr) {
     if (source.isSymLink() || source.isJunction()) {
         errors->append(QCoreApplication::translate("FileOperations", "Symbolic links are not transferred: %1").arg(source.fileName()));
         return false;
@@ -114,8 +126,20 @@ bool transferEntry(const QFileInfo& source, const QString& destination, bool mov
         return false;
     }
     const QString copy = stagedCopy.filePath(source.fileName());
-    if (!copyEntry(source, copy, errors)) return false;
+    if (!copyEntry(source, copy, errors, cancel) || (cancel && cancel->load())) return false;
 
+    if (!move && source.isFile()) {
+        const auto originals = ImageTransformer::companionPaths(source.absoluteFilePath());
+        const auto staged = ImageTransformer::companionPaths(copy);
+        for (qsizetype i = 0; i < originals.size(); ++i) {
+            const QFileInfo companion(originals[i]);
+            if (companion.exists() && !copyEntry(companion, staged[i], errors, cancel)) return false;
+        }
+        if (cancel && cancel->load()) return false;
+        const auto failure = FileTransferOperation::moveExact(copy, destination);
+        if (!failure.isEmpty()) errors->append(failure);
+        return failure.isEmpty();
+    }
     if (move) {
         QTemporaryDir stagedSource(source.dir().filePath(QStringLiteral(".lumen-transfer-XXXXXX")));
         if (!stagedSource.isValid() || !renameEntry(source, stagedSource.filePath(source.fileName()))) {
@@ -138,7 +162,8 @@ bool transferEntry(const QFileInfo& source, const QString& destination, bool mov
 
 } // namespace
 
-QString FileTransferOperation::moveExact(const QString& sourcePath, const QString& destination) {
+QString FileTransferOperation::moveExact(const QString& sourcePath, const QString& destination,
+                                         const std::atomic_bool* cancel) {
     const QFileInfo source(sourcePath);
     if (!source.exists() || source.isSymLink() || source.isJunction())
         return QCoreApplication::translate("FileOperations", "Source no longer exists or has changed: %1").arg(source.fileName());
@@ -164,19 +189,20 @@ QString FileTransferOperation::moveExact(const QString& sourcePath, const QStrin
 
     QStringList errors;
     qsizetype moved = 0;
-    while (moved < paths.size() && transferEntry(QFileInfo(paths.at(moved).source), paths.at(moved).destination, true, &errors))
+    while (moved < paths.size() && transferEntry(QFileInfo(paths.at(moved).source), paths.at(moved).destination, true, &errors, cancel))
         ++moved;
     if (moved == paths.size()) return {};
     while (moved > 0) {
         const auto& path = paths.at(--moved);
         (void)transferEntry(QFileInfo(path.destination), path.source, true, &errors);
     }
+    if (errors.isEmpty()) return QCoreApplication::translate("FileOperations", "Transfer cancelled.");
     return errors.join(QLatin1Char('\n'));
 }
 
 FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths,
                                                   const QString& targetDirectory,
-                                                  FileTransferMode mode) {
+                                                  FileTransferMode mode, const TransferOptions& options) {
     FileTransferResult result;
     const QFileInfo targetInfo(targetDirectory);
     if (!targetInfo.isDir() || !targetInfo.isWritable()) {
@@ -185,13 +211,35 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
     }
 
     const QDir target(targetInfo.absoluteFilePath());
+    // Ask before changing any files. If a new conflict appears after this
+    // pass, keep both rather than overwriting an unreviewed destination.
+    if (options.policy == ConflictPolicy::Ask) {
+        for (const auto& path : sourcePaths) {
+            if (options.cancel && options.cancel->load()) { result.cancelled = true; return result; }
+            const QFileInfo source(path);
+            if (source.dir() != target && occupied(target.filePath(source.fileName()))) {
+                result.conflict = source.fileName();
+                return result;
+            }
+        }
+    }
+    int index = 0;
     for (const QString& sourcePath : sourcePaths) {
+        if (options.cancel && options.cancel->load()) { result.cancelled = true; break; }
         const QFileInfo source(sourcePath);
+        if (options.progress) options.progress(index, source.fileName());
+        if (options.cancel && options.cancel->load()) { result.cancelled = true; break; }
+        ++index;
         if (!source.exists()) {
             result.errors.append(QCoreApplication::translate("FileOperations", "Source no longer exists: %1").arg(source.fileName()));
             continue;
         }
-        if (source.isDir() && isInside(target.absolutePath(), source.absoluteFilePath())) {
+        if (source.isSymLink() || source.isJunction()) {
+            result.errors.append(QCoreApplication::translate("FileOperations", "Symbolic links are not transferred: %1").arg(source.fileName()));
+            continue;
+        }
+        if (source.isDir() && (isInside(target.absolutePath(), source.absoluteFilePath()) ||
+                               isInside(target.canonicalPath(), source.canonicalFilePath()))) {
             result.errors.append(QCoreApplication::translate("FileOperations", "Cannot copy or move a folder inside itself: %1")
                                      .arg(source.fileName()));
             continue;
@@ -205,15 +253,58 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
             continue;
         }
 
-        const QString destination = uniqueDestination(source, target);
+        QString destination = target.filePath(source.fileName());
+        QVector<TrashedFile> replaced;
+        if (occupied(destination)) {
+            if (options.policy == ConflictPolicy::Skip) {
+                ++result.skipped;
+                continue;
+            }
+            if (options.policy == ConflictPolicy::Replace && source.dir() != target) {
+                const QFileInfo existing(destination);
+                // Never replace an ancestor of a source, a link or an earlier batch result.
+                if (!existing.exists() || existing.isSymLink() || existing.isJunction() ||
+                    existing.isDir() != source.isDir() || result.destinationPaths.contains(destination) ||
+                    std::any_of(sourcePaths.cbegin(), sourcePaths.cend(), [&](const QString& path) {
+                        return isInside(QFileInfo(path).canonicalFilePath(), existing.canonicalFilePath());
+                    })) {
+                    result.errors.append(QCoreApplication::translate("FileOperations", "Cannot safely replace %1.").arg(destination));
+                    continue;
+                }
+                QStringList errors;
+                replaced = trashItem(destination, errors);
+                if (!errors.isEmpty() || replaced.isEmpty()) {
+                    result.errors.append(errors);
+                    if (!replaced.isEmpty()) {
+                        const auto failure = restoreTrashedItem(replaced);
+                        if (!failure.isEmpty()) result.errors.append(failure);
+                    }
+                    continue;
+                }
+            } else {
+                destination = uniqueDestination(source, target);
+            }
+        }
+        bool success = false;
         if (mode == FileTransferMode::Copy) {
-            if (!transferEntry(source, destination, false, &result.errors)) continue;
-        } else if (const QString error = moveExact(source.absoluteFilePath(), destination); !error.isEmpty()) {
-            result.errors.append(error);
+            success = transferEntry(source, destination, false, &result.errors, options.cancel);
+        } else {
+            const auto error = moveExact(source.absoluteFilePath(), destination, options.cancel);
+            success = error.isEmpty();
+            if (!success) result.errors.append(error);
+        }
+        if (!success) {
+            if (!replaced.isEmpty()) {
+                const auto failure = restoreTrashedItem(replaced);
+                if (!failure.isEmpty()) result.errors.append(failure);
+            }
+            if (options.cancel && options.cancel->load()) { result.cancelled = true; break; }
             continue;
         }
+        if (!replaced.isEmpty()) result.replaced.insert(destination, replaced);
         result.destinationPaths.append(destination);
         result.completed.append({source.absoluteFilePath(), destination});
+        if (options.completed) options.completed(result.completed.last(), replaced);
     }
     return result;
 }

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QUuid>
 
 namespace mvpview {
 namespace {
@@ -41,6 +42,8 @@ void setError(QString* destination, const QString& message) {
 }
 
 } // namespace
+
+QString SingleFileRename::validateName(const QString& name) { return portableFileNameError(name); }
 
 QString SingleFileRename::resolveName(const QFileInfo& source, const QString& requestedName,
                                        QString& error) {
@@ -80,6 +83,24 @@ bool SingleFileRename::execute(const QString& sourcePath, const QString& destina
     if (const QString nameError = portableFileNameError(destination.fileName());
         !nameError.isEmpty()) {
         setError(error, nameError);
+        return false;
+    }
+    // Use a sibling intermediate name on case-insensitive volumes. The second
+    // rename still refuses collisions (including distinct case-sensitive peers).
+    if (source.fileName() != destination.fileName() &&
+        source.fileName().compare(destination.fileName(), Qt::CaseInsensitive) == 0 &&
+        destination.exists() && !destination.isSymLink() && !source.isSymLink()) {
+        if (source.dir().entryList(QDir::AllEntries | QDir::Hidden | QDir::System)
+                .contains(destination.fileName(), Qt::CaseSensitive)) {
+            setError(error, QCoreApplication::translate("FileOperations", "An item with that name already exists. Use another name."));
+            return false;
+        }
+        const QString temp = source.dir().filePath(QStringLiteral(".lumen-rename-") +
+            QUuid::createUuid().toString(QUuid::WithoutBraces));
+        if (!execute(sourcePath, temp, error)) return false;
+        if (execute(temp, destinationPath, error)) return true;
+        if (!execute(temp, sourcePath))
+            setError(error, QCoreApplication::translate("FileOperations", "The original item is still at %1.").arg(temp));
         return false;
     }
     if (destination.exists() || destination.isSymLink()) {

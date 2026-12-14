@@ -3,6 +3,7 @@
 #include "browser/thumbnail_model.h"
 
 #include <QSet>
+#include <algorithm>
 
 namespace mvpview {
 
@@ -14,6 +15,19 @@ ThumbnailFilterProxyModel::ThumbnailFilterProxyModel(QObject* parent)
     collator_.setNumericMode(true);
     collator_.setCaseSensitivity(Qt::CaseInsensitive);
     sort(0, Qt::AscendingOrder);
+}
+
+QModelIndexList ThumbnailFilterProxyModel::sortedDirectories() const {
+    QModelIndexList directories;
+    for (int row = 0; row < sourceModel()->rowCount(); ++row) {
+        const auto index = sourceModel()->index(row, 0);
+        if (index.data(ThumbnailModel::DirectoryRole).toBool()) directories.append(index);
+    }
+    const bool ascending = sortOrder() == Qt::AscendingOrder;
+    std::stable_sort(directories.begin(), directories.end(), [this, ascending](const auto& left, const auto& right) {
+        return ascending ? lessThan(left, right) : lessThan(right, left);
+    });
+    return directories;
 }
 
 void ThumbnailFilterProxyModel::setSorting(BrowserSortMode mode, Qt::SortOrder order) {

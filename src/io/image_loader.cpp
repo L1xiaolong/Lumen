@@ -1,4 +1,5 @@
 #include "io/image_loader.h"
+#include <QSet>
 
 #include "io/directory_scanner.h"
 #include "io/jpeg_stripe_cache.h"
@@ -951,6 +952,31 @@ QString ImageLoader::displayRevision() const {
     Q_ASSERT(thread() == QThread::currentThread());
     if (displayRevision_.isEmpty()) displayRevision_ = computeDisplayRevision(*decoder_);
     return displayRevision_;
+}
+
+void ImageLoader::invalidatePaths(const QStringList& paths) {
+    Q_ASSERT(thread() == QThread::currentThread());
+    QSet<QString> affected;
+    for (const auto& path : paths)
+        if (!path.isEmpty()) affected.insert(QFileInfo(path).absoluteFilePath());
+    if (affected.isEmpty()) return;
+    const auto matches = [&affected](QString path) {
+        while (!path.isEmpty()) {
+            if (affected.contains(path)) return true;
+            const auto slash = path.lastIndexOf('/');
+            if (slash < 0) break;
+            path.truncate(slash);
+        }
+        return false;
+    };
+    fileSnapshots_.removeIf([&](auto it) { return matches(it.key()); });
+    const auto frameMatches = [&](const QString& key) { return matches(key.section('|', 0, 0)); };
+    for (auto* cache : {&thumbnailCache_, &previewCache_, &fullCache_})
+        cache->eraseIf(frameMatches);
+    sourceCache_->eraseIf([&](const QString& key) {
+        if (key.startsWith("camera:")) return matches(key.section(':', 1, -5));
+        return matches(key.section('|', 1, 1));
+    });
 }
 
 void ImageLoader::clearCache() {

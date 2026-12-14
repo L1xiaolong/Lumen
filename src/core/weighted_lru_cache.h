@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <algorithm>
@@ -58,6 +59,14 @@ template <typename T> class WeightedLruCache final {
     }
 
     void setMaximumCost(qsizetype bytes) { maximumCost_ = std::max<qsizetype>(0, bytes); trim(); }
+
+    template<typename Predicate>
+    void eraseIf(Predicate matches) {
+        QStringList keys;
+        for (auto it = entries_.cbegin(); it != entries_.cend(); ++it)
+            if (matches(it.key())) keys.append(it.key());
+        for (const auto& key : keys) erase(key);
+    }
 
     void clear() {
         for (auto& entry : entries_) {

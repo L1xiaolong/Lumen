@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QByteArray>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QStringList>
 #include <QVector>
@@ -21,9 +21,17 @@ struct TrashedFile {
 // to avoid collisions. Keep them alongside their original paths for restoration.
 [[nodiscard]] QVector<TrashedFile> trashItem(const QString& path, QStringList& errors);
 [[nodiscard]] QString restoreTrashedItem(const QVector<TrashedFile>& paths);
-[[nodiscard]] std::optional<QByteArray> copiedItemDigest(const QString& path);
-[[nodiscard]] QString undoCopy(const QString& path, const std::optional<QByteArray>& digest);
-[[nodiscard]] QString undoMove(const QString& path, const QString& originalPath,
-                               const std::optional<QByteArray>& digest);
+struct FileUndoEntry {
+    QString relativePath;
+    QDateTime created;
+    QDateTime modified;
+    qint64 size = 0;
+    QString linkTarget;
+    enum class Kind { Missing, File, Directory, Link } kind = Kind::Missing;
+    bool operator==(const FileUndoEntry&) const = default;
+};
+
+using FileUndoState = std::optional<QVector<FileUndoEntry>>;
+[[nodiscard]] FileUndoState captureFileUndoState(const QString& path, bool includeChildren = false);
 
 } // namespace mvpview

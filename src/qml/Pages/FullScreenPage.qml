@@ -42,6 +42,9 @@ Item {
         ? (panoramaCanvas ? panoramaCanvas.errorText : "") : controller.errorText
     property Item messageParent: root
     property var undoController: null
+    property var workspaceController: null
+    OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
+    TransferStatus { id: transferStatus; workspace: root.workspaceController }
     property bool loadingMessageVisible: false
     readonly property bool imageLoading: root.visible && root.controller.loading
     onImageLoadingChanged: loadingMessageVisible = false
@@ -113,7 +116,7 @@ Item {
 
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
     readonly property bool hasBlockingModal:
-        propertiesDialog.visible || renameDialog.visible || trashDialog.visible ||
+        transferStatus.conflictPending || organizeDialog.visible || propertiesDialog.visible || renameDialog.visible || trashDialog.visible ||
         Boolean(rawDialogLoader.item && rawDialogLoader.item.visible) ||
         frameExportDialog.blockingPopupVisible
     readonly property bool acceptsImageInput: root.visible && !externalModalVisible &&
@@ -127,15 +130,38 @@ Item {
             rawDialogLoader.item.openForPath(root.controller.currentPath)
     }
 
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && !!root.undoController && !!root.controller.currentPath
+        sequence: "M"
+        onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], true, false)
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && !!root.undoController && !!root.controller.currentPath
+        sequence: "C"
+        onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
+    }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
     Shortcut {
         enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canUndoOperation
         sequences: [StandardKey.Undo]
         onActivated: root.undoController.undoOperation()
     }
+    Shortcut {
+        sequences: Qt.platform.os === "osx" ? ["Ctrl+Shift+Z"] : ["Ctrl+Y", "Ctrl+Shift+Z"]
+        enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canRedoOperation
+        onActivated: root.undoController.redoOperation()
+    }
 
     Connections {
         target: root.undoController
+        function onClipboardMessage(message) { onTransferFinished(message, false) }
+        function onTransferFinished(summary, failed) {
+            if (!root.visible) return
+            undoNotice.text = summary
+            undoNotice.color = failed ? "#FFFFFF" : Theme.inspectionText
+            undoNotice.isError = failed
+            undoNoticeTimer.restart()
+        }
         function onUndoOperationFinished(message, failed) {
             if (!root.visible) return
             undoNotice.text = message
@@ -501,8 +527,36 @@ Item {
             if (root.imageShortcutsEnabled)
                 root.forceActiveFocus()
         })
+        AppMenuItem {
+            text: qsTranslate("ItemContextMenu", "Move to…")
+            shortcutText: "M"
+            enabled: !!root.undoController && !!root.controller.currentPath
+            onTriggered: organizeDialog.begin(root.undoController, [root.controller.currentPath], true, false)
+        }
+        AppMenuItem {
+            text: qsTranslate("ItemContextMenu", "Copy to…")
+            shortcutText: "C"
+            enabled: !!root.undoController && !!root.controller.currentPath
+            onTriggered: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
+        }
         AppMenuItem { text: qsTr("Cut"); shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"; onTriggered: root.controller.copyCurrent(true) }
-        AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
+        AppMenu {
+            title: qsTr("Copy")
+            exit: null
+            AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
+            AppMenuItem {
+                text: qsTranslate("ItemContextMenu", "Copy image")
+                onTriggered: root.undoController.copyImage(root.controller.currentPath, root.controller.frameIndex)
+            }
+            AppMenuItem {
+                text: qsTranslate("ItemContextMenu", "Copy path")
+                onTriggered: root.undoController.copyNames([root.controller.currentPath], true)
+            }
+            AppMenuItem {
+                text: qsTranslate("ItemContextMenu", "Copy filename")
+                onTriggered: root.undoController.copyNames([root.controller.currentPath], false)
+            }
+        }
         AppMenuItem {
             objectName: "saveAllFramesAction"
             visible: root.frameCount > 1

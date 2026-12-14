@@ -6,6 +6,9 @@ DropArea {
     id: area
     required property var controller
     required property string directory
+    property bool showDropLabel: false
+    readonly property string dropLabel: (action === Qt.MoveAction ? qsTr("Move to %1") : qsTr("Copy to %1"))
+        .arg(directory.split(/[\\/]/).filter(part => part.length > 0).pop() || directory)
     property int action: Qt.IgnoreAction
     property bool forceCopy: false
     readonly property bool hovering: containsDrag && action !== Qt.IgnoreAction
@@ -42,7 +45,31 @@ DropArea {
         border.color: Theme.dropHighlightBorder
         border.width: 2
     }
-    ToolTip.visible: hovering
-    ToolTip.text: (action === Qt.MoveAction ? qsTr("Move to %1") : qsTr("Copy to %1"))
-        .arg(directory.split("/").pop() || directory)
+    Rectangle {
+        parent: area.showDropLabel ? area.parent : area
+        anchors.centerIn: area
+        z: 4
+        visible: area.showDropLabel && area.hovering
+        width: Math.min(Math.max(0, area.width - 24), status.implicitWidth + 24)
+        height: 30
+        radius: height / 2
+        color: Theme.raisedSurface
+        border.color: Theme.dropHighlightBorder
+
+        Text {
+            id: status
+            anchors.fill: parent
+            anchors.margins: 10
+            text: area.dropLabel
+            textFormat: Text.PlainText
+            color: Theme.graphiteInk
+            font.family: Theme.uiFont
+            font.pixelSize: Theme.captionFontSize
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideMiddle
+        }
+    }
+    ToolTip.visible: hovering && !showDropLabel
+    ToolTip.text: dropLabel
 }

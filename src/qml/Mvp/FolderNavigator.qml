@@ -1161,33 +1161,41 @@ Rectangle {
         id: projectContextMenu
         onClosed: root.menuOpenPath = ""
         AppMenuItem {
+            iconName: "folder-new"
             text: qsTranslate("BrowsePage", "New folder…")
             onTriggered: root.newFolderRequested(root.contextPath)
         }
         AppMenuItem {
+            iconName: "rename"
             text: qsTranslate("BrowsePage", "Rename")
             onTriggered: root.renameFolderRequested(root.contextPath, root.contextName)
         }
         AppMenuItem {
+            iconName: "folder-copy"
             text: qsTr("Paste into folder")
             enabled: !!root.controller && root.controller.canPaste
             onTriggered: root.controller.pasteItemsInto(root.contextPath, false)
         }
         AppMenuItem {
+            iconName: "folder-move"
             text: qsTr("Move here")
             enabled: !!root.controller && root.controller.canPaste
             onTriggered: root.controller.pasteItemsInto(root.contextPath, true)
         }
         AppMenuItem {
+            iconName: "link"
             text: qsTr("Copy folder path")
             onTriggered: root.controller.copyFolderPath(root.contextPath)
         }
         AppMenuItem {
+            iconName: "trash"
+            destructive: true
             text: qsTranslate("ItemContextMenu", "Move to Trash")
             onTriggered: root.trashFolderRequested(root.contextPath)
         }
         AppMenuSeparator {}
         AppMenuItem {
+            iconName: "folder-pane-plus"
             text: qsTr("Open in split pane")
             shortcutText: root.macOS ? "⌥+Click" : "Alt+Click"
             enabled: root.canAddPane || root.paneCount > 1
@@ -1196,6 +1204,7 @@ Rectangle {
         AppMenuItem {
             visible: root.contextIsRoot
             height: visible ? implicitHeight : 0
+            iconName: "pin"
             text: root.contextPinned ? qsTr("Unpin project") : qsTr("Pin project to top")
             onTriggered: {
                 if (root.workspaceController && root.workspaceController.setProjectPinned !== undefined)
@@ -1203,10 +1212,12 @@ Rectangle {
             }
         }
         AppMenuItem {
+            iconName: "sync"
             text: qsTr("Refresh subfolders")
             onTriggered: root.refreshNodeChildren(root.contextPath)
         }
         AppMenuItem {
+            iconName: "folder-open"
             text: root.macOS ? qsTr("Reveal in Finder") : qsTr("Reveal in File Explorer")
             onTriggered: {
                 if (root.workspaceController && root.workspaceController.revealProjectInFileManager !== undefined)
@@ -1221,6 +1232,7 @@ Rectangle {
             visible: root.contextIsRoot
             height: visible ? implicitHeight : 0
             destructive: true
+            iconName: "close"
             text: qsTr("Remove from Projects")
             onTriggered: {
                 if (root.workspaceController && root.workspaceController.removeProject !== undefined)
@@ -1236,12 +1248,12 @@ Rectangle {
         anchors.fill: parent
         property bool dragHovering: false
         onEntered: function(drag) {
-            dragHovering = drag.source === null && drag.hasUrls
+            dragHovering = drag.source === null && drag.hasUrls && !root.controller.isInternalFileDrag(drag.urls)
             if (dragHovering) drag.acceptProposedAction()
         }
         onExited: dragHovering = false
         onDropped: function(drop) {
-            if (drop.source === null && drop.hasUrls && root.workspaceController &&
+            if (drop.source === null && drop.hasUrls && !root.controller.isInternalFileDrag(drop.urls) && root.workspaceController &&
                     root.workspaceController.openDroppedUrls !== undefined) {
                 root.workspaceController.openDroppedUrls(drop.urls, -1)
                 drop.acceptProposedAction()

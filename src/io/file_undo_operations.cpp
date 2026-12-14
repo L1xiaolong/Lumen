@@ -1,10 +1,8 @@
 #include "io/file_undo_operations.h"
 
-#include "io/drop_copy_operation.h"
 #include "io/image_transformer.h"
 
 #include <QCoreApplication>
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -12,33 +10,25 @@
 namespace mvpview {
 namespace {
 
-bool addItemToDigest(const QFileInfo& info, QCryptographicHash& digest) {
+bool collectUndoEntries(const QFileInfo& info, const QString& relative, bool includeChildren,
+                        QVector<FileUndoEntry>& state) {
     if (info.isSymLink() || info.isJunction()) {
-        const QString target = info.symLinkTarget();
+        const auto target = info.symLinkTarget();
         if (target.isEmpty()) return false;
-        digest.addData(QByteArrayView("L"));
-        digest.addData(target.toUtf8());
-        digest.addData(QByteArrayView("\0", 1));
+        state.append({relative, {}, {}, 0, target, FileUndoEntry::Kind::Link});
         return true;
     }
     if (info.isFile()) {
-        QFile file(info.absoluteFilePath());
-        QCryptographicHash contents(QCryptographicHash::Sha256);
-        if (!file.open(QIODevice::ReadOnly) || !contents.addData(&file)) return false;
-        digest.addData(QByteArrayView("F"));
-        digest.addData(contents.resultView());
+        state.append({relative, info.birthTime(), info.lastModified(), info.size(), {}, FileUndoEntry::Kind::File});
         return true;
     }
-    if (!info.isDir() || !info.isReadable()) return false;
-    digest.addData(QByteArrayView("D"));
+    if (!info.isDir() || (includeChildren && !info.isReadable())) return false;
+    state.append({relative, info.birthTime(), info.lastModified(), 0, {}, FileUndoEntry::Kind::Directory});
+    if (!includeChildren) return true;
     const auto children = QDir(info.absoluteFilePath()).entryInfoList(
         QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QFileInfo& child : children) {
-        digest.addData(child.fileName().toUtf8());
-        digest.addData(QByteArrayView("\0", 1));
-        if (!addItemToDigest(child, digest)) return false;
-    }
-    digest.addData(QByteArrayView("E"));
+    for (const auto& child : children)
+        if (!collectUndoEntries(child, relative + '/' + child.fileName(), true, state)) return false;
     return true;
 }
 
@@ -141,32 +131,19 @@ QString restoreTrashedItem(const QVector<TrashedFile>& paths) {
     return QCoreApplication::translate("FileOperations", "Could not restore the item from the system Trash.");
 }
 
-std::optional<QByteArray> copiedItemDigest(const QString& path) {
-    QCryptographicHash digest(QCryptographicHash::Sha256);
+FileUndoState captureFileUndoState(const QString& path, bool includeChildren) {
+    QVector<FileUndoEntry> state;
     const QFileInfo info(path);
-    if (!addItemToDigest(info, digest)) return std::nullopt;
+    if (info.isSymLink() || info.isJunction() || !collectUndoEntries(info, {}, includeChildren, state))
+        return std::nullopt;
     if (info.isFile()) {
-        for (const QString& companion : ImageTransformer::companionPaths(path)) {
-            const QFileInfo companionInfo(companion);
-            if (!companionInfo.exists() && !companionInfo.isSymLink()) digest.addData(QByteArrayView("-"));
-            else if (!addItemToDigest(companionInfo, digest)) return std::nullopt;
+        for (const auto& companion : ImageTransformer::companionPaths(path)) {
+            const QFileInfo entry(companion);
+            if (!entry.exists() && !entry.isSymLink()) state.append(FileUndoEntry{});
+            else if (!collectUndoEntries(entry, {}, includeChildren, state)) return std::nullopt;
         }
     }
-    return digest.result();
-}
-
-QString undoCopy(const QString& path, const std::optional<QByteArray>& digest) {
-    if (!digest || copiedItemDigest(path) != digest)
-        return QCoreApplication::translate("FileOperations", "The copy has changed or is no longer available.");
-    if (!QFile::moveToTrash(path))
-        return QCoreApplication::translate("FileOperations", "Could not move %1 to Trash.").arg(QFileInfo(path).fileName());
-    return {};
-}
-
-QString undoMove(const QString& path, const QString& originalPath, const std::optional<QByteArray>& digest) {
-    if (!digest || copiedItemDigest(path) != digest)
-        return QCoreApplication::translate("FileOperations", "The moved item has changed or is no longer available.");
-    return FileTransferOperation::moveExact(path, originalPath);
+    return state;
 }
 
 } // namespace mvpview
