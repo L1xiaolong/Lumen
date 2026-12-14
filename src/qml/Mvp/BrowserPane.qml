@@ -965,6 +965,16 @@ Rectangle {
         Connections {
             target: root.controller
             function onContentSettled() { contactSheet.tryRestoreStartupScroll() }
+            function onViewedImageSelected(path) {
+                if (!contactSheet.visible)
+                    return
+                const index = root.controller.thumbnailIndexForPath(path)
+                if (index < 0)
+                    return
+                contactSheet.cancelFlick()
+                contactSheet.currentIndex = index
+                contactSheet.positionViewAtIndex(index, GridView.Contain)
+            }
         }
         // Restore exactly once per launch, for the startup folder. Whichever arrives later
         // wins: the asynchronously composed pane, or the settle signal of its content.

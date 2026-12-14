@@ -113,6 +113,7 @@ ApplicationWindow {
     readonly property Item presentationOverlay: fullScreenUsesWindow ? imageViewer.Overlay.overlay : window.Overlay.overlay
     property var pendingFullScreenPaths: []
     property int pendingFullScreenIndex: 0
+    property QtObject fullScreenSourcePane: null
     property bool forceApplicationClose: false
     property bool applicationExitPending: false
     // Coalesces focus-recovery attempts for the viewer window so activation changes
@@ -173,10 +174,11 @@ ApplicationWindow {
         fullScreenPage.forceActiveFocus()
     }
 
-    function openFullScreen(paths, initialIndex) {
+    function openFullScreen(paths, initialIndex, sourcePane) {
         if (!paths || paths.length === 0 || showingFullScreen || fullScreenTransitioning)
             return
         showingCompare = false
+        fullScreenSourcePane = sourcePane
         pendingFullScreenPaths = paths
         pendingFullScreenIndex = initialIndex
         fullScreenUsesWindow = visibility !== Window.FullScreen
@@ -208,6 +210,9 @@ ApplicationWindow {
         if (!showingFullScreen && !fullScreenTransitioning)
             return
 
+        const lastViewedPath = fullScreenController.currentPath
+        const sourcePane = fullScreenSourcePane
+        fullScreenSourcePane = null
         showingFullScreen = false
         fullScreenTransitioning = false
         pendingFullScreenPaths = []
@@ -226,6 +231,8 @@ ApplicationWindow {
             window.requestActivate()
         }
         fullScreenUsesWindow = false
+        if (sourcePane && lastViewedPath.length > 0)
+            sourcePane.selectViewedImage(lastViewedPath)
         browseController.refreshAll()
         Qt.callLater(function() { if (browsePage) browsePage.forceActiveFocus() })
     }
@@ -307,7 +314,7 @@ ApplicationWindow {
         if (appSettings.updateState === "error" && appSettings.latestVersion.length > 0)
             Qt.callLater(updateDialog.open)
         if (initialFullScreenPaths.length > 0)
-            Qt.callLater(function() { window.openFullScreen(initialFullScreenPaths, 0) })
+            Qt.callLater(function() { window.openFullScreen(initialFullScreenPaths, 0, null) })
         else if (initialComparePaths.length >= 2)
             window.openCompare(initialComparePaths)
         if (showSettingsOnStartup) {
@@ -347,7 +354,7 @@ ApplicationWindow {
                 visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
                 externalModalVisible: window.modalVisible
                 onFullScreenRequested: function(paths, initialIndex) {
-                    window.openFullScreen(paths, initialIndex)
+                    window.openFullScreen(paths, initialIndex, browsePage.controller)
                 }
                 onSettingsRequested: function(section) { window.openSettings(section) }
                 onAboutRequested: window.openAbout()

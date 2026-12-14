@@ -1094,6 +1094,12 @@ void BrowseController::selectPath(const QString& path, bool extend, bool toggle)
     updateSelection(selection);
 }
 
+void BrowseController::selectViewedImage(const QString& path) {
+    if (QFileInfo(path).absolutePath() != currentDirectory_) return;
+    selectPath(path);
+    emit viewedImageSelected(path);
+}
+
 void BrowseController::removeSelectedPath(const QString& path) {
     if (path.isEmpty() || !selectedPaths_.contains(path)) return;
     QStringList selection = selectedPaths_;
