@@ -320,6 +320,19 @@ Rectangle {
     // Codex full-height Project Navigator (reaches top edge; collapses with Cmd/Ctrl+B).
     FolderNavigator {
         id: navigator
+        onNewFolderRequested: path => newFolderDialog.openIn(path)
+        onRenameFolderRequested: (path, name) => {
+            renameDialog.folderPath = path
+            renameDialog.selectFileBaseName = false
+            renameDialog.openWith(name)
+        }
+        onTrashFolderRequested: path => {
+            trashDialog.folderPath = path
+            trashDialog.message = qsTr("Move “%1” and all its contents to the system Trash?").arg(path)
+            trashDialog.previewPaths = []
+            trashDialog.previewDetail = ""
+            trashDialog.showConfirmation()
+        }
         objectName: "folderNavigator"
         controller: root.controller
         workspaceController: root.workspaceController
@@ -444,6 +457,7 @@ Rectangle {
         // Gallery view: full-width dark optical canvas with bottom horizontal filmstrip.
         PaneHeader {
             id: galleryPaneHeader
+            onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             searchReturnTarget: galleryStrip
             enabled: root.contentInteractionEnabled
             visible: galleryWorkspace.visible
@@ -1045,6 +1059,7 @@ Rectangle {
 
                 GridView {
                     id: galleryStrip
+                    acceptedButtons: Qt.NoButton
                     objectName: "galleryStrip"
                     anchors.fill: parent
                     anchors.leftMargin: 10
@@ -1231,9 +1246,10 @@ Rectangle {
 
                         property url previewUrl: thumbnailUrl
 
-                        Drag.active: galleryDragHandler.active && galleryDelegate.isSelected
                         Drag.dragType: Drag.Automatic
-                        Drag.supportedActions: Qt.CopyAction
+                        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+                        Drag.onDragStarted: root.controller.setDraggingFiles(true)
+                        Drag.onDragFinished: root.controller.setDraggingFiles(false)
                         Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
                         Drag.imageSource: galleryDragHandler.active && galleryDelegate.thumbnailDemand
                                           ? galleryDelegate.thumbnailUrl : ""
@@ -1430,6 +1446,7 @@ Rectangle {
                                 onActiveChanged: {
                                     if (active && !galleryDelegate.isSelected)
                                         root.controller.selectPath(galleryDelegate.path);
+                                    galleryDelegate.Drag.active = active && root.controller.selectedPaths.includes(galleryDelegate.path)
                                 }
                             }
                         }
@@ -1492,7 +1509,7 @@ Rectangle {
             paneIndex: 0
             iconPrefix: root.iconPrefix
             contentInteractionEnabled: root.contentInteractionEnabled
-            onNewFolderRequested: newFolderDialog.open()
+            onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
         }
     }
 
@@ -1538,7 +1555,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.open()
+                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: rightPane
@@ -1551,7 +1568,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.open()
+                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             }
         }
     }
@@ -1599,7 +1616,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.open()
+                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneB
@@ -1612,7 +1629,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.open()
+                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneC
@@ -1625,7 +1642,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.open()
+                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
             }
         }
     }
@@ -1719,7 +1736,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.open()
+                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: topRight
@@ -1732,7 +1749,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.open()
+                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
                 }
             }
             SplitView {
@@ -1783,7 +1800,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.open()
+                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: bottomRight
@@ -1796,7 +1813,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.open()
+                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
                 }
             }
         }
@@ -1809,6 +1826,7 @@ Rectangle {
         enabled: root.displayMode === 2 && root.workspaceController.paneCount === 1
         property bool externalDragActive: false
         anchors.fill: workspaceCard
+        anchors.topMargin: galleryPaneHeader.height
         z: 80
         onEntered: function (drag) {
             externalDragActive = drag.source === null && drag.hasUrls;
@@ -1821,7 +1839,7 @@ Rectangle {
                 if (root.workspaceController.openDroppedUrls !== undefined)
                     root.workspaceController.openDroppedUrls(drop.urls, 0);
                 else
-                    root.controller.copyDroppedUrls(drop.urls);
+                    root.controller.openDroppedUrls(drop.urls);
                 drop.acceptProposedAction();
             }
             externalDragActive = false;
@@ -1987,8 +2005,9 @@ Rectangle {
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("New folder…")
+            enabled: root.controller.currentDirectory.length > 0
             shortcutText: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
-            onTriggered: newFolderDialog.open()
+            onTriggered: newFolderDialog.openIn(root.controller.currentDirectory)
         }
         AppMenuSeparator {}
         SortMenu {
@@ -2032,23 +2051,31 @@ Rectangle {
         objectName: "newFolderDialog"
         parent: root
         dialogTitle: qsTr("New folder")
-        description: qsTr("Create a folder in %1").arg(root.controller.currentFolderName)
-        initialText: qsTr("New folder")
+        property string directory: ""
+        description: qsTr("Create a folder in %1").arg(directory)
+        function openIn(path) {
+            if (!path) return
+            directory = path
+            openWith(root.controller.suggestedFolderName(path, qsTr("New folder")))
+        }
         acceptText: qsTr("Create")
         onSubmitted: function(text) {
-            complete(root.controller.createFolder(text))
+            const error = root.controller.createFolderIn(directory, text)
+            if (!error) navigator.setExpanded(directory, true)
+            complete(error)
         }
     }
 
     AppTextInputDialog {
         id: renameDialog
+        property string folderPath: ""
         objectName: "renameDialog"
         parent: root
         dialogTitle: qsTr("Rename item")
-        description: qsTr("Enter a new name for the selected item")
+        description: folderPath || qsTr("Enter a new name for the selected item")
         acceptText: qsTr("Rename")
         onSubmitted: function(text) {
-            complete(root.controller.renameSelectedTo(text))
+            complete(folderPath ? root.controller.renameFolder(folderPath, text) : root.controller.renameSelectedTo(text))
         }
     }
 
@@ -2089,16 +2116,17 @@ Rectangle {
 
     AppConfirmDialog {
         id: trashDialog
+        property string folderPath: ""
         objectName: "trashConfirmationDialog"
         parent: root
         dialogTitle: qsTr("Move to Trash?")
         iconName: "trash"
-        allowSkip: !!root.settingsController
+        allowSkip: !folderPath && !!root.settingsController
         confirmText: qsTranslate("ItemContextMenu", "Move to Trash")
         destructive: true
         onConfirmed: {
-            const error = root.controller.moveSelectedToTrashConfirmed()
-            if (!error && skipNextTime && root.settingsController)
+            const error = folderPath ? root.controller.trashFolder(folderPath) : root.controller.moveSelectedToTrashConfirmed()
+            if (!folderPath && !error && skipNextTime && root.settingsController)
                 root.settingsController.confirmTrash = false
             complete(error)
         }
@@ -2336,11 +2364,13 @@ Rectangle {
         }
 
         function onRenameRequested(currentName, isFile) {
+            renameDialog.folderPath = ""
             renameDialog.selectFileBaseName = isFile
             renameDialog.openWith(currentName)
         }
 
         function onTrashConfirmationRequested(itemCount) {
+            trashDialog.folderPath = ""
             if (root.settingsController && !root.settingsController.confirmTrash) {
                 const error = root.controller.moveSelectedToTrashConfirmed()
                 if (error.length > 0) {
@@ -2511,8 +2541,8 @@ Rectangle {
     }
     Shortcut {
         sequence: root.configuredShortcut("newFolder", "Ctrl+Shift+N")
-        enabled: root.fileShortcutsEnabled
-        onActivated: newFolderDialog.open()
+        enabled: root.fileShortcutsEnabled && root.controller.currentDirectory.length > 0
+        onActivated: newFolderDialog.openIn(root.controller.currentDirectory)
     }
     Shortcut {
         sequences: FileShortcuts.bindings.back

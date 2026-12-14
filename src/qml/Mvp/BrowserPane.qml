@@ -68,6 +68,7 @@ Rectangle {
 
     PaneHeader {
         id: paneHeader
+        onNewFolderRequested: root.newFolderRequested()
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
@@ -438,72 +439,15 @@ Rectangle {
         }
     }
 
-    DropArea {
-        id: paneDropArea
+    FileDropArea {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: paneHeader.bottom
         anchors.bottom: parent.bottom
-        enabled: root.controller.currentDirectory.length > 0
-        function isSelfDirectoryDrop(urls) {
-            if (!urls || urls.length === 0) return false
-            const cur = String(root.controller.currentDirectory || "").replace(/\\/g, "/").replace(/\/+$/, "")
-            if (cur.length === 0) return false
-            const normalize = function(p) {
-                const s = String(p).replace(/\\/g, "/").replace(/\/+$/, "")
-                return Qt.platform.os === "windows" ? s.toLowerCase() : s
-            }
-            const normCur = normalize(cur)
-            for (let i = 0; i < urls.length; ++i) {
-                const raw = decodeURIComponent(String(urls[i]).replace(/^file:\/\//, ""))
-                const slash = raw.lastIndexOf("/")
-                const parentDir = slash > 0 ? raw.slice(0, slash) : ""
-                if (normalize(parentDir) !== normCur) return false
-            }
-            return true
-        }
-        onEntered: function(drag) {
-            if (drag.hasUrls && !isSelfDirectoryDrop(drag.urls)) {
-                root.activate()
-                drag.acceptProposedAction()
-            }
-        }
-        onDropped: function(drop) {
-            if (drop.hasUrls && !isSelfDirectoryDrop(drop.urls)) {
-                root.controller.copyDroppedUrls(drop.urls)
-                drop.acceptProposedAction()
-            }
-        }
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: 7
-            visible: paneDropArea.containsDrag
-            color: Theme.dropHighlightOverlay
-            border.color: Theme.dropHighlightBorder
-            border.width: 2
-            radius: Theme.radiusMd
-            Rectangle {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - 32, dropHintText.implicitWidth + 24)
-                height: dropHintText.implicitHeight + 14
-                radius: 6
-                color: Theme.raisedSurface
-                border.color: Theme.primaryButton
-                border.width: 1
-                Text {
-                    id: dropHintText
-                    anchors.centerIn: parent
-                    width: parent.width - 20
-                    text: qsTr("Drop to copy into “%1”").arg(root.controller.currentFolderName)
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignHCenter
-                    color: Theme.graphiteInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: Theme.captionFontSize
-                    font.weight: Theme.emphasisFontWeight
-                }
-            }
-        }
+        controller: root.controller
+        directory: root.controller.currentDirectory
+        enabled: directory.length > 0
+        onHoveringChanged: if (hovering) root.activate()
     }
 
     Column {
@@ -660,11 +604,11 @@ Rectangle {
                         width: subChipRow.implicitWidth + 18
                         height: 28
                         radius: 7
-                        color: subDrop.containsDrag ? Theme.accentSurface
+                        color: subDrop.hovering ? Theme.accentSurface
                              : subMouse.pressed ? Theme.pressedSurface
                              : subMouse.containsMouse ? Theme.softHover : Theme.subtleSurface
                         border.width: 1
-                        border.color: subDrop.containsDrag ? Theme.accent
+                        border.color: subDrop.hovering ? Theme.accent
                                     : subMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
 
                         Row {
@@ -717,15 +661,11 @@ Rectangle {
                             }
                         }
 
-                        DropArea {
+                        FileDropArea {
                             id: subDrop
                             anchors.fill: parent
-                            onEntered: function(drag) { if (drag.hasUrls) drag.acceptProposedAction() }
-                            onDropped: function(drop) {
-                                if (!drop.hasUrls) return
-                                root.controller.copyDroppedUrlsInto(drop.urls, subChip.modelData.path)
-                                drop.acceptProposedAction()
-                            }
+                            controller: root.controller
+                            directory: subChip.modelData.path
                         }
                     }
                 }
@@ -923,6 +863,7 @@ Rectangle {
 
     GridView {
         id: contactSheet
+        acceptedButtons: Qt.NoButton
         objectName: "paneContactSheet-" + root.paneIndex
         visible: root.controller.currentDirectory.length > 0
         z: 1
@@ -1284,6 +1225,7 @@ Rectangle {
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("New folder…")
+            enabled: root.controller.currentDirectory.length > 0
             shortcutText: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
             onTriggered: root.newFolderRequested()
         }

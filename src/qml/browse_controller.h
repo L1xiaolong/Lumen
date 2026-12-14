@@ -178,14 +178,21 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void setDetailsColumnWidth(int column, int width);
     Q_INVOKABLE void setDisplayMode(int mode);
     Q_INVOKABLE QString createFolder(const QString& name);
+    Q_INVOKABLE QString suggestedFolderName(const QString& directory, const QString& base) const;
+    Q_INVOKABLE QString createFolderIn(const QString& directory, const QString& name);
+    Q_INVOKABLE QString renameFolder(const QString& path, const QString& name);
+    Q_INVOKABLE QString trashFolder(const QString& path);
+    Q_INVOKABLE void copyFolderPath(const QString& path);
+    Q_INVOKABLE void setDraggingFiles(bool dragging);
+    Q_INVOKABLE bool copyModifierPressed() const;
+    Q_INVOKABLE int fileDropAction(const QList<QUrl>& urls, const QString& directory, bool copy) const;
+    Q_INVOKABLE void dropFiles(const QList<QUrl>& urls, const QString& directory, bool copy);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void openCurrentDirectoryInFileManager();
     Q_INVOKABLE void copySelected(bool cut = false);
     Q_INVOKABLE void pasteItems(bool move = false);
-    Q_INVOKABLE void pasteItemsInto(const QString& directory);
-    Q_INVOKABLE void copyDroppedUrls(const QList<QUrl>& urls);
-    Q_INVOKABLE void copyDroppedUrlsInto(const QList<QUrl>& urls, const QString& directory);
+    Q_INVOKABLE void pasteItemsInto(const QString& directory, bool move = false);
     Q_INVOKABLE void confirmPendingTransfer();
     Q_INVOKABLE void cancelPendingTransfer();
     Q_INVOKABLE void openDroppedUrls(const QList<QUrl>& urls);
@@ -239,6 +246,7 @@ class BrowseController final : public QObject {
     void propertiesRequested(const QString& path);
     void rawParametersRequested(const QString& path);
     void directorySelectionRequested(const QUrl& initialFolder);
+    void folderRelocated(const QString& before, const QString& after);
     void renameRequested(const QString& currentName, bool isFile);
     void trashConfirmationRequested(int itemCount);
     void transferConfirmationRequested(bool move, int itemCount,
@@ -285,7 +293,7 @@ class BrowseController final : public QObject {
     void updateSelection(const QStringList& paths);
     void requestTransferPaths(const QStringList& paths, bool move,
                               const QString& targetDirectory = {});
-    void transferPaths(const QStringList& paths, bool move, const QString& targetDirectory = {});
+    void transferPaths(const QStringList& paths, bool move, const QString& targetDirectory, bool fromClipboard = false);
     [[nodiscard]] QStringList allImagePaths() const;
     void initialize(const QString& initialDirectory, bool startEmpty);
     [[nodiscard]] QString transformSelected(bool clockwise);
@@ -346,6 +354,7 @@ class BrowseController final : public QObject {
     QString galleryPath_;
     QString selectionAnchorPath_;
     QString galleryInfoText_;
+    QStringList draggingPaths_;
     QStringList pendingTransferPaths_;
     QString pendingTransferTarget_;
     bool pendingTransferMove_ = false;

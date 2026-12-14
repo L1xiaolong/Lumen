@@ -111,6 +111,14 @@
 <context>
     <name>BrowseController</name>
     <message>
+        <source>Choose a folder first.</source>
+        <translation>请先选择文件夹。</translation>
+    </message>
+    <message>
+        <source>Folder unavailable.</source>
+        <translation>文件夹不可用。</translation>
+    </message>
+    <message>
         <source>Undoing %1…</source>
         <translation>正在撤销「%1」…</translation>
     </message>
@@ -373,6 +381,10 @@ Returned to the previous folder.</source>
 </context>
 <context>
     <name>BrowsePage</name>
+    <message>
+        <source>Move “%1” and all its contents to the system Trash?</source>
+        <translation>将“%1”及其全部内容移到系统废纸篓？</translation>
+    </message>
     <message>
         <location filename="../Pages/BrowsePage.qml" line="1662"/>
         <source>Folder access denied</source>
@@ -1674,6 +1686,18 @@ Choose another folder or drop images here</source>
 </context>
 <context>
     <name>FolderNavigator</name>
+    <message>
+        <source>Paste into folder</source>
+        <translation>粘贴到文件夹</translation>
+    </message>
+    <message>
+        <source>Move here</source>
+        <translation>移动到此处</translation>
+    </message>
+    <message>
+        <source>Copy folder path</source>
+        <translation>复制文件夹路径</translation>
+    </message>
     <message>
         <location filename="../Mvp/FolderNavigator.qml" line="331"/>
         <source>Recent</source>
@@ -5893,6 +5917,17 @@ Returned to the previous folder.</source>
     <message>
         <source>GitHub ↗</source>
         <translation>项目主页 ↗</translation>
+    </message>
+</context>
+<context>
+    <name>FileDropArea</name>
+    <message>
+        <source>Move to %1</source>
+        <translation>移动到 %1</translation>
+    </message>
+    <message>
+        <source>Copy to %1</source>
+        <translation>复制到 %1</translation>
     </message>
 </context>
 </TS>

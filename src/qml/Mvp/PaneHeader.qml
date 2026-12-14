@@ -38,6 +38,7 @@ Rectangle {
         ? controller.imageCount : 0
     readonly property bool active: workspaceController.activePaneIndex === paneIndex
     signal toggleSidebarRequested()
+    signal newFolderRequested()
     signal openFolderRequested()
     signal addPaneRequested()
     signal sortMenuRequested()
@@ -207,7 +208,7 @@ Rectangle {
         DropArea {
             id: headerDropArea
             anchors.fill: parent
-            z: 10
+            z: -1
             onEntered: function(drag) {
                 if (drag.hasUrls) {
                     root.activate()
@@ -422,6 +423,18 @@ Rectangle {
                     root.controller.navigateUp()
                 }
             }
+            AppIconButton {
+                objectName: "paneNewFolderButton-" + root.paneIndex
+                controlSize: 30
+                renderedIconSize: 17
+                enabled: root.activeDirectoryAvailable
+                iconSource: root.iconPrefix + "folder-new.svg"
+                toolTipText: qsTranslate("BrowsePage", "New folder")
+                onClicked: {
+                    root.activate()
+                    root.newFolderRequested()
+                }
+            }
         }
 
         Rectangle {
@@ -502,6 +515,12 @@ Rectangle {
 
                             Rectangle {
                                 id: crumbPill
+                                FileDropArea {
+                                    anchors.fill: parent
+                                    controller: root.controller
+                                    directory: crumbDelegate.modelData.fullPath
+                                    z: 1
+                                }
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: crumbLabel.implicitWidth + 10
                                 height: 24
