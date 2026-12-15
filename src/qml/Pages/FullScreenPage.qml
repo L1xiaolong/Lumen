@@ -141,12 +141,13 @@ Item {
         onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
     }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
-    Shortcut {
-        // Popups do not always take keyboard focus, so close the menu from the page while
-        // keeping the viewer open. The exit shortcut above stays disabled while it is visible.
+    WindowTrashShortcut {
+        // Popups do not always take keyboard focus, so intercept Escape at the window and close
+        // the menu while keeping the viewer open. The exit shortcut above stays disabled.
+        targetWindow: root.Window.window
+        sequences: ["Esc"]
         enabled: root.visible && !root.externalModalVisible && !root.hasBlockingModal &&
                  fullScreenContextMenu.visible
-        sequence: "Esc"
         onActivated: fullScreenContextMenu.dismiss()
     }
     Shortcut {

@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 #include <algorithm>
@@ -17,11 +18,20 @@ class WindowTrashShortcut : public QObject {
     QML_ELEMENT
     Q_PROPERTY(QQuickWindow* targetWindow READ targetWindow WRITE setTargetWindow NOTIFY targetWindowChanged)
     Q_PROPERTY(bool enabled MEMBER enabled_ NOTIFY enabledChanged)
+    // Optional override for the handled sequences; empty keeps the configured Trash bindings.
+    Q_PROPERTY(QStringList sequences READ sequences WRITE setSequences NOTIFY sequencesChanged)
 
   public:
     using QObject::QObject;
 
     [[nodiscard]] QQuickWindow* targetWindow() const { return window_.data(); }
+    [[nodiscard]] QStringList sequences() const { return sequences_; }
+
+    void setSequences(const QStringList& sequences) {
+        if (sequences_ == sequences) return;
+        sequences_ = sequences;
+        emit sequencesChanged();
+    }
 
     void setTargetWindow(QQuickWindow* window) {
         if (window_ == window) return;
@@ -34,6 +44,7 @@ class WindowTrashShortcut : public QObject {
   signals:
     void targetWindowChanged();
     void enabledChanged();
+    void sequencesChanged();
     void activated();
 
   protected:
@@ -43,15 +54,16 @@ class WindowTrashShortcut : public QObject {
             return false;
 
         // Window shortcuts can be blocked while a Qt Quick popup holds focus.
-        static const QList<QKeySequence> sequences = [] {
-            QList<QKeySequence> result;
-            for (const QString& text : fileShortcutBindings().value(QStringLiteral("trash")).toStringList())
-                result.append(QKeySequence::fromString(text, QKeySequence::PortableText));
-            return result;
-        }();
+        QList<QKeySequence> activeSequences;
+        const QStringList texts = sequences_.isEmpty()
+            ? fileShortcutBindings().value(QStringLiteral("trash")).toStringList()
+            : sequences_;
+        for (const QString& text : texts)
+            activeSequences.append(QKeySequence::fromString(text, QKeySequence::PortableText));
         const auto* key = static_cast<QKeyEvent*>(event);
         const QKeySequence pressed(key->keyCombination());
-        if (std::find(sequences.cbegin(), sequences.cend(), pressed) == sequences.cend()) return false;
+        if (std::find(activeSequences.cbegin(), activeSequences.cend(), pressed) == activeSequences.cend())
+            return false;
 
         event->accept();
         if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) emit activated();
@@ -61,6 +73,7 @@ class WindowTrashShortcut : public QObject {
   private:
     QPointer<QQuickWindow> window_;
     bool enabled_ = false;
+    QStringList sequences_;
 };
 
 } // namespace mvpview
