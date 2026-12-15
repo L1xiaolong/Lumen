@@ -24,9 +24,12 @@ ViewState SyncGroup::synchronizedState(const ViewState& source, const ViewState&
 
 ViewState SyncGroup::relativelySynchronizedState(const ViewState& previousSource,
                                                  const ViewState& source,
-                                                 const ViewState& target) const {
+                                                 const QSize& sourceImageSize,
+                                                 const ViewState& target,
+                                                 const QSize& targetImageSize) const {
     ViewState result = target;
-    if (syncZoom_ && std::isfinite(previousSource.pixelsPerImagePixel)
+    if (syncZoom_ && source.pixelsPerImagePixel != previousSource.pixelsPerImagePixel
+        && std::isfinite(previousSource.pixelsPerImagePixel)
         && previousSource.pixelsPerImagePixel > 0.0
         && std::isfinite(source.pixelsPerImagePixel)) {
         const double ratio = source.pixelsPerImagePixel / previousSource.pixelsPerImagePixel;
@@ -35,10 +38,13 @@ ViewState SyncGroup::relativelySynchronizedState(const ViewState& previousSource
         result.fitMode = FitMode::Manual;
     }
     if (syncPan_) {
-        const QPointF centerDelta = source.normalizedCenter - previousSource.normalizedCenter;
-        result.normalizedCenter =
-            ViewTransform::clampedCenter(target.normalizedCenter + centerDelta);
-        result.fitMode = FitMode::Manual;
+        // Move the point that was at each viewport's center by the same screen distance.
+        // With the shared zoom ratio, this also preserves the cursor anchor across panes.
+        const QPointF centerShift = previousSource.normalizedCenter - source.normalizedCenter;
+        const QSizeF displayedSize = QSizeF(sourceImageSize) * source.pixelsPerImagePixel;
+        const QPointF viewportDelta(centerShift.x() * displayedSize.width(),
+                                    centerShift.y() * displayedSize.height());
+        result = ViewTransform::panBy(result, viewportDelta, targetImageSize);
     }
     if (syncRoi_) {
         result.normalizedRoi = source.normalizedRoi;

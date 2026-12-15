@@ -1239,12 +1239,16 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
         return;
     const ViewState previousSource = effectiveViewState(slot);
     viewStates_[slot] = state;
-    if (synchronized_ && synchronizeViews) {
+    const QSize sourceImageSize = logicalImageSize(slot);
+    if (synchronized_ && synchronizeViews && !sourceImageSize.isEmpty()) {
         for (int target = 0; target < viewStates_.size(); ++target) {
-            if (target == slot || !frames_.value(target))
+            if (target == slot)
+                continue;
+            const QSize targetImageSize = logicalImageSize(target);
+            if (targetImageSize.isEmpty())
                 continue;
             viewStates_[target] = syncGroup_.relativelySynchronizedState(
-                previousSource, state, effectiveViewState(target));
+                previousSource, state, sourceImageSize, effectiveViewState(target), targetImageSize);
         }
     }
     if (notify)
