@@ -142,6 +142,14 @@ Item {
     }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
     Shortcut {
+        // Popups do not always take keyboard focus, so close the menu from the page while
+        // keeping the viewer open. The exit shortcut above stays disabled while it is visible.
+        enabled: root.visible && !root.externalModalVisible && !root.hasBlockingModal &&
+                 fullScreenContextMenu.visible
+        sequence: "Esc"
+        onActivated: fullScreenContextMenu.dismiss()
+    }
+    Shortcut {
         enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canUndoOperation
         sequences: [StandardKey.Undo]
         onActivated: root.undoController.undoOperation()
