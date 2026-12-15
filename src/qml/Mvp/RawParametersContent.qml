@@ -19,6 +19,8 @@ Rectangle {
     property bool noticeError: false
     property string displayedPath: controller ? controller.path : ""
     readonly property bool hasItem: !!controller && controller.path.length > 0
+    readonly property bool rockchipRaw: hasItem && controller.rockchipRaw
+    readonly property bool canDevelop: hasItem && controller.layoutAvailable
     readonly property bool blockingPopupVisible: presetNameDialog.visible || deletePresetDialog.visible
     readonly property bool inputFocused: ownsFocus(root.Window.window ? root.Window.window.activeFocusItem : null)
     readonly property bool demosaicEnabled: Boolean(value("demosaic", false))
@@ -128,7 +130,7 @@ Rectangle {
             width: scroll.width - 24
             spacing: 12
             Column {
-                visible: root.hasItem
+                visible: root.hasItem && !root.rockchipRaw
                 width: parent.width
                 spacing: 8
                 Text {
@@ -181,8 +183,20 @@ Rectangle {
                 font.family: Theme.uiFont
                 font.pixelSize: 13
             }
+            Text {
+                visible: root.rockchipRaw
+                width: parent.width
+                text: root.canDevelop
+                      ? qsTr("Pixel layout comes from the RKRAW header. Development changes apply for this session.")
+                      : qsTr("The RKRAW header or pixel layout could not be read.")
+                wrapMode: Text.Wrap
+                color: Theme.mutedInk
+                font.family: Theme.uiFont
+                font.pixelSize: 13
+            }
             Column {
-                visible: root.hasItem
+                visible: root.canDevelop
+                enabled: !root.rockchipRaw
                 width: parent.width
                 spacing: 12
 Column {
@@ -253,7 +267,7 @@ RawParameterRow { label: qsTr("Bit alignment"); separator: false
 }
             }
             Column {
-                visible: root.hasItem
+                visible: root.canDevelop
                 width: parent.width
                 spacing: 12
 Column {
@@ -304,10 +318,10 @@ Column {
         Column {
             id: bayerFields
             width: parent.width
-RawParameterRow { label: qsTr("Bayer pattern"); separator: true
+RawParameterRow { enabled: !root.rockchipRaw; label: qsTr("Bayer pattern"); separator: true
     editor: RawParameterComboBox { objectName: "rawField-bayerPattern"; model: root.bayerNames; currentIndex: Number(root.value("bayerPattern", 0)); onActivated: function(index) { root.controller.setValue("bayerPattern", index) } }
 }
-RawParameterRow { label: qsTr("CFA sampling"); separator: true
+RawParameterRow { enabled: !root.rockchipRaw; label: qsTr("CFA sampling"); separator: true
     editor: RawParameterComboBox { objectName: "rawField-bayerSampling"; model: root.bayerSamplingNames; currentIndex: Number(root.value("bayerSampling", 0)); onActivated: function(index) { root.controller.setValue("bayerSampling", index) } }
 }
 RawParameterRow { label: qsTr("Demosaic"); separator: true
@@ -420,7 +434,7 @@ Item {
 }
             }
             Column {
-                visible: root.hasItem
+                visible: root.canDevelop
                 width: parent.width
                 spacing: 12
 Column {
@@ -436,15 +450,23 @@ Column {
     }
     SettingsButton {
         objectName: "rawApplyFolderButton"
+        visible: !root.rockchipRaw
         width: parent.width
         text: qsTr("Apply to folder")
         onClicked: { root.finishEditing(); const error = root.controller.applyToFolder(); if (error) root.showNotice(error, true) }
     }
     SettingsButton {
         objectName: "rawSaveFolderPresetButton"
+        visible: !root.rockchipRaw
         width: parent.width
         text: qsTr("Save preset & apply to folder…")
         onClicked: root.beginSavePreset(true)
+    }
+    SettingsButton {
+        visible: root.rockchipRaw
+        width: parent.width
+        text: qsTr("Reset development")
+        onClicked: root.controller.resetRockchipProcessing()
     }
 }
             }

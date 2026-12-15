@@ -25,6 +25,8 @@ class RawParametersController final : public QObject {
     Q_PROPERTY(QString selectedPreset READ selectedPreset NOTIFY stateChanged)
     Q_PROPERTY(bool yuvFormat READ yuvFormat NOTIFY stateChanged)
     Q_PROPERTY(bool raw16Format READ raw16Format NOTIFY stateChanged)
+    Q_PROPERTY(bool rockchipRaw READ rockchipRaw NOTIFY stateChanged)
+    Q_PROPERTY(bool layoutAvailable READ layoutAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool endianControlsVisible READ endianControlsVisible NOTIFY stateChanged)
     Q_PROPERTY(QString suggestedPresetName READ suggestedPresetName NOTIFY stateChanged)
 
@@ -38,12 +40,15 @@ class RawParametersController final : public QObject {
     [[nodiscard]] QString selectedPreset() const { return selectedPreset_; }
     [[nodiscard]] bool yuvFormat() const;
     [[nodiscard]] bool raw16Format() const;
+    [[nodiscard]] bool rockchipRaw() const;
+    [[nodiscard]] bool layoutAvailable() const { return layoutAvailable_; }
     [[nodiscard]] bool endianControlsVisible() const;
     [[nodiscard]] QString suggestedPresetName() const;
 
     Q_INVOKABLE void loadPath(const QString& path);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void finishPendingChanges();
+    Q_INVOKABLE void resetRockchipProcessing();
     Q_INVOKABLE void setValue(const QString& key, const QVariant& value);
     Q_INVOKABLE void setListValue(const QString& key, int index, const QVariant& value);
     Q_INVOKABLE void selectPreset(const QString& name);
@@ -65,6 +70,7 @@ class RawParametersController final : public QObject {
     ImageLoader* loader_ = nullptr;
     QTimer* changeTimer_ = nullptr;
     QString path_;
+    bool layoutAvailable_ = false;
     RawImageParameters baseParameters_;
     QVariantMap values_;
     QStringList presetNames_;

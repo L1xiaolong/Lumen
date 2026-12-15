@@ -8,6 +8,7 @@
 #include "core/format_utils.h"
 #include "core/raw_plane_access.h"
 #include "io/image_loader.h"
+#include "io/raw_image_decoder.h"
 #include "io/raw_preset_store.h"
 #include "io/image_transformer.h"
 #include "platform/platform_services.h"
@@ -75,6 +76,11 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
 
 CompareController::CompareController(ImageLoader* loader, QObject* parent)
     : QObject(parent), loader_(loader) {
+    if (loader_) {
+        connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
+            if (RawImageDecoder::isRockchipRaw(path)) reloadImage(path);
+        });
+    }
     automaticFullLoadTimer_.setSingleShot(true);
     automaticFullLoadTimer_.setInterval(250);
     connect(&automaticFullLoadTimer_, &QTimer::timeout, this,

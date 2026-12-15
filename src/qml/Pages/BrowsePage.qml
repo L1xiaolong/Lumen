@@ -1273,16 +1273,6 @@ Rectangle {
 
                         property url previewUrl: thumbnailUrl
 
-                        Drag.dragType: Drag.Automatic
-                        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
-                        Drag.onDragStarted: root.controller.setDraggingFiles(true)
-                        Drag.onDragFinished: root.controller.setDraggingFiles(false)
-                        Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
-                        Drag.imageSource: galleryDragHandler.active && galleryDelegate.thumbnailDemand
-                                          ? galleryDelegate.thumbnailUrl : ""
-                        Drag.hotSpot.x: galleryDelegate.width / 2
-                        Drag.hotSpot.y: Math.min(galleryDelegate.height / 2, 40)
-
                         onTechnicalLabelChanged: {
                             if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
                                 galleryWorkspace.currentPreviewTechnicalLabel = technicalLabel;
@@ -1472,9 +1462,12 @@ Rectangle {
                                 acceptedButtons: Qt.LeftButton
                                 target: null
                                 onActiveChanged: {
-                                    if (active && !galleryDelegate.isSelected)
+                                    if (!active) return
+                                    if (!galleryDelegate.isSelected)
                                         root.controller.selectPath(galleryDelegate.path);
-                                    galleryDelegate.Drag.active = active && root.controller.selectedPaths.includes(galleryDelegate.path)
+                                    const edge = galleryDelegate.thumbnailDemand && !galleryDelegate.isDirectory ? 256 : 0
+                                    root.controller.startFileDrag(galleryDelegate.path, Qt.size(edge, edge),
+                                        Qt.point(galleryDelegate.width / 2, Math.min(galleryDelegate.height / 2, 40)))
                                 }
                             }
                         }

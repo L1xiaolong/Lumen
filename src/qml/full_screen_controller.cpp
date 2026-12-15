@@ -7,6 +7,7 @@
 #include "io/image_exporter.h"
 #include "io/image_loader.h"
 #include "io/raw_preset_store.h"
+#include "io/raw_image_decoder.h"
 #include "io/single_file_rename.h"
 #include "platform/platform_services.h"
 #include "platform/image_export_picker.h"
@@ -34,7 +35,9 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
     fullLoadTimer_.setSingleShot(true);
     fullLoadTimer_.setInterval(250);
     connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
-        if (rawFile() && QFileInfo(currentPath()).absoluteFilePath() == path) reload();
+        if (!rawFile() || QFileInfo(currentPath()).absoluteFilePath() != path) return;
+        if (RawImageDecoder::isRockchipRaw(path)) loadFlatFrame(frameIndex_);
+        else reload();
     });
     connect(&fullLoadTimer_, &QTimer::timeout, this, [this] {
         if (!frame_ || fullRequested_ || currentPath().isEmpty()) {
@@ -57,7 +60,9 @@ QString FullScreenController::currentPath() const {
 
 QString FullScreenController::fileName() const { return QFileInfo(currentPath()).fileName(); }
 
-bool FullScreenController::rawFile() const { return RawPresetStore::isHeaderlessImage(currentPath()); }
+bool FullScreenController::rawFile() const {
+    return RawPresetStore::isHeaderlessImage(currentPath()) || RawImageDecoder::isRockchipRaw(currentPath());
+}
 
 QString FullScreenController::fileType() const {
     const QString suffix = QFileInfo(currentPath()).suffix().toUpper();
@@ -221,12 +226,15 @@ void FullScreenController::discoverSequence(const ImageFrame& frame) {
     frameFileFormat_ = frame.frameFileFormat;
     frameCount_ = frame.frameCount;
     frameIndex_ = frame.frameIndex;
-    if (rawFile()) rawFrameParameters_ = frame.rawParameters;
+    if (RawPresetStore::isHeaderlessImage(currentPath())) rawFrameParameters_ = frame.rawParameters;
 }
 
 void FullScreenController::showFrame(int index) {
     if (index < 0 || index >= frameCount_ || index == frameIndex()) return;
+    loadFlatFrame(index);
+}
 
+void FullScreenController::loadFlatFrame(std::optional<int> index) {
     cancelImageRequests();
     const quint64 generation = ++generation_;
     frameIndex_ = index;
@@ -271,7 +279,9 @@ QString FullScreenController::startFrameExport(const QString& path, const QUrl& 
     exportCancel_ = cancelFlag;
     const QPointer<FullScreenController> self(this);
     auto* app = QCoreApplication::instance();
-    QThreadPool::globalInstance()->start([self, app, source = ImageExportSource{path, rawFrameParameters_},
+    const auto processing = RawImageDecoder::isRockchipRaw(path) ? loader_->rawParametersOverride(path)
+                                                                : rawFrameParameters_;
+    QThreadPool::globalInstance()->start([self, app, source = ImageExportSource{path, processing},
                                          count = frameCount_, folder = destination.toLocalFile(), format, cancelFlag] {
         auto result = splitImageFrames(source, count, folder, format, [self, app](qsizetype completed) {
             QMetaObject::invokeMethod(app, [self, completed] {

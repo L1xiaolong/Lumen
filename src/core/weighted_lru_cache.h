@@ -121,6 +121,10 @@ template <typename T> class WeightedLruCache final {
     [[nodiscard]] qsizetype size() const { return entries_.size(); }
     [[nodiscard]] qsizetype maximumCost() const { return maximumCost_; }
     [[nodiscard]] bool contains(const QString& key) const { return entries_.contains(key); }
+    [[nodiscard]] std::shared_ptr<const T> peek(const QString& key) const {
+        const auto it = entries_.constFind(key);
+        return it == entries_.cend() ? nullptr : it->value;
+    }
 
   private:
     struct Entry {

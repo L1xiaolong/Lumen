@@ -626,22 +626,15 @@ Rectangle {
                         height: 28
                         radius: 7
                         readonly property bool selected: root.controller.selectedPaths.includes(modelData.path)
-                        Drag.dragType: Drag.Automatic
-                        Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
-                        Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
-                        Drag.onDragStarted: root.controller.setDraggingFiles(true)
-                        Drag.onDragFinished: root.controller.setDraggingFiles(false)
-                        Drag.hotSpot.x: width / 2
-                        Drag.hotSpot.y: height / 2
-
                         DragHandler {
                             target: null
                             enabled: root.contentInteractionEnabled
                             acceptedButtons: Qt.LeftButton
                             onActiveChanged: {
-                                if (active && !subChip.selected)
+                                if (!active) return
+                                if (!subChip.selected)
                                     root.workspaceController.selectPath(root.paneIndex, subChip.modelData.path, false, false)
-                                subChip.Drag.active = active
+                                root.controller.startFileDrag(subChip.modelData.path, Qt.size(0, 0), Qt.point(0, 0))
                             }
                         }
                         color: selected || subDrop.hovering ? Theme.accentSurface

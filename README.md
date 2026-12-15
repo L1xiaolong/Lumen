@@ -78,6 +78,7 @@
 | 多帧序列 | GIF、APNG（`.apng`）、MPO（`.mpo`）及多帧无头 RAW / YUV；支持全屏逐帧浏览与逐帧保存 |
 | 相机 RAW | DNG、Canon CR2 / CR3（含 C-RAW）/ CRW、Nikon NEF / NRW、Sony ARW / SR2 / SRF、Fujifilm RAF、Panasonic RW2、Olympus ORF、Pentax PEF、Samsung SRW、Sigma X3F、Leica RWL（基于 LibRaw） |
 | HDR / 新一代格式 | JPEG XL（`.jxl`，动图显示首帧）、OpenEXR（`.exr`，读取首个可读平面 RGB 或亮度图像，线性色彩自动转换至当前显示色彩空间，直方图基于原始浮点像素计算）。两者均为只读 |
+| Rockchip RKRAW | 支持分块式 RK-RAW V2（`.rkraw`），自动读取 Bayer 布局，可调整显影参数，支持线性帧及 HDR 各曝光帧浏览、旋转与缩放 |
 | 无头 RAW / YUV | Bayer RAW10 / RAW12 / RAW16，YUV NV12 / NV21 / I420 / P010；支持按文件名、文件大小和已保存预设自动匹配解码参数，并支持随时手动调整 |
 | 360° 全景 | 带 GPano 标记的等距柱状 JPEG，支持最高 32K 宽单扫描图像分块浏览 |
 

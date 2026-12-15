@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QDrag>
 #include <QImage>
 #include <QMimeData>
 #include <QQmlComponent>
@@ -20,6 +21,48 @@
 #include <QtTest/QTest>
 
 namespace mvpview {
+namespace {
+
+int testFileDrag(BrowseController& pane, const QString& path) {
+    const QList<QUrl> expected{QUrl::fromLocalFile(path)};
+    pane.selectPath(path);
+    QWindow window;
+    window.resize(200, 120);
+    window.show();
+    if (!QTest::qWaitForWindowExposed(&window)) return 1;
+    const QPoint point(40, 40);
+    QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, point);
+
+    // The file delegate can disappear before the native drag starts.
+    auto* delegate = new QQuickItem;
+    QMetaObject::invokeMethod(delegate, [&] {
+        pane.startFileDrag(path, {}, {});
+    }, Qt::DirectConnection);
+    delete delegate;
+
+    bool checked = false;
+    bool sourceIsStable = false;
+    QMetaObject::invokeMethod(&window, [&] {
+        auto* app = QCoreApplication::instance();
+        const auto* drag = app->findChild<QDrag*>(Qt::FindDirectChildrenOnly);
+        sourceIsStable = drag && drag->source() == app && drag->mimeData() &&
+                         drag->mimeData()->urls() == expected;
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, point);
+        checked = true;
+    }, Qt::QueuedConnection);
+
+    if (!QTest::qWaitFor([&] { return checked; }) || !sourceIsStable) {
+        qCritical("File drag did not retain an application-owned source and its URL data");
+        return 1;
+    }
+    if (pane.isInternalFileDrag(expected)) {
+        qCritical("File drag did not clear its internal selection after finishing");
+        return 1;
+    }
+    return 0;
+}
+
+} // namespace
 
 int testWorkspaceFiles(BrowseWorkspaceController& workspace) {
     const auto failed = [](int line) {
@@ -36,6 +79,10 @@ int testWorkspaceFiles(BrowseWorkspaceController& workspace) {
     const QList<QUrl> urls{QUrl::fromLocalFile(source)};
     QImage image(4, 4, QImage::Format_RGB32);
     image.fill(Qt::blue);
+    if (qEnvironmentVariable("LUMEN_WORKSPACE_TEST_MODE") == QStringLiteral("file_drag")) {
+        if (!image.save(source)) return failed(__LINE__);
+        return testFileDrag(*pane, source);
+    }
     if (!image.save(source) || pane->createFolderIn({}, "invalid").isEmpty())
         return failed(__LINE__);
     if (!pane->createFolderIn(root.path(), "New folder").isEmpty() ||

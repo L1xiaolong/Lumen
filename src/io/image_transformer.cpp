@@ -3,6 +3,7 @@
 #include "io/jxl_exr_decoder.h"
 #include "io/metadata_writer.h"
 #include "io/qt_image_decoder.h"
+#include "io/raw_image_decoder.h"
 #include "io/raw_preset_store.h"
 
 #include <QCoreApplication>
@@ -407,6 +408,48 @@ QByteArray packFrame(const RawPlanes& planes, const RawImageParameters& paramete
     return frame;
 }
 
+std::vector<quint16> resizeBayer(const std::vector<quint16>& mosaic, const QSize& source,
+                                 const QSize& target, int maximum) {
+    std::vector<quint16> result(static_cast<std::size_t>(target.width()) *
+                                static_cast<std::size_t>(target.height()));
+    // Interpolate each of the four CFA sites independently to preserve the Bayer mosaic.
+    for (int row = 0; row < 2; ++row) {
+        for (int column = 0; column < 2; ++column) {
+            const int sw = (source.width() + 1 - column) / 2;
+            const int sh = (source.height() + 1 - row) / 2;
+            const int tw = (target.width() + 1 - column) / 2;
+            const int th = (target.height() + 1 - row) / 2;
+            std::vector<quint16> site(static_cast<std::size_t>(sw) * static_cast<std::size_t>(sh));
+            for (int y = 0; y < sh; ++y)
+                for (int x = 0; x < sw; ++x)
+                    site[planeIndex(x, y, sw)] =
+                        mosaic[planeIndex(x * 2 + column, y * 2 + row, source.width())];
+            const auto scaled = resizePlane(site, sw, sh, tw, th, maximum);
+            for (int y = 0; y < th; ++y)
+                for (int x = 0; x < tw; ++x)
+                    result[planeIndex(x * 2 + column, y * 2 + row, target.width())] =
+                        scaled[planeIndex(x, y, tw)];
+        }
+    }
+    return result;
+}
+
+QString transformRockchipRaw(const QString& path, std::optional<QSize> size,
+                             std::optional<QuarterTurn> turn) {
+    return RawImageDecoder::rewriteRockchipRaw(path, size,
+        [turn](const QByteArray& bytes, const RawImageParameters& source, RawImageParameters& target) {
+            RawPlanes planes = unpackFrame(bytes, source);
+            if (turn) {
+                planes.first = rotatePlane(planes.first, source.size.width(), source.size.height(), *turn);
+                target.bayerPattern = rotatedBayerPattern(source.bayerPattern, source.bayerSampling,
+                                                         source.size.width(), source.size.height(), *turn);
+            } else {
+                planes.first = resizeBayer(planes.first, source.size, target.size, source.maximumSampleValue());
+            }
+            return packFrame(planes, target);
+        });
+}
+
 // Bound copying independently of file length, including RAW headers/trailers.
 QString copyBytes(QIODevice& source, QIODevice& destination, qint64 remaining) {
     while (remaining > 0) {
@@ -538,7 +581,8 @@ QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,
         return QCoreApplication::translate("FileOperations", "This image format is read-only.");
     const bool createdBackup = !canRestore(path);
     if (const QString error = ensureBackup(path); !error.isEmpty()) return error;
-    if (raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
+    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
+    if (!rockchip && raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
         QString backupError;
         if (!RawPresetStore::saveSidecar(backupPath(path), *raw, &backupError)) {
             if (createdBackup) {
@@ -549,7 +593,9 @@ QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,
         }
     }
     QString error;
-    if (raw) {
+    if (rockchip) {
+        error = transformRockchipRaw(path, {}, direction);
+    } else if (raw) {
         error = transformRaw(path, *raw, {raw->size.height(), raw->size.width()}, direction);
     } else {
         QImage image;
@@ -572,12 +618,13 @@ QString ImageTransformer::resize(const QString& path, const QSize& size,
                                  const std::optional<RawImageParameters>& raw) {
     if (!supportsEditing(path))
         return QCoreApplication::translate("FileOperations", "This image format is read-only.");
-    if (!size.isValid()) return QCoreApplication::translate("FileOperations", "Width and height must be greater than zero.");
+    if (size.isEmpty()) return QCoreApplication::translate("FileOperations", "Width and height must be greater than zero.");
     if (static_cast<qint64>(size.width()) * size.height() > 250'000'000)
         return QCoreApplication::translate("FileOperations", "The requested image exceeds the 250-megapixel safety limit.");
     const bool createdBackup = !canRestore(path);
     if (const QString error = ensureBackup(path); !error.isEmpty()) return error;
-    if (raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
+    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
+    if (!rockchip && raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
         QString backupError;
         if (!RawPresetStore::saveSidecar(backupPath(path), *raw, &backupError)) {
             if (createdBackup) {
@@ -587,8 +634,8 @@ QString ImageTransformer::resize(const QString& path, const QSize& size,
             return backupError;
         }
     }
-    if (raw) {
-        const QString error = transformRaw(path, *raw, size, {});
+    if (rockchip || raw) {
+        const QString error = rockchip ? transformRockchipRaw(path, size, {}) : transformRaw(path, *raw, size, {});
         if (!error.isEmpty() && createdBackup) {
             QFile::remove(backupPath(path));
             QFile::remove(backupManifestPath(path));

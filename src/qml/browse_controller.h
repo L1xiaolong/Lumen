@@ -50,7 +50,6 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QStringList recentFolders READ recentFolders NOTIFY recentFoldersChanged)
     Q_PROPERTY(QStringList recentLocations READ recentLocations NOTIFY recentLocationsChanged)
     Q_PROPERTY(QStringList selectedPaths READ selectedPaths NOTIFY selectionChanged)
-    Q_PROPERTY(QString selectedUriList READ selectedUriList NOTIFY selectionChanged)
     Q_PROPERTY(int selectionCount READ selectionCount NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap transferState READ transferState NOTIFY transferStateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusTextChanged)
@@ -95,7 +94,6 @@ class BrowseController final : public QObject {
     [[nodiscard]] QStringList recentFolders() const { return recentFolders_; }
     [[nodiscard]] QStringList recentLocations() const { return recentLocations_; }
     [[nodiscard]] QStringList selectedPaths() const { return selectedPaths_; }
-    [[nodiscard]] QString selectedUriList() const;
     [[nodiscard]] int selectionCount() const { return static_cast<int>(selectedPaths_.size()); }
     [[nodiscard]] QString statusText() const { return statusText_; }
     [[nodiscard]] QString selectionStatusText() const;
@@ -195,7 +193,8 @@ class BrowseController final : public QObject {
     Q_INVOKABLE QString renameFolder(const QString& path, const QString& name);
     Q_INVOKABLE QString trashFolder(const QString& path);
     Q_INVOKABLE void copyFolderPath(const QString& path);
-    Q_INVOKABLE void setDraggingFiles(bool dragging);
+    Q_INVOKABLE void startFileDrag(const QString& path, const QSize& previewSize, const QPoint& hotSpot);
+    void setDraggingFiles(bool dragging);
     Q_INVOKABLE bool isInternalFileDrag(const QList<QUrl>& urls) const;
     Q_INVOKABLE bool isAvailableFolder(const QString& path) const;
     Q_INVOKABLE bool copyModifierPressed() const;
@@ -378,7 +377,6 @@ class BrowseController final : public QObject {
     QString galleryPath_;
     QString selectionAnchorPath_;
     QString galleryInfoText_;
-    QStringList draggingPaths_;
     QVariantMap transferState_;
     std::shared_ptr<std::atomic_bool> transferCancel_;
     quint64 waitingTransfer_ = 0;
