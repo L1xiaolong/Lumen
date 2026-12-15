@@ -20,10 +20,21 @@ struct OpenedImage {
     Exiv2::Image::UniquePtr image;
 };
 
-OpenedImage openSource(const QString& path) {
-    const QByteArray nativePath = QFile::encodeName(path);
 #if defined(Q_OS_WIN)
-    if (QFile::decodeName(nativePath) != path) {
+bool isAsciiPath(const QString& path) {
+    for (const QChar ch : path) {
+        if (ch.unicode() >= 0x80) return false;
+    }
+    return true;
+}
+#endif
+
+OpenedImage openSource(const QString& path) {
+#if defined(Q_OS_WIN)
+    // Qt 6's QFile::encodeName() returns UTF-8, while Exiv2's narrow FileIo on Windows opens
+    // files with CRT fopen() using the active ANSI code page. Open non-ASCII paths via QFile
+    // (UTF-16 Win32 APIs) so image transforms work on any Windows code page.
+    if (!isAsciiPath(path)) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             throw std::runtime_error("could not open source image metadata");
@@ -35,7 +46,7 @@ OpenedImage openSource(const QString& path) {
         return {std::move(bytes), std::move(image)};
     }
 #endif
-    return {{}, Exiv2::ImageFactory::open(nativePath.toStdString())};
+    return {{}, Exiv2::ImageFactory::open(QFile::encodeName(path).toStdString())};
 }
 
 void updateDimensions(Exiv2::ExifData& exif, Exiv2::XmpData& xmp, const QSize& size) {

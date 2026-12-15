@@ -433,15 +433,20 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     metadata.metadataReaderName = QStringLiteral("Exiv2");
     metadata.metadataReaderVersion = version();
     try {
-        // Exiv2 0.28 accepts a narrow file name. QFile supplies the native
-        // encoding on Windows and the file-system encoding on macOS.
-        const QByteArray nativePath = QFile::encodeName(path);
         Exiv2::Image::UniquePtr image;
 #if defined(Q_OS_WIN)
         QByteArray encodedImage;
-        if (QFile::decodeName(nativePath) != path) {
-            // Some names cannot be represented in the active Windows code page.
-            // Let Qt open the Unicode path and let Exiv2 parse its memory input.
+        bool asciiPath = true;
+        for (const QChar ch : path) {
+            if (ch.unicode() >= 0x80) {
+                asciiPath = false;
+                break;
+            }
+        }
+        if (!asciiPath) {
+            // Qt 6's QFile::encodeName() returns UTF-8, while Exiv2's narrow FileIo on Windows
+            // uses CRT fopen() with the active ANSI code page. Let Qt open non-ASCII paths via
+            // UTF-16 Win32 APIs and let Exiv2 parse the memory buffer.
             QFile source(path);
             if (!source.open(QIODevice::ReadOnly)) {
                 throw std::runtime_error("could not open image for metadata");
@@ -453,7 +458,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
         } else
 #endif
         {
-            image = Exiv2::ImageFactory::open(nativePath.toStdString());
+            image = Exiv2::ImageFactory::open(QFile::encodeName(path).toStdString());
         }
         if (!image) {
             throw std::runtime_error("unsupported metadata container");

@@ -124,6 +124,27 @@ function Find-MakeNsis {
     throw "NSIS was not found. For MSYS2/UCRT64, run 'pacman -S mingw-w64-ucrt-x86_64-nsis'; otherwise install NSIS 3.x and add makensis.exe to PATH."
 }
 
+function Ensure-MediumExecutableIntegrity {
+    param([Parameter(Mandatory = $true)][string[]]$Paths)
+
+    $icacls = Join-Path $env:SystemRoot "System32\icacls.exe"
+    if (-not (Test-Path -LiteralPath $icacls)) { return }
+    foreach ($path in $Paths) {
+        if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) { continue }
+        $aclText = (& $icacls $path 2>$null | Out-String)
+        if ($aclText -notmatch "Low Mandatory Level|S-1-16-4096") { continue }
+        & $icacls $path /setintegritylevel M 2>$null | Out-Null
+        $afterText = (& $icacls $path 2>$null | Out-String)
+        if ($afterText -match "Low Mandatory Level|S-1-16-4096") {
+            Write-Warning (
+                "$path inherited Low Mandatory Level from a parent directory. " +
+                "Windows will launch it at Low Integrity Level (blocking writes outside this workspace). " +
+                "Run 'icacls `"$path`" /setintegritylevel M' from an Administrator PowerShell window, or copy it to a normal folder outside the workspace before testing."
+            )
+        }
+    }
+}
+
 function New-WindowsInstaller {
     param(
         [Parameter(Mandatory = $true)][string]$StageDir,
@@ -148,6 +169,7 @@ function New-WindowsInstaller {
     $hash = (Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host "SHA-256: $hash"
     Write-Host "Windows installer: $installerPath"
+    Ensure-MediumExecutableIntegrity -Paths @($installerPath)
 }
 
 function Publish-WindowsPackage {
@@ -255,6 +277,10 @@ Translations=translations
         Remove-Item -LiteralPath $distDir -Recurse -Force
     }
     Copy-Item -LiteralPath $stageDir -Destination $distDir -Recurse
+    Ensure-MediumExecutableIntegrity -Paths @(
+        (Join-Path $distDir "Lumen.exe"),
+        (Join-Path $distDir "mvpview_crash_handler.exe")
+    )
 
     $versionMatch = Select-String -LiteralPath (Join-Path $ScriptDir "CMakeLists.txt") `
         -Pattern "project\(Lumen VERSION ([0-9.]+)" | Select-Object -First 1
@@ -344,6 +370,10 @@ if ($Toolchain -eq "msys2") {
     if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
 
     $executable = Find-ApplicationExecutable -Root $BuildDir
+    Ensure-MediumExecutableIntegrity -Paths @(
+        $executable,
+        (Join-Path (Split-Path -Parent $executable) "mvpview_crash_handler.exe")
+    )
     if ($Package) {
         Publish-WindowsPackage -Executable $executable -QtBin $qtBin -MsysPrefix $Msys2Ucrt64
     } else {
@@ -365,6 +395,10 @@ if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed with exit code $LAS
 cmake --build --preset $Preset --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }
 $executable = Find-ApplicationExecutable -Root $BuildDir
+Ensure-MediumExecutableIntegrity -Paths @(
+    $executable,
+    (Join-Path (Split-Path -Parent $executable) "mvpview_crash_handler.exe")
+)
 if ($Package) {
     $deployCommand = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
     $qtBin = if ($null -ne $deployCommand) { Split-Path -Parent $deployCommand.Source } else { "" }
