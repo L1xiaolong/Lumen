@@ -18,7 +18,9 @@ class SyncGroup final {
                                               const ViewState& target) const;
     [[nodiscard]] ViewState relativelySynchronizedState(const ViewState& previousSource,
                                                         const ViewState& source,
-                                                        const ViewState& target) const;
+                                                        const QSize& sourceImageSize,
+                                                        const ViewState& target,
+                                                        const QSize& targetImageSize) const;
 
   private:
     bool syncZoom_ = true;
