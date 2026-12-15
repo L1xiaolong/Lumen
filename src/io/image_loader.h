@@ -83,6 +83,7 @@ class ImageLoader final : public QObject {
     [[nodiscard]] std::optional<RawImageParameters> rawParametersOverride(const QString& path) const;
     // Non-blocking scheduling hint from the last worker snapshot, not a freshness guarantee.
     [[nodiscard]] bool isCached(DecodeRequest request) const;
+    [[nodiscard]] ImageFramePtr cachedFrame(DecodeRequest request) const;
     [[nodiscard]] qsizetype cachedBytes() const;
     [[nodiscard]] qsizetype residentPixelBytes() const;
     [[nodiscard]] qsizetype nominalGpuPixelBytes() const;

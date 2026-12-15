@@ -6,6 +6,7 @@
 #include "diagnostics/diagnostics.h"
 #include "core/nominal_gpu_bytes.h"
 #include "io/metadata_reader.h"
+#include "io/raw_image_decoder.h"
 #include "io/raw_preset_store.h"
 #include "io/thumbnail_disk_cache.h"
 
@@ -290,7 +291,9 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
         callback(requestId, {{}, QCoreApplication::translate("RawParameters", "Set image parameters"), true});
         return {};
     }
-    if (!request.rawParameters && decoder_->executionMode(request.path) == DecodeExecutionMode::Parallel)
+    const bool rockchip = RawImageDecoder::isRockchipRaw(request.path);
+    if (!request.rawParameters && !rockchip &&
+        decoder_->executionMode(request.path) == DecodeExecutionMode::Parallel)
         request.requireDisplayImage = false; // Encoded images already contain their full CPU image.
     const QString keyPrefix = cacheKeyPrefix(request, sourceInfo.absolutePath, sourceInfo.size, sourceInfo.modifiedMs);
     const QString decoderIdentity = decoder_->cacheIdentity();
@@ -454,7 +457,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
         [self, decoder, diskCache, request = std::move(request), key, keyPrefix, decoderIdentity, generation,
          activeConsumers, pendingWrites, resultBufferBudget, decodeWorkingBudget, workingPriority, residentAccounting,
          obsoletePreviewPrefixes, coveringPreviewPrefixes, coveringFullPrefix, serialized,
-         headerlessKey, presetRevision,
+         headerlessKey, presetRevision, rockchip,
          thumbnailSource = std::move(thumbnailSource)]() mutable {
             std::shared_ptr<ResultBufferBudget::Reservation> workingReservation;
             qint64 workingWaitMs = 0;
@@ -630,7 +633,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                 self,
                 [self, completion = [self, resultReservation, result = std::move(result), key, keyPrefix, decoderIdentity, purpose = request.purpose,
                  obsoletePreviewPrefixes, coveringPreviewPrefixes, coveringFullPrefix,
-                 headerlessKey, presetRevision,
+                 headerlessKey, presetRevision, rockchip,
                  sourcePath = request.path, generation, activeConsumers, diskHit, metadataOnly = bool(request.metadataSource),
                  elapsedMs = decodeElapsedMs]() {
                     if (!self) {
@@ -648,7 +651,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                     if (currentGeneration == self->inFlight_.cend() || currentGeneration->generation != generation) return;
                     if (result.frame && activeConsumers->load(std::memory_order_relaxed) > 0) {
                         QString frameKey = key;
-                        if (result.frame->rawParameters && !RawPresetStore::isHeaderlessImage(sourcePath) &&
+                        if (result.frame->rawParameters && !rockchip && !RawPresetStore::isHeaderlessImage(sourcePath) &&
                             self->adoptRawParameters(sourcePath, *result.frame->rawParameters)) {
                             // Subsequent requests include the discovered defaults. Store once
                             // under that identity, retaining the original file-version prefix.
@@ -1050,9 +1053,13 @@ std::optional<RawImageParameters> ImageLoader::rawParametersOverride(const QStri
 }
 
 bool ImageLoader::isCached(DecodeRequest request) const {
+    return bool(cachedFrame(std::move(request)));
+}
+
+ImageFramePtr ImageLoader::cachedFrame(DecodeRequest request) const {
     Q_ASSERT(thread() == QThread::currentThread());
     const auto snapshot = fileSnapshots_.constFind(request.path);
-    if (snapshot == fileSnapshots_.cend() || !snapshot->browsable) return false;
+    if (snapshot == fileSnapshots_.cend() || !snapshot->browsable) return {};
     const auto keyFor = [&](const DecodeRequest& candidate) {
         return cacheKeyPrefix(candidate, snapshot->absolutePath, snapshot->size, snapshot->modifiedMs) +
             QLatin1Char('|') + (candidate.rawParameters ? candidate.rawParameters->cacheKey() : QStringLiteral("encoded")) +
@@ -1060,22 +1067,23 @@ bool ImageLoader::isCached(DecodeRequest request) const {
     };
     if (!request.rawParameters) request.rawParameters = rawParameters(request.path);
     if (!request.rawParameters) request.rawParameters = snapshot->inferredRawParameters;
-    if (!request.rawParameters && decoder_->executionMode(request.path) == DecodeExecutionMode::Parallel)
+    if (!request.rawParameters && !RawImageDecoder::isRockchipRaw(request.path) &&
+        decoder_->executionMode(request.path) == DecodeExecutionMode::Parallel)
         request.requireDisplayImage = false;
     if (request.purpose == DecodePurpose::Preview) {
         DecodeRequest candidate = request;
         candidate.purpose = DecodePurpose::Full;
         candidate.maximumSize = {};
-        if (fullCache_.contains(keyFor(candidate))) return true;
+        if (auto frame = fullCache_.peek(keyFor(candidate))) return frame;
         const int edge = std::max(request.maximumSize.width(), request.maximumSize.height());
         for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
             if (bucket < edge) continue;
             candidate = request;
             candidate.maximumSize = QSize(bucket, bucket);
-            if (previewCache_.contains(keyFor(candidate))) return true;
+            if (auto frame = previewCache_.peek(keyFor(candidate))) return frame;
         }
     }
-    return cacheFor(request.purpose).contains(keyFor(request));
+    return cacheFor(request.purpose).peek(keyFor(request));
 }
 
 qsizetype ImageLoader::cachedBytes() const {

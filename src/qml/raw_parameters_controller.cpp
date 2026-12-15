@@ -1,10 +1,12 @@
 #include "qml/raw_parameters_controller.h"
 
 #include "io/image_loader.h"
+#include "io/raw_image_decoder.h"
 #include "io/raw_preset_store.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QSet>
 #include <QTimer>
 
 #include <algorithm>
@@ -72,6 +74,8 @@ bool RawParametersController::raw16Format() const {
     return parameters().format == RawPixelFormat::Raw16;
 }
 
+bool RawParametersController::rockchipRaw() const { return RawImageDecoder::isRockchipRaw(path_); }
+
 bool RawParametersController::endianControlsVisible() const {
     const RawPixelFormat format = parameters().format;
     return format == RawPixelFormat::P010 || format == RawPixelFormat::Raw16;
@@ -88,6 +92,17 @@ void RawParametersController::loadPath(const QString& requestedPath) {
     finishPendingChanges();
     if (requestedPath.isEmpty()) { clear(); return; }
     path_ = QFileInfo(requestedPath).absoluteFilePath();
+    if (rockchipRaw()) {
+        auto layout = RawImageDecoder::rockchipParameters(path_);
+        layoutAvailable_ = layout.has_value();
+        if (layout) {
+            if (const auto processing = loader_->rawParametersOverride(path_))
+                RawImageDecoder::applyRockchipProcessing(*layout, *processing);
+        }
+        setParameters(layout.value_or(RawImageParameters{}));
+        return;
+    }
+    layoutAvailable_ = true;
     std::optional<RawImageParameters> value = loader_->rawParameters(path_);
     if (!value) value = RawPresetStore::resolveForFile(QFileInfo(path_));
     if (!value) value = RawPresetStore::loadForFile(path_);
@@ -104,6 +119,7 @@ void RawParametersController::finishPendingChanges() {
 void RawParametersController::clear() {
     finishPendingChanges();
     path_.clear();
+    layoutAvailable_ = false;
     values_.clear();
     selectedPreset_.clear();
     emit stateChanged();
@@ -111,10 +127,24 @@ void RawParametersController::clear() {
 
 void RawParametersController::setValue(const QString& key, const QVariant& value) {
     if (path_.isEmpty() || !values_.contains(key) || values_.value(key) == value) return;
+    if (rockchipRaw()) {
+        static const QSet<QString> processingKeys{
+            QStringLiteral("blackLevel"), QStringLiteral("whiteLevel"), QStringLiteral("demosaic"),
+            QStringLiteral("colorRendering"), QStringLiteral("whiteBalance"),
+            QStringLiteral("colorMatrix"), QStringLiteral("displayGamma")};
+        if (!layoutAvailable_ || !processingKeys.contains(key)) return;
+    }
     values_.insert(key, value);
     selectedPreset_.clear();
     emit stateChanged();
     changeTimer_->start();
+}
+
+void RawParametersController::resetRockchipProcessing() {
+    if (!rockchipRaw()) return;
+    changeTimer_->stop();
+    loader_->setRawParameters(path_, std::nullopt);
+    loadPath(path_);
 }
 
 void RawParametersController::setListValue(const QString& key, int index,
@@ -176,6 +206,7 @@ QString RawParametersController::deleteSelectedPreset() {
 QString RawParametersController::applyToFolder() {
     finishPendingChanges();
     if (path_.isEmpty()) return tr("No RAW/YUV file is selected.");
+    if (rockchipRaw()) return tr("RKRAW development settings apply to the current image only.");
     RawImageParameters value = parameters();
     value.frameIndex = 0;
     if (availableFrameCount(QFileInfo(path_).size(), value) <= 0)
@@ -252,7 +283,16 @@ void RawParametersController::refreshPresets() { presetNames_ = RawPresetStore::
 void RawParametersController::applyEditedParameters() {
     if (path_.isEmpty()) return;
     RawImageParameters value = parameters();
-    if (availableFrameCount(QFileInfo(path_).size(), value) <= 0) {
+    if (rockchipRaw()) {
+        const int maximum = value.maximumSampleValue();
+        if (!layoutAvailable_ || value.blackLevel < 0 || value.blackLevel >= maximum ||
+            value.whiteLevel < 0 || (value.whiteLevel > 0 &&
+                (value.whiteLevel <= value.blackLevel || value.whiteLevel > maximum)) ||
+            !value.hasValidDisplayTransform()) {
+            emit notificationRequested(tr("Check the RKRAW black level, white level, and color settings."), true);
+            return;
+        }
+    } else if (availableFrameCount(QFileInfo(path_).size(), value) <= 0) {
         emit notificationRequested(
             tr("RAW/YUV parameters do not describe one complete frame"), true);
         return;

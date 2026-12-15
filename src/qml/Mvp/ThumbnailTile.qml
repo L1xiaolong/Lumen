@@ -54,7 +54,7 @@ Item {
     readonly property string normalizedFileType: fileType.toUpperCase()
     readonly property bool isYuvFormat: normalizedFileType === "YUV"
     readonly property bool isRawFormat:
-        normalizedFileType === "RAW" || normalizedFileType === "DNG" ||
+        normalizedFileType === "RAW" || normalizedFileType === "RKRAW" || normalizedFileType === "DNG" ||
         normalizedFileType === "CR2" || normalizedFileType === "CR3" ||
         normalizedFileType === "NEF" || normalizedFileType === "NRW" ||
         normalizedFileType === "ARW" || normalizedFileType === "SR2" ||
@@ -142,15 +142,6 @@ Item {
             }
         }
     }
-
-    Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
-    Drag.onDragStarted: root.controller.setDraggingFiles(true)
-    Drag.onDragFinished: root.controller.setDraggingFiles(false)
-    Drag.mimeData: ({ "text/uri-list": root.controller.selectedUriList })
-    Drag.imageSource: tileDragHandler.active && root.requestThumbnail ? root.thumbnailUrl : ""
-    Drag.hotSpot.x: Math.min(root.width / 2, 80)
-    Drag.hotSpot.y: Math.min(root.height / 2, 60)
 
     width: GridView.view ? GridView.view.cellWidth - 16 : 160
     height: detailsMode ? detailsColumns.rowHeight : width * 0.75 + (displayMode === 2 ? 36 : 48)
@@ -568,9 +559,12 @@ Item {
         enabled: root.contentInteractionEnabled && root.path.length > 0 &&
                  (!contextMenuLoader.item || !contextMenuLoader.item.visible)
         onActiveChanged: {
-            if (active && !root.selected)
+            if (!active) return
+            if (!root.selected)
                 root.selectionRequested(false, false);
-            root.Drag.active = active && root.controller.selectedPaths.includes(root.path)
+            const edge = root.requestThumbnail && !root.directory ? (root.detailsMode ? 128 : 384) : 0
+            root.controller.startFileDrag(root.path, Qt.size(edge, edge),
+                                          Qt.point(Math.min(root.width / 2, 80), Math.min(root.height / 2, 60)))
         }
     }
 

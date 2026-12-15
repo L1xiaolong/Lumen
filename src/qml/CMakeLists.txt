@@ -249,6 +249,10 @@ if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
     set_tests_properties(workspace_files PROPERTIES
         ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-workspace;QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30)
+    add_test(NAME workspace_file_drag COMMAND LumenQml)
+    set_tests_properties(workspace_file_drag PROPERTIES
+        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-file-drag;LUMEN_WORKSPACE_TEST_MODE=file_drag;QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 15)
     foreach(mode IN ITEMS windowed maximized)
         add_test(NAME fullscreen_menu_${mode} COMMAND LumenQml)
         set_tests_properties(fullscreen_menu_${mode} PROPERTIES

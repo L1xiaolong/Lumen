@@ -33,5 +33,12 @@ RawParametersContent {
             if (root.controller) root.controller.clear()
             Qt.callLater(root.synchronize)
         }
+        function onImageTransformed(path) {
+            if (root.inspectionActive && root.controller && root.controller.rockchipRaw
+                    && root.controller.path === path) {
+                root.finishEditing()
+                root.controller.loadPath(path)
+            }
+        }
     }
 }

@@ -12,6 +12,7 @@
 #include "io/image_loader.h"
 #include "io/image_transformer.h"
 #include "io/raw_preset_store.h"
+#include "io/raw_image_decoder.h"
 #include "io/single_file_rename.h"
 #include "io/batch_rename.h"
 #include "io/supported_image_formats.h"
@@ -25,6 +26,7 @@
 #include <QStorageInfo>
 #include <QElapsedTimer>
 #include <QDir>
+#include <QDrag>
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -32,8 +34,11 @@
 #include <QGuiApplication>
 #include <QImageReader>
 #include <QLocale>
+#include <QMimeData>
+#include <QPixmap>
 #include <QPointer>
 #include <QPromise>
+#include <QScopedValueRollback>
 #include <QSettings>
 #include <QSet>
 #include <QThreadPool>
@@ -59,6 +64,7 @@ namespace {
 // GUI-thread-only history and admission shared by all browser panes and views.
 QSet<BrowseController*> transformObservers;
 QStringList imageOperationPaths;
+QStringList activeFileDragPaths;
 enum class UndoKind { ImageEdit, Rename, Move, Copy, NewFolder, Trash };
 struct UndoItem {
     QString path;
@@ -619,15 +625,6 @@ QString BrowseController::currentFolderName() const {
     return name.isEmpty() ? QDir::toNativeSeparators(currentDirectory_) : name;
 }
 
-QString BrowseController::selectedUriList() const {
-    QStringList encoded;
-    encoded.reserve(selectedPaths_.size());
-    for (const QString& path : selectedPaths_) {
-        encoded.append(QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded));
-    }
-    return encoded.join(QStringLiteral("\r\n"));
-}
-
 bool BrowseController::canGoForward() const {
     return navigationHistoryIndex_ >= 0 &&
            navigationHistoryIndex_ + 1 < navigationHistory_.size();
@@ -652,8 +649,8 @@ bool BrowseController::canEditRaw() const {
     if (selectedPaths_.size() != 1 || conflictsWithTransform(selectedPaths_)) {
         return false;
     }
-    const QString suffix = QFileInfo(selectedPaths_.first()).suffix().toLower();
-    return suffix == QStringLiteral("raw") || suffix == QStringLiteral("yuv");
+    return RawPresetStore::isHeaderlessImage(selectedPaths_.first()) ||
+           RawImageDecoder::isRockchipRaw(selectedPaths_.first());
 }
 
 bool BrowseController::canTransform() const {
@@ -689,6 +686,10 @@ QSize BrowseController::selectedImageSize() const {
     if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first())) return {};
     const QString& path = paths.first();
     if (galleryPath_ == path && galleryImageSize_.isValid()) return galleryImageSize_;
+    if (RawImageDecoder::isRockchipRaw(path)) {
+        const auto raw = RawImageDecoder::rockchipParameters(path);
+        return raw ? raw->size : QSize{};
+    }
     if (RawPresetStore::isHeaderlessImage(path)) {
         auto raw = loader_->rawParameters(path);
         if (!raw) raw = RawPresetStore::resolveForFile(QFileInfo(path));
@@ -803,7 +804,7 @@ QVariantList BrowseController::childFolders(const QString& path) const {
 
 QVariantList BrowseController::availableFormatFilters() const {
     static const QSet<QString> rawTypes = {
-        QStringLiteral("RAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
+        QStringLiteral("RAW"), QStringLiteral("RKRAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
         QStringLiteral("NEF"), QStringLiteral("NRW"), QStringLiteral("ARW"), QStringLiteral("SR2"),
         QStringLiteral("SRF"), QStringLiteral("RAF"), QStringLiteral("ORF"), QStringLiteral("ORW"),
         QStringLiteral("RW2"), QStringLiteral("PEF"), QStringLiteral("IIQ"), QStringLiteral("3FR"),
@@ -1433,14 +1434,45 @@ static QStringList dragSelectionIdentity(const QStringList& paths) {
     return keys;
 }
 
+void BrowseController::startFileDrag(const QString& path, const QSize& previewSize,
+                                     const QPoint& hotSpot) {
+    if (!selectedPaths_.contains(path)) return;
+    // Let Qt Quick finish delivering the gesture before the native drag runs a nested event loop.
+    QMetaObject::invokeMethod(this, [this, path, paths = selectedPaths_, previewSize, hotSpot] {
+        if (!activeFileDragPaths.isEmpty() || !QGuiApplication::mouseButtons().testFlag(Qt::LeftButton)) return;
+        QList<QUrl> urls;
+        urls.reserve(paths.size());
+        for (const auto& file : paths) urls.append(QUrl::fromLocalFile(file));
+
+        // Qt takes ownership during exec(). The drag's source must outlive the native event loop,
+        // which can recycle the QML delegate or close its pane.
+        auto* drag = new QDrag(QCoreApplication::instance());
+        auto* data = new QMimeData;
+        data->setUrls(urls);
+        drag->setMimeData(data);
+        if (!previewSize.isEmpty()) {
+            const auto frame = loader_->cachedFrame({path, DecodePurpose::Thumbnail, previewSize});
+            if (frame && frame->qImage()) {
+                const auto pixmap = QPixmap::fromImage(*frame->qImage());
+                if (!pixmap.isNull()) {
+                    drag->setPixmap(pixmap);
+                    drag->setHotSpot({std::clamp(hotSpot.x(), 0, pixmap.width() - 1),
+                                      std::clamp(hotSpot.y(), 0, pixmap.height() - 1)});
+                }
+            }
+        }
+        const QScopedValueRollback dragging(activeFileDragPaths, dragSelectionIdentity(paths));
+        drag->exec(Qt::CopyAction | Qt::MoveAction);
+    }, Qt::QueuedConnection);
+}
+
 void BrowseController::setDraggingFiles(bool dragging) {
-    draggingPaths_ = dragging ? dragSelectionIdentity(selectedPaths_) : QStringList{};
+    activeFileDragPaths = dragging ? dragSelectionIdentity(selectedPaths_) : QStringList{};
 }
 
 bool BrowseController::isInternalFileDrag(const QList<QUrl>& urls) const {
     const auto keys = dragSelectionIdentity(localDropPaths(urls));
-    return !keys.isEmpty() && std::any_of(transformObservers.cbegin(), transformObservers.cend(),
-        [&keys](const BrowseController* pane) { return pane->draggingPaths_ == keys; });
+    return !keys.isEmpty() && activeFileDragPaths == keys;
 }
 
 bool BrowseController::isAvailableFolder(const QString& path) const {
@@ -1883,7 +1915,11 @@ QString BrowseController::resizeImages(const QStringList& paths, double width, d
         double targetHeight = height;
         if (percentage || keepAspectRatio) {
             QSize source;
-            if (raw) {
+            if (RawImageDecoder::isRockchipRaw(path)) {
+                const auto layout = RawImageDecoder::rockchipParameters(path);
+                if (!layout) return tr("Could not read the RKRAW dimensions.");
+                source = layout->size;
+            } else if (raw) {
                 source = raw->size;
             } else {
                 QImageReader reader(path);

@@ -13,7 +13,7 @@ namespace mvpview {
 QStringList supportedImageSuffixes() {
     QStringList suffixes = QtImageDecoder::supportedSuffixes();
     suffixes.append(JxlExrDecoder::supportedSuffixes());
-    suffixes.append({QStringLiteral("raw"), QStringLiteral("yuv")});
+    suffixes.append({QStringLiteral("raw"), QStringLiteral("yuv"), QStringLiteral("rkraw")});
     suffixes.append(CameraRawDecoder::supportedSuffixes());
     suffixes.removeDuplicates();
     return suffixes;

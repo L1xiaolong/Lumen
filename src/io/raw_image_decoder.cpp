@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QColorSpace>
+#include <QSaveFile>
 #include <QStringList>
 #include <QtEndian>
 
@@ -22,6 +23,159 @@ namespace {
 // emergency fallback, so bounding it avoids repeating a full-resolution demosaic before
 // the plane texture can be submitted.
 constexpr QSize kFullFallbackMaximumSize{960, 720};
+
+struct RockchipBlock {
+    qint64 offset = 0;
+    quint32 length = 0;
+};
+
+struct RockchipFrame {
+    RawImageParameters parameters;
+    qsizetype packedStride = 0;
+    int count = 1;
+    QString sensor;
+    qint64 infoOffset = 0;
+    std::array<RockchipBlock, 3> exposures{};
+};
+
+bool readRockchipFrame(QFile& file, const DecodeRequest& request, RockchipFrame& frame,
+                       QString& error) {
+    // Rockchip ISP30 Development Guide, section 11.3.1.4.
+    constexpr quint16 startTag = 0xff00, endTag = 0x00ff, infoTag = 0xff01;
+    constexpr quint16 firstRawTag = 0xff02, lastRawTag = 0xff05;
+    constexpr int infoLength = 83;
+    std::array<RockchipBlock, 4> rawBlocks{};
+    QByteArray info;
+    error = QStringLiteral("Invalid or incomplete RKRAW container");
+    const auto start = file.read(2);
+    if (start.size() != 2 || qFromLittleEndian<quint16>(start.constData()) != startTag)
+        return false;
+    const qint64 fileSize = file.size();
+    for (;;) {
+        if (request.isCancelled()) {
+            error = QStringLiteral("Cancelled");
+            return false;
+        }
+        const auto tagBytes = file.read(2);
+        if (tagBytes.size() != 2) return false;
+        const auto tag = qFromLittleEndian<quint16>(tagBytes.constData());
+        if (tag == endTag) break;
+        if (tag == startTag) return false;
+        const auto lengthBytes = file.read(4);
+        if (lengthBytes.size() != 4) return false;
+        const auto length = qFromLittleEndian<quint32>(lengthBytes.constData());
+        const qint64 offset = file.pos();
+        if (length > fileSize - offset) return false;
+        if (tag == infoTag) {
+            if (!info.isEmpty() || length < infoLength) return false;
+            info = file.read(infoLength);
+            if (info.size() != infoLength) return false;
+            frame.infoOffset = offset;
+        } else if (tag >= firstRawTag && tag <= lastRawTag) {
+            auto& block = rawBlocks[tag - firstRawTag];
+            if (block.offset != 0) return false;
+            block = {offset, length};
+        }
+        if (!file.seek(offset + length)) return false;
+    }
+    if (info.isEmpty() || file.pos() != fileSize) return false;
+
+    const char* data = info.constData();
+    const auto version = qFromLittleEndian<quint16>(data);
+    const int width = qFromLittleEndian<quint16>(data + 70);
+    const int height = qFromLittleEndian<quint16>(data + 72);
+    const int bits = uchar(data[74]);
+    const auto pattern = uchar(data[75]);
+    const int count = uchar(data[76]);
+    const auto storage = uchar(data[77]);
+    const qsizetype stride = qFromLittleEndian<quint16>(data + 78);
+    const qsizetype activeStride = qFromLittleEndian<quint16>(data + 80);
+    const auto byteOrder = uchar(data[82]);
+    constexpr std::array patterns{BayerPattern::BGGR, BayerPattern::GBRG,
+                                  BayerPattern::GRBG, BayerPattern::RGGB};
+    error = QStringLiteral("Unsupported RKRAW version or pixel layout");
+    if ((version != 0x0100 && version != 0x0200) || width == 0 || height == 0 ||
+        bits < 8 || bits > 16 || pattern >= patterns.size() || storage > 1 ||
+        byteOrder > 1 || count < 1 || count > 3)
+        return false;
+
+    const qsizetype wordStride = qsizetype(width) * 2;
+    const qsizetype compactBytes = (qsizetype(width) * bits + 7) / 8;
+    // Some SDK captures write a 0x0100 info block with compact flags and active
+    // length even when the ISP delivers one MSB-aligned word per pixel.
+    const bool unpacked = storage == 1 || bits == 16 || activeStride == wordStride ||
+                          (version == 0x0100 && bits > 8 && stride == wordStride);
+    if (stride < (unpacked ? wordStride : compactBytes) || (!unpacked && byteOrder == 0))
+        return false;
+
+    const int index = request.frameIndex.value_or(0);
+    if (index < 0 || index >= count) {
+        error = QStringLiteral("RKRAW frame index is out of range");
+        return false;
+    }
+    const int firstBlock = count == 1 ? 0 : 1;
+    for (int i = 0; i < count; ++i) {
+        const auto& block = rawBlocks[static_cast<std::size_t>(firstBlock + i)];
+        if (block.length != qint64(stride) * height ||
+            block.offset > std::numeric_limits<qsizetype>::max()) {
+            error = QStringLiteral("RKRAW pixel block does not match the declared row stride and height");
+            return false;
+        }
+        frame.exposures[static_cast<std::size_t>(i)] = block;
+    }
+    const auto& block = rawBlocks[static_cast<std::size_t>(firstBlock + index)];
+
+    auto& parameters = frame.parameters;
+    parameters.size = QSize(width, height);
+    parameters.format = RawPixelFormat::Raw16;
+    parameters.headerOffset = qsizetype(block.offset);
+    parameters.rowStride = unpacked ? stride : wordStride;
+    parameters.littleEndian = byteOrder == 1;
+    parameters.msbAligned = unpacked;
+    parameters.validBitsOverride = bits;
+    parameters.bayerPattern = patterns[pattern];
+    parameters.demosaic = true;
+    parameters.frameIndex = index;
+    frame.packedStride = unpacked ? 0 : stride;
+    frame.count = count;
+    const QByteArrayView sensor(data + 2, 32);
+    const auto terminator = sensor.indexOf('\0');
+    frame.sensor = QString::fromLatin1(terminator < 0 ? sensor : sensor.first(terminator)).trimmed();
+    return true;
+}
+
+bool readCompactRockchipPixels(QFile& file, const RockchipFrame& frame, QByteArray& pixels,
+                               const DecodeRequest& request) {
+    const int bits = frame.parameters.validBits();
+    const quint32 mask = (quint32(1) << bits) - 1;
+    for (int y = 0; y < frame.parameters.size.height(); ++y) {
+        if (request.isCancelled()) return false;
+        const auto row = file.read(frame.packedStride);
+        if (row.size() != frame.packedStride) return false;
+        const auto* input = reinterpret_cast<const uchar*>(row.constData());
+        auto* output = pixels.data() + y * frame.parameters.rowStride;
+        quint32 buffer = 0;
+        int bufferedBits = 0;
+        for (int x = 0; x < frame.parameters.size.width(); ++x) {
+            while (bufferedBits < bits) {
+                buffer |= quint32(*input++) << bufferedBits;
+                bufferedBits += 8;
+            }
+            qToLittleEndian<quint16>(quint16(buffer & mask), output + 2 * x);
+            buffer >>= bits;
+            bufferedBits -= bits;
+        }
+    }
+    return true;
+}
+
+bool copyRockchipBytes(QFile& source, QSaveFile& output, qint64 end) {
+    while (source.pos() < end) {
+        const auto bytes = source.read(std::min<qint64>(end - source.pos(), 1024 * 1024));
+        if (bytes.isEmpty() || output.write(bytes) != bytes.size()) return false;
+    }
+    return true;
+}
 
 int toByte(double value) {
     return std::clamp(static_cast<int>(std::lround(value * 255.0)), 0, 255);
@@ -272,21 +426,129 @@ QImage convertYuv(YuvSampleSource& source, const RawImageParameters& parameters,
 } // namespace
 
 QString RawImageDecoder::cacheIdentity() const {
-    return QStringLiteral("headerless-raw-v6|display-%1")
+    return QStringLiteral("raw-v7|display-%1")
         .arg(displayColorSpaceKey(currentDisplayColorSpace()));
 }
 
 bool RawImageDecoder::canDecode(const QString& path) const {
     const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix == QStringLiteral("yuv") || suffix == QStringLiteral("raw");
+    return suffix == QStringLiteral("yuv") || suffix == QStringLiteral("raw") ||
+           suffix == QStringLiteral("rkraw");
+}
+
+bool RawImageDecoder::isRockchipRaw(const QString& path) {
+    return path.endsWith(QStringLiteral(".rkraw"), Qt::CaseInsensitive);
+}
+
+std::optional<RawImageParameters> RawImageDecoder::rockchipParameters(const QString& path) {
+    QFile file(path);
+    RockchipFrame frame;
+    QString error;
+    if (!isRockchipRaw(path) || !file.open(QIODevice::ReadOnly) ||
+        !readRockchipFrame(file, {}, frame, error))
+        return std::nullopt;
+    return frame.parameters;
+}
+
+void RawImageDecoder::applyRockchipProcessing(RawImageParameters& layout,
+                                             const RawImageParameters& processing) {
+    layout.blackLevel = processing.blackLevel;
+    layout.whiteLevel = processing.whiteLevel;
+    layout.demosaic = processing.demosaic;
+    layout.colorRendering = processing.colorRendering;
+    layout.whiteBalanceGains = processing.whiteBalanceGains;
+    layout.colorCorrectionMatrix = processing.colorCorrectionMatrix;
+    layout.displayGamma = processing.displayGamma;
+}
+
+QString RawImageDecoder::rewriteRockchipRaw(const QString& path, std::optional<QSize> resize,
+                                           const RockchipTransform& transform) {
+    QFile source(path);
+    if (!source.open(QIODevice::ReadOnly)) return source.errorString();
+    RockchipFrame frame;
+    QString error;
+    if (!readRockchipFrame(source, {}, frame, error)) return error;
+
+    const QSize size = resize.value_or(frame.parameters.size.transposed());
+    if (frame.parameters.size.width() < 2 || frame.parameters.size.height() < 2)
+        return QStringLiteral("RKRAW editing requires a complete Bayer tile");
+    RawImageParameters target = frame.parameters;
+    target.size = size;
+    target.rowStride = qsizetype(size.width()) * 2;
+    target.littleEndian = true;
+    target.msbAligned = true;
+    const auto bytes = frameByteSize(target);
+    if (size.width() < 2 || size.height() < 2 || target.rowStride > 0xffff ||
+        size.height() > 0xffff || bytes <= 0 || bytes > std::numeric_limits<quint32>::max())
+        return QStringLiteral("RKRAW output dimensions exceed the supported Bayer layout");
+
+    // Stage the complete container so a failed edit leaves every exposure intact.
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly)) return output.errorString();
+    const QString writeError = QStringLiteral("Could not write the edited RKRAW container");
+    // Exposures can appear in any order. Copy the blocks in their original file order.
+    const auto exposureEnd = frame.exposures.begin() + frame.count;
+    std::sort(frame.exposures.begin(), exposureEnd, [](const auto& left, const auto& right) {
+        return left.offset < right.offset;
+    });
+    qint64 outputInfoOffset = frame.infoOffset;
+    if (!source.seek(0)) return source.errorString();
+    for (auto it = frame.exposures.cbegin(); it != exposureEnd; ++it) {
+        const auto& exposure = *it;
+        if (!copyRockchipBytes(source, output, exposure.offset - 4) || !source.seek(exposure.offset))
+            return writeError;
+        char length[4];
+        qToLittleEndian<quint32>(quint32(bytes), length);
+        if (output.write(length, sizeof(length)) != sizeof(length)) return output.errorString();
+        QByteArray pixels;
+        if (frame.packedStride > 0) {
+            pixels.resize(frameByteSize(frame.parameters));
+            if (!readCompactRockchipPixels(source, frame, pixels, {}))
+                return QStringLiteral("Could not read a complete RKRAW frame");
+        } else {
+            pixels = source.read(exposure.length);
+            if (pixels.size() != exposure.length)
+                return QStringLiteral("Could not read a complete RKRAW frame");
+        }
+        const auto edited = transform(pixels, frame.parameters, target);
+        if (edited.size() != bytes || output.write(edited) != bytes) return writeError;
+        if (exposure.offset < frame.infoOffset) outputInfoOffset += qint64(bytes) - exposure.length;
+    }
+    if (!copyRockchipBytes(source, output, source.size()) || !source.seek(frame.infoOffset))
+        return writeError;
+    QByteArray info = source.read(83);
+    if (info.size() != 83 || !output.seek(outputInfoOffset)) return writeError;
+    constexpr std::array<char, 4> rockchipBayerOrder{3, 2, 1, 0}; // RGGB, GRBG, GBRG, BGGR
+    qToLittleEndian<quint16>(quint16(size.width()), info.data() + 70);
+    qToLittleEndian<quint16>(quint16(size.height()), info.data() + 72);
+    info[75] = rockchipBayerOrder[static_cast<std::size_t>(target.bayerPattern)];
+    info[77] = 1; // Unpacked, MSB-aligned 16-bit words.
+    qToLittleEndian<quint16>(quint16(target.rowStride), info.data() + 78);
+    qToLittleEndian<quint16>(quint16(target.rowStride), info.data() + 80);
+    info[82] = 1; // Little-endian pixels.
+    if (output.write(info) != info.size()) return output.errorString();
+    source.close();
+    return output.commit() ? QString{} : output.errorString();
 }
 
 DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
-    if (!request.rawParameters) {
+    if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
+    QFile file(request.path);
+    const bool rockchip = isRockchipRaw(request.path);
+    RockchipFrame rockchipFrame;
+    RawImageParameters parameters;
+    if (rockchip) {
+        if (!file.open(QIODevice::ReadOnly)) return {{}, file.errorString()};
+        QString error;
+        if (!readRockchipFrame(file, request, rockchipFrame, error)) return {{}, error};
+        parameters = rockchipFrame.parameters;
+        if (request.rawParameters) applyRockchipProcessing(parameters, *request.rawParameters);
+    } else if (request.rawParameters) {
+        parameters = *request.rawParameters;
+        if (request.frameIndex) parameters.frameIndex = *request.frameIndex;
+    } else {
         return {{}, QStringLiteral("RAW/YUV parameters are required")};
     }
-    RawImageParameters parameters = *request.rawParameters;
-    if (request.frameIndex) parameters.frameIndex = *request.frameIndex;
     if (!parameters.hasValidBitLayout()) {
         return {{},
                 QStringLiteral("Valid-bit override is supported only for RAW16 and must be "
@@ -308,14 +570,16 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     const qsizetype frameSize = frameByteSize(parameters);
     const QFileInfo sourceInfo(request.path);
-    qsizetype offset = 0;
-    if (!checkedFrameOffset(parameters, frameSize, sourceInfo.size(), offset)) {
+    qsizetype offset = parameters.headerOffset;
+    if (frameSize <= 0 ||
+        (!rockchip && !checkedFrameOffset(parameters, frameSize, sourceInfo.size(), offset))) {
         return {{}, QStringLiteral("RAW/YUV parameters exceed the file bounds")};
     }
     // Source identity describes storage, not the display transform. Colour, white
     // balance and orientation edits reuse bytes; another frame/layout is independent.
     const QString sourceKey = QStringList{
-        QStringLiteral("raw-v2"), sourceInfo.absoluteFilePath(), QString::number(sourceInfo.size()),
+        rockchip ? QStringLiteral("rkraw-v1") : QStringLiteral("raw-v2"),
+        sourceInfo.absoluteFilePath(), QString::number(sourceInfo.size()),
         QString::number(sourceInfo.lastModified().toMSecsSinceEpoch()),
         QString::number(parameters.frameIndex), QString::number(offset), QString::number(frameSize),
         QString::number(parameters.size.width()), QString::number(parameters.size.height()),
@@ -331,27 +595,34 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
                                      plannedOutput.height() > plannedMaximum.height()))
         plannedOutput = plannedOutput.scaled(plannedMaximum, Qt::KeepAspectRatio);
     const bool streamYuv = parameters.isYuv() && request.purpose != DecodePurpose::Full && !cachedSource;
-    const qsizetype sourceCost = cachedSource ? 0 : streamYuv ? YuvSampleSource::workingBytes(parameters) : frameSize;
+    const qsizetype sourceCost = cachedSource ? 0 : streamYuv
+        ? YuvSampleSource::workingBytes(parameters)
+        : addedAllocationBytes(frameSize, rockchipFrame.packedStride);
     if (!request.prepareAllocation(addedAllocationBytes(
             addedAllocationBytes(sourceCost, streamYuv ? 0 : frameSize), estimatedPixelBytes(plannedOutput, 32))))
         return {{}, QStringLiteral("Cancelled")};
     QByteArray bytes = cachedSource ? cachedSource->bytes : QByteArray{};
 
-    QFile file(request.path);
     if (!cachedSource) {
-        if (!file.open(QIODevice::ReadOnly)) return {{}, file.errorString()};
+        if (!file.isOpen() && !file.open(QIODevice::ReadOnly)) return {{}, file.errorString()};
         qsizetype currentOffset = 0;
-        if (!checkedFrameOffset(parameters, frameSize, file.size(), currentOffset) ||
-            currentOffset != offset || !file.seek(offset))
+        if ((!rockchip && (!checkedFrameOffset(parameters, frameSize, file.size(), currentOffset) ||
+                           currentOffset != offset)) || !file.seek(offset))
             return {{}, QStringLiteral("RAW/YUV parameters exceed the file bounds")};
         if (!streamYuv) {
             bytes.resize(frameSize);
-            for (qsizetype read = 0; read < frameSize;) {
-                if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-                const qint64 count = file.read(bytes.data() + read,
-                    std::min<qsizetype>(1024 * 1024, frameSize - read));
-                if (count <= 0) return {{}, QStringLiteral("Could not read a complete RAW/YUV frame")};
-                read += count;
+            if (rockchipFrame.packedStride > 0) {
+                if (!readCompactRockchipPixels(file, rockchipFrame, bytes, request))
+                    return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
+                                 : QStringLiteral("Could not read a complete RKRAW frame")};
+            } else {
+                for (qsizetype read = 0; read < frameSize;) {
+                    if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
+                    const qint64 count = file.read(bytes.data() + read,
+                        std::min<qsizetype>(1024 * 1024, frameSize - read));
+                    if (count <= 0) return {{}, QStringLiteral("Could not read a complete RAW/YUV frame")};
+                    read += count;
+                }
             }
             if (request.sourceCache && !request.isCancelled()) {
                 auto source = std::make_shared<SourceFrame>(); source->bytes = bytes;
@@ -429,14 +700,19 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     }
     frame->metadata.path = info.absoluteFilePath();
     frame->metadata.fileName = info.fileName();
-    frame->metadata.format = rawPixelFormatName(parameters.format);
+    frame->metadata.format = rockchip ? QStringLiteral("RKRAW") : rawPixelFormatName(parameters.format);
     frame->metadata.fileSize = info.size();
     frame->metadata.modifiedAt = info.lastModified();
-    frame->metadata.decoderName = QStringLiteral("Lumen RAW/YUV");
+    frame->metadata.decoderName = rockchip ? QStringLiteral("Lumen RKRAW") : QStringLiteral("Lumen RAW/YUV");
     frame->metadata.sourceSize = logicalDisplaySize;
+    if (rockchip && !rockchipFrame.sensor.isEmpty()) {
+        frame->metadata.camera.emplace();
+        frame->metadata.camera->model = rockchipFrame.sensor;
+        frame->metadata.camera->sensorSize = parameters.size;
+    }
     frame->rawParameters = parameters;
     frame->frameIndex = parameters.frameIndex;
-    frame->frameCount = availableFrameCount(info.size(), parameters);
+    frame->frameCount = rockchip ? rockchipFrame.count : availableFrameCount(info.size(), parameters);
     frame->frameFileFormat = info.suffix().toLower();
     // Only a full decode keeps the source planes the exact probes read.
     frame->sourceSamplesPending = request.purpose != DecodePurpose::Full;

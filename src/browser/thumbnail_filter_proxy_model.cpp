@@ -81,7 +81,7 @@ bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
     if (formatFilter_.isEmpty() || formatFilter_ == QStringLiteral("all")) return true;
     const QString type = idx.data(ThumbnailModel::TypeRole).toString().toUpper();
     static const QSet<QString> rawTypes = {
-        QStringLiteral("RAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
+        QStringLiteral("RAW"), QStringLiteral("RKRAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
         QStringLiteral("NEF"), QStringLiteral("NRW"), QStringLiteral("ARW"), QStringLiteral("SR2"),
         QStringLiteral("SRF"), QStringLiteral("RAF"), QStringLiteral("ORF"), QStringLiteral("ORW"),
         QStringLiteral("RW2"), QStringLiteral("PEF"), QStringLiteral("IIQ"), QStringLiteral("3FR"),

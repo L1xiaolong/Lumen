@@ -78,6 +78,7 @@ Open 2–4 browser panes (`P1`–`P4`) to select images across different folders
 | Multi-frame sequences | GIF, APNG (`.apng`), MPO (`.mpo`), and multi-frame headerless RAW / YUV; supports frame stepping and per-frame export |
 | Camera RAW | DNG, Canon CR2 / CR3 (including C-RAW) / CRW, Nikon NEF / NRW, Sony ARW / SR2 / SRF, Fujifilm RAF, Panasonic RW2, Olympus ORF, Pentax PEF, Samsung SRW, Sigma X3F, Leica RWL (via LibRaw) |
 | HDR / Next-gen | JPEG XL (`.jxl`, first frame for animations) and OpenEXR (`.exr`, first readable flat RGB or luminance image, linear colors converted to the active display color space, histogram computed from native float values). Read-only |
+| Rockchip RKRAW | Reads block-based RK-RAW V2 (`.rkraw`) with automatic Bayer layout, adjustable development, and viewing, rotation, and resizing of linear and HDR captures |
 | Headerless RAW / YUV | Bayer RAW10 / RAW12 / RAW16, YUV NV12 / NV21 / I420 / P010; automatic parameter matching from filename, file size, and saved presets, plus interactive editing |
 | 360° Panorama | Equirectangular JPEGs with GPano metadata; tiled streaming for single-scan images up to 32K wide |
 

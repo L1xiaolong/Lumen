@@ -13,7 +13,7 @@ AppMenu {
                                        ? controller.exportableSelection.length : 0
     readonly property bool isRawFile: {
         const path = itemPath.toLowerCase()
-        return !isFolder && (path.endsWith(".raw") || path.endsWith(".yuv"))
+        return !isFolder && (path.endsWith(".raw") || path.endsWith(".yuv") || path.endsWith(".rkraw"))
     }
     signal openRequested()
     signal resizeRequested()

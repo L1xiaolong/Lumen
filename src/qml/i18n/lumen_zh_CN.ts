@@ -402,6 +402,10 @@ Returned to the previous folder.</source>
         <source>Copy</source>
         <translation>复制</translation>
     </message>
+    <message>
+        <source>Could not read the RKRAW dimensions.</source>
+        <translation>无法读取 RKRAW 图像尺寸。</translation>
+    </message>
 </context>
 <context>
     <name>BrowsePage</name>
@@ -4092,6 +4096,18 @@ Choose another folder or drop images here</source>
         <source>Delete</source>
         <translation>删除</translation>
     </message>
+    <message>
+        <source>Pixel layout comes from the RKRAW header. Development changes apply for this session.</source>
+        <translation>像素布局来自 RKRAW 文件头，显影调整在本次会话中生效。</translation>
+    </message>
+    <message>
+        <source>The RKRAW header or pixel layout could not be read.</source>
+        <translation>无法读取 RKRAW 文件头或像素布局。</translation>
+    </message>
+    <message>
+        <source>Reset development</source>
+        <translation>重置显影参数</translation>
+    </message>
 </context>
 <context>
     <name>RawParametersController</name>
@@ -4149,6 +4165,14 @@ Choose another folder or drop images here</source>
         <location filename="../raw_parameters_controller.cpp" line="255"/>
         <source>RAW/YUV parameters do not describe one complete frame</source>
         <translation>RAW/YUV 参数无法描述一个完整帧</translation>
+    </message>
+    <message>
+        <source>Check the RKRAW black level, white level, and color settings.</source>
+        <translation>请检查 RKRAW 的黑电平、白电平和颜色设置。</translation>
+    </message>
+    <message>
+        <source>RKRAW development settings apply to the current image only.</source>
+        <translation>RKRAW 显影设置仅应用于当前图像。</translation>
     </message>
 </context>
 <context>

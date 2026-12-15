@@ -105,6 +105,7 @@ class FullScreenController final : public QObject {
     void removeIndex(int index);
     void clearSequence();
     void discoverSequence(const ImageFrame& frame);
+    void loadFlatFrame(std::optional<int> index);
     void applyPanoramaProbe(const QString& path, const PanoramaInfo& info);
     void startFlatPreview(const QString& path, quint64 generation);
     void cancelImageRequests();
