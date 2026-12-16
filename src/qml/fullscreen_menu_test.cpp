@@ -17,6 +17,7 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QNetworkProxy>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopeGuard>
@@ -158,6 +159,49 @@ class DelayedUpdateProxy final : public QNetworkProxyFactory {
     std::atomic_bool queriedOnGuiThread{false};
 };
 
+int testViewerScreenSwitch(QQuickWindow& browser, const QString& path) {
+    auto* firstScreen = browser.screen();
+    auto* secondScreen = firstScreen;
+#ifdef Q_OS_WIN
+    for (auto* screen : firstScreen->virtualSiblings()) {
+        if (screen == firstScreen) continue;
+        secondScreen = screen;
+        if (screen->devicePixelRatio() != firstScreen->devicePixelRatio()) break;
+    }
+#endif
+    for (auto* screen : {firstScreen, secondScreen, firstScreen, secondScreen}) {
+        if (browser.screen() != screen) {
+            const QPoint offset(browser.width() / 2, browser.height() / 2);
+            browser.setPosition(screen->geometry().center() - offset);
+            if (!QTest::qWaitFor([&] { return browser.screen() == screen; }, 5000))
+                return failure("could not move the browser to the other screen");
+        }
+        if (!QMetaObject::invokeMethod(&browser, "openFullScreen",
+                Q_ARG(QVariant, QVariant(QStringList{path})), Q_ARG(QVariant, 0),
+                Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(nullptr)))))
+            return failure("could not request full screen on the selected monitor");
+
+        QPointer<QQuickWindow> viewer;
+        if (!QTest::qWaitFor([&] {
+                viewer = browser.property("presentationWindow").value<QQuickWindow*>();
+                return viewer && viewer != &browser && viewer->isExposed() &&
+                       !browser.property("fullScreenTransitioning").toBool();
+            }, 12000))
+            return failure("the viewer did not render on the selected monitor");
+        if (browser.isVisible() || viewer->screen() != screen ||
+            !viewer->geometry().contains(screen->geometry()))
+            return failure("the viewer did not cover the selected monitor");
+        qInfo() << "Viewer rendered at device pixel ratio" << viewer->effectiveDevicePixelRatio();
+
+        if (!QMetaObject::invokeMethod(&browser, "closeFullScreen") ||
+            !QTest::qWaitFor([&] {
+                return viewer.isNull() && browser.isExposed() && browser.screen() == screen;
+            }, 5000))
+            return failure("the viewer survived exit or the browser did not return to its monitor");
+    }
+    return 0;
+}
+
 } // namespace
 
 QString createFullScreenMenuFixture(const QString& directory) {
@@ -215,6 +259,9 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                     << "active" << window.isActive() << "exposed" << window.isExposed();
         return failure("initial window state was not reached");
     }
+    if (qgetenv("LUMEN_FULLSCREEN_TEST_MODE") == "screen-switch")
+        return testViewerScreenSwitch(window, fixturePath);
+
     const QRect initialGeometry = window.geometry();
     const QPoint originalCursor = QCursor::pos();
     const auto restoreCursor = qScopeGuard([originalCursor] { QCursor::setPos(originalCursor); });
@@ -246,6 +293,7 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     if (!presentationWindow || presentationWindow == &window || !presentationWindow->isVisible())
         return failure("the image viewer did not open in its own Qt window");
     auto& viewer = *presentationWindow;
+    const QPointer<QQuickWindow> firstViewer(&viewer);
     if (!QTest::qWaitFor([&] { return viewer.isExposed(); }, 3000))
         return failure("the image viewer was not exposed");
     qInfo() << "Full-screen viewer exposed after" << openTime.elapsed() << "ms";
@@ -269,6 +317,7 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
     });
     auto* menu = page ? page->findChild<QObject*>(QStringLiteral("fullScreenContextMenu")) : nullptr;
     if (!menu) return failure("no full-screen context menu");
+    const QPointer<QObject> firstMenu(menu);
     const auto* fileInfo = page->findChild<QQuickItem*>(QStringLiteral("fullScreenImageInfo"));
     const auto* thumbnail = page->findChild<QQuickItem*>(QStringLiteral("fullScreenNavigationOverlay"));
     const auto* pixelInfo = page->findChild<QQuickItem*>(QStringLiteral("fullScreenPixelInfo"));
@@ -463,14 +512,14 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
             return failure("could not request full-screen exit");
     }
     if (!QTest::qWaitFor([&] {
-            return window.visibility() == initialVisibility && window.geometry() == initialGeometry && !viewer.isVisible() &&
+            return window.visibility() == initialVisibility && window.geometry() == initialGeometry &&
+                   firstViewer.isNull() &&
                    !window.property("showingFullScreen").toBool() &&
                    !window.property("fullScreenTransitioning").toBool() &&
-                   !menu->property("visible").toBool();
+                   (!firstMenu || !firstMenu->property("visible").toBool());
         }, 5000)) {
         qCritical() << "Expected browser" << initialVisibility << initialGeometry << "got" << window.visibility()
-                    << window.geometry() << "viewer visible" << viewer.isVisible()
-                    << "menu visible" << menu->property("visible").toBool();
+                    << window.geometry() << "viewer destroyed" << firstViewer.isNull();
         return failure("the browser and its window placement were not restored");
     }
     if (usingGeneratedFixture) {
@@ -480,29 +529,35 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
             return failure("the browser did not select and focus the last image viewed in full screen");
     }
 
-    // Re-enter and leave with a double-click on the image canvas: the pointer
-    // equivalent of the Escape exit.
+    // Re-enter and leave with a double-click on the image canvas.
     if (!QMetaObject::invokeMethod(&window, "openFullScreen",
             Q_ARG(QVariant, QVariant(QStringList{fixturePath})), Q_ARG(QVariant, 0),
             Q_ARG(QVariant, QVariant::fromValue(static_cast<QObject*>(nullptr)))))
         return failure("could not re-open the full-screen viewer");
+    QPointer<QQuickWindow> reopenedViewer;
     if (!QTest::qWaitFor([&] {
-            return window.property("showingFullScreen").toBool() && viewer.isVisible() &&
-                   viewer.isExposed();
+            reopenedViewer = window.property("presentationWindow").value<QQuickWindow*>();
+            return window.property("showingFullScreen").toBool() && reopenedViewer && reopenedViewer != &window &&
+                   reopenedViewer->isExposed() && !window.property("fullScreenTransitioning").toBool();
         }, 12000))
         return failure("the full-screen viewer did not re-open and render");
-    if (!fileInfo->isVisible() || page->property("thumbnailVisible").toBool() ||
-        page->property("pixelValueVisible").toBool())
+    auto* reopenedPage = findVisibleItem(reopenedViewer->contentItem(), [](const QQuickItem* item) {
+        return item->objectName() == QStringLiteral("fullScreenPage");
+    });
+    const auto* reopenedInfo = reopenedPage
+        ? reopenedPage->findChild<QQuickItem*>(QStringLiteral("fullScreenImageInfo")) : nullptr;
+    if (!reopenedInfo || !reopenedInfo->isVisible() || reopenedPage->property("thumbnailVisible").toBool() ||
+        reopenedPage->property("pixelValueVisible").toBool())
         return failure("the display options did not reset after re-entering full screen");
-    QTest::mouseDClick(&viewer, Qt::LeftButton, Qt::NoModifier,
-                       imageCenter);
+    QTest::mouseDClick(reopenedViewer, Qt::LeftButton, Qt::NoModifier,
+                       QPoint(reopenedViewer->width() / 2, reopenedViewer->height() / 2));
     if (!QTest::qWaitFor([&] {
             return window.visibility() == initialVisibility && window.geometry() == initialGeometry &&
-                   !viewer.isVisible() && !window.property("showingFullScreen").toBool() &&
+                   reopenedViewer.isNull() && !window.property("showingFullScreen").toBool() &&
                    !window.property("fullScreenTransitioning").toBool();
         }, 5000)) {
         qCritical() << "Double-click left browser" << window.visibility() << window.geometry()
-                    << "viewer visible" << viewer.isVisible();
+                    << "viewer destroyed" << reopenedViewer.isNull();
         return failure("double-click did not exit the full-screen viewer");
     }
     return 0;

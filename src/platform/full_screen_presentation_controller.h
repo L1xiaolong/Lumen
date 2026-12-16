@@ -15,6 +15,9 @@ public:
     Q_INVOKABLE void prepare(QWindow* window);
     Q_INVOKABLE void setActive(bool active);
 
+signals:
+    void windowPrepared(QWindow* window);
+
 private:
     // The window prepared for presentation; used by the Windows path to adjust geometry
     // once the platform has applied the fullscreen window state.

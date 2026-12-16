@@ -20,6 +20,7 @@ void FullScreenPresentationController::prepare(QWindow* window) {
     // Reapply the exact screen bounds through Qt before showing the window.
     window->create();
     window->setGeometry(bounds);
+    emit windowPrepared(window);
 }
 
 void FullScreenPresentationController::setActive(bool active) {
