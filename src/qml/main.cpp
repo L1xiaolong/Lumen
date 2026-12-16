@@ -304,12 +304,15 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     };
     QObject::connect(mainWindow, &QQuickWindow::sceneGraphInitialized, &appSettings,
                      [applySurfaceColorSpace] { applySurfaceColorSpace(); });
-    if (auto* viewer = mainWindow->findChild<QQuickWindow*>(QStringLiteral("imageViewerWindow"))) {
-        QObject::connect(viewer, &QQuickWindow::sceneGraphInitialized, &appSettings,
-                         applySurfaceColorSpace, Qt::QueuedConnection);
-        QObject::connect(viewer, &QWindow::screenChanged, &appSettings, applySurfaceColorSpace);
-        QObject::connect(viewer, &QWindow::visibleChanged, &appSettings, applySurfaceColorSpace);
-    }
+    QObject::connect(&fullScreenPresentation, &mvpview::FullScreenPresentationController::windowPrepared,
+                     &appSettings, [&appSettings, applySurfaceColorSpace](QWindow* window) {
+        if (auto* viewer = qobject_cast<QQuickWindow*>(window)) {
+            QObject::connect(viewer, &QQuickWindow::sceneGraphInitialized, &appSettings,
+                             applySurfaceColorSpace, Qt::QueuedConnection);
+            QObject::connect(viewer, &QWindow::screenChanged, &appSettings, applySurfaceColorSpace);
+            QObject::connect(viewer, &QWindow::visibleChanged, &appSettings, applySurfaceColorSpace);
+        }
+    });
     mainWindow->create();
     windowChrome.attach(mainWindow);
     const auto synchronizeChromeVisibility = [&] {

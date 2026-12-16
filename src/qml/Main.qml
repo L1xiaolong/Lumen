@@ -109,8 +109,10 @@ ApplicationWindow {
     property bool fullScreenTransitioning: false
     property bool fullScreenUsesWindow: false
     property int browserVisibilityBeforePresentation: Window.Windowed
-    readonly property Window presentationWindow: fullScreenUsesWindow ? imageViewer : window
-    readonly property Item presentationOverlay: fullScreenUsesWindow ? imageViewer.Overlay.overlay : window.Overlay.overlay
+    property Window imageViewer: null
+    readonly property Window presentationWindow: fullScreenUsesWindow && imageViewer ? imageViewer : window
+    readonly property Item presentationOverlay: fullScreenUsesWindow && imageViewer
+        ? imageViewer.Overlay.overlay : window.Overlay.overlay
     property var pendingFullScreenPaths: []
     property int pendingFullScreenIndex: 0
     property QtObject fullScreenSourcePane: null
@@ -181,16 +183,15 @@ ApplicationWindow {
         fullScreenSourcePane = sourcePane
         pendingFullScreenPaths = paths
         pendingFullScreenIndex = initialIndex
-        fullScreenUsesWindow = visibility !== Window.FullScreen
-        if (fullScreenUsesWindow) {
+        if (visibility !== Window.FullScreen) {
             browserVisibilityBeforePresentation = visibility
-            // Assigning a screen to a window that already owns a native surface makes Qt
-            // recreate that surface; only move the viewer when the screen really changes.
-            const targetScreen = screenAtWindowCenter()
-            if (targetScreen && imageViewer.screen !== targetScreen)
-                imageViewer.screen = targetScreen
-            fullScreenPresentation.prepare(imageViewer)
+            // A hidden viewer can still have RHI nodes connected to screenChanged after
+            // its canvas was destroyed. Set the screen on a new window before adding the canvas.
+            imageViewer = imageViewerComponent.createObject(window, { screen: screenAtWindowCenter() })
+            if (imageViewer)
+                fullScreenPresentation.prepare(imageViewer)
         }
+        fullScreenUsesWindow = imageViewer !== null
         fullScreenTransitioning = true
         fullScreenLoader.active = true
         if (fullScreenPage)
@@ -212,6 +213,9 @@ ApplicationWindow {
 
         const lastViewedPath = fullScreenController.currentPath
         const sourcePane = fullScreenSourcePane
+        const viewer = imageViewer
+        if (viewer)
+            viewer.hide()
         fullScreenSourcePane = null
         showingFullScreen = false
         fullScreenTransitioning = false
@@ -219,8 +223,7 @@ ApplicationWindow {
         if (settingsCard && settingsCard.visible)
             settingsCard.close()
         fullScreenController.closeSession()
-        if (fullScreenUsesWindow) {
-            imageViewer.hide()
+        if (viewer) {
             // The viewer presentation kept the browser window hidden so it could not
             // render while covered. Restore it before handing activation back, and keep
             // its saved maximized/normal state through the hidden period.
@@ -231,6 +234,9 @@ ApplicationWindow {
             window.requestActivate()
         }
         fullScreenUsesWindow = false
+        imageViewer = null
+        if (viewer)
+            viewer.destroy()
         if (sourcePane && lastViewedPath.length > 0)
             sourcePane.selectViewedImage(lastViewedPath)
         browseController.refreshAll()
@@ -245,7 +251,8 @@ ApplicationWindow {
         fullScreenController.closeSession()
         pendingFullScreenPaths = []
         fullScreenTransitioning = false
-        imageViewer.hide()
+        if (imageViewer)
+            imageViewer.hide()
         showingCompare = false
         showingFullScreen = false
         quitApplicationRequested()
@@ -275,37 +282,46 @@ ApplicationWindow {
             closeFullScreen()
     }
     onActiveChanged: {
-        if (active && imageViewer.visible && !imageViewer.active)
+        const viewer = imageViewer
+        if (active && viewer && viewer.visible && !viewer.active)
             Qt.callLater(function() {
                 // The browser window stays hidden while the viewer presents, so this only
                 // recovers focus the viewer genuinely lost. The stamp debounces bursts of
                 // activation changes instead of answering every one of them.
-                if (window.active && imageViewer.visible && !imageViewer.active
+                if (viewer && window.imageViewer === viewer && window.active && viewer.visible && !viewer.active
                         && Date.now() - window.viewerActivationStamp >= 400) {
                     window.viewerActivationStamp = Date.now()
-                    imageViewer.requestActivate()
+                    viewer.requestActivate()
                 }
             })
     }
 
-    ApplicationWindow {
-        id: imageViewer
-        objectName: "imageViewerWindow"
-        // Deliberately not transient: the browser window is hidden while this viewer
-        // presents the screen, and an owned window would be hidden together with its
-        // owner on both Windows and Cocoa.
-        title: window.title
-        flags: Qt.Window | Qt.FramelessWindowHint
-        color: Theme.canvasBackground
-        topPadding: 0
-        palette: window.palette
-        visible: false
-        onVisibleChanged: fullScreenPresentation.setActive(visible)
-        onClosing: function(close) {
-            if (window.forceApplicationClose || window.applicationExitPending)
-                return
-            close.accepted = false
-            Qt.callLater(window.closeFullScreen)
+    Component {
+        id: imageViewerComponent
+        ApplicationWindow {
+            id: viewer
+            objectName: "imageViewerWindow"
+            // An owned window would hide together with the browser on Windows and Cocoa.
+            transientParent: null
+            title: window.title
+            flags: Qt.Window | Qt.FramelessWindowHint
+            color: Theme.canvasBackground
+            topPadding: 0
+            palette: window.palette
+            visible: false
+            onVisibleChanged: {
+                if (window.imageViewer === viewer)
+                    fullScreenPresentation.setActive(visible)
+            }
+            onClosing: function(close) {
+                if (window.forceApplicationClose || window.applicationExitPending)
+                    return
+                close.accepted = false
+                Qt.callLater(function() {
+                    if (window.imageViewer === viewer)
+                        window.closeFullScreen()
+                })
+            }
         }
     }
 
