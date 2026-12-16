@@ -2,6 +2,7 @@
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
 
 !ifndef STAGE_DIR
   !error "STAGE_DIR must point to the deployed application directory"
@@ -45,6 +46,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) Lumen contributors"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom ShowInstallOptions
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 
@@ -58,6 +60,14 @@ Var updatePid
 Var updateStage
 Var updateBackup
 Var updateUnsafeTree
+Var skipDesktopShortcut
+
+LangString InstallOptionsTitle ${LANG_ENGLISH} "Installation Options"
+LangString InstallOptionsTitle ${LANG_SIMPCHINESE} "安装选项"
+LangString InstallOptionsSubtitle ${LANG_ENGLISH} "Choose your preferences before installing ${APP_NAME}."
+LangString InstallOptionsSubtitle ${LANG_SIMPCHINESE} "请在安装 ${APP_NAME} 前选择所需选项。"
+LangString SkipDesktopShortcut ${LANG_ENGLISH} "Do not create a desktop shortcut"
+LangString SkipDesktopShortcut ${LANG_SIMPCHINESE} "不创建桌面快捷方式"
 
 LangString UpdateRestartFailed ${LANG_ENGLISH} "Lumen could not complete the update. Try opening Lumen from the Start menu."
 LangString UpdateRestartFailed ${LANG_SIMPCHINESE} "Lumen 无法完成更新。请尝试从开始菜单打开 Lumen。"
@@ -65,6 +75,7 @@ LangString UpdateRestoreFailed ${LANG_ENGLISH} "Lumen could not restore the prev
 LangString UpdateRestoreFailed ${LANG_SIMPCHINESE} "Lumen 无法还原到原安装位置。旧版本位于 $updateBackup。"
 
 Function .onInit
+  StrCpy $skipDesktopShortcut ${BST_UNCHECKED}
   ${GetParameters} $0
   ${GetOptions} "$0" "/UPDATEPID=" $updatePid
   IfErrors normal_start
@@ -81,6 +92,25 @@ invalid_install:
   SetErrorLevel 1
   Abort
 normal_start:
+FunctionEnd
+
+Function ShowInstallOptions
+  !insertmacro MUI_HEADER_TEXT "$(InstallOptionsTitle)" "$(InstallOptionsSubtitle)"
+  nsDialogs::Create 1018
+  Pop $0
+  StrCmp $0 error 0 +2
+    Abort
+
+  ${NSD_CreateCheckbox} 0 0 100% 12u "$(SkipDesktopShortcut)"
+  Pop $0
+  ${NSD_SetState} $0 $skipDesktopShortcut
+  ${NSD_OnClick} $0 RememberDesktopShortcutOption
+  nsDialogs::Show
+FunctionEnd
+
+Function RememberDesktopShortcutOption
+  Pop $0
+  ${NSD_GetState} $0 $skipDesktopShortcut
 FunctionEnd
 
 Function ExtractApplication
@@ -227,6 +257,8 @@ normal_install:
   CreateDirectory "$SMPROGRAMS\Lumen"
   CreateShortcut "$SMPROGRAMS\Lumen\Lumen.lnk" "$INSTDIR\${APP_EXE}"
   CreateShortcut "$SMPROGRAMS\Lumen\Uninstall Lumen.lnk" "$INSTDIR\Uninstall.exe"
+  StrCmp $skipDesktopShortcut ${BST_CHECKED} +2
+    CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}"
 
   WriteRegStr HKCU "${APP_REGISTRY_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${APP_REGISTRY_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
@@ -241,6 +273,7 @@ install_done:
 SectionEnd
 
 Section "Uninstall"
+  Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\Lumen\Lumen.lnk"
   Delete "$SMPROGRAMS\Lumen\Uninstall Lumen.lnk"
   RMDir "$SMPROGRAMS\Lumen"
