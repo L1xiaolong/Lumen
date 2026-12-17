@@ -122,18 +122,18 @@ PY
   esac
 fi
 
-upload() {
-  local source="$1" key="$2" content_type="$3" size length
+transfer() {
+  local source="$1" key="$2"
+  shift 2
   case "$source" in
-    /*) ;;
+    /*|cos://*) ;;
     *) source="$PWD/$source" ;;
   esac
   echo "Uploading ${source##*/} to cos://${COS_BUCKET}/${key}"
   if ! (
     cd "$work"
     coscli cp "$source" "cos://lumen/${key}" \
-      --meta "Content-Type:${content_type}#Cache-Control:no-cache" \
-      --part-size 64 --err-retry-num 2 --disable-log -c "$work/cos.yaml"
+      "$@" --err-retry-num 2 --disable-log -c "$work/cos.yaml"
   ); then
     for report in "$work"/coscli_output/*/error.report; do
       if [[ -s "$report" ]]; then
@@ -143,20 +143,46 @@ upload() {
     done
     return 1
   fi
-  size="$(wc -c < "$source" | tr -d '[:space:]')"
+}
+
+verify_public_size() {
+  local key="$1" size="$2" length
   length="$(curl --silent --show-error --fail --retry 3 --max-time 30 --head \
     --header 'Cache-Control: no-cache' "$base/$key" | tr -d '\r' |
-    awk 'tolower($1) == "content-length:" { bytes = $2 } END { print bytes }')"
+    awk 'tolower($1) == "content-length:" { bytes = $2 } END { print bytes }')" || return 1
   if [[ "$length" != "$size" ]]; then
     echo "Unexpected public object size for $key: ${length:-missing}, expected $size" >&2
-    exit 1
+    return 1
   fi
+}
+
+upload() {
+  local source="$1" key="$2" content_type="$3"
+  transfer "$source" "$key" --part-size 8 --thread-num 6 \
+    --meta "Content-Type:${content_type}#Cache-Control:no-cache"
+  verify_public_size "$key" "$(wc -c < "$source" | tr -d '[:space:]')"
   if [[ "$key" == */release.json ]]; then
     curl --silent --show-error --fail --retry 3 --max-time 30 \
       --header 'Cache-Control: no-cache' --output "$work/public.json" "$base/$key"
     cmp "$work/public.json" "$source"
   fi
 }
+
+mac_size="$(wc -c < "$mac_installer" | tr -d '[:space:]')"
+windows_size="$(wc -c < "$windows_installer" | tr -d '[:space:]')"
+if [[ "$promote" == true ]] && cmp -s "$work/current.json" "$work/release.json" &&
+    verify_public_size "releases/$tag/${mac_installer##*/}" "$mac_size" &&
+    verify_public_size "releases/$tag/${windows_installer##*/}" "$windows_size" &&
+    verify_public_size latest/Lumen-latest-arm64.dmg "$mac_size" &&
+    verify_public_size latest/Lumen-Setup-latest.exe "$windows_size" &&
+    { [[ -z "$appcast" ]] || verify_public_size "releases/$tag/lumen-appcast.xml" \
+        "$(wc -c < "$appcast" | tr -d '[:space:]')"; } &&
+    curl --silent --show-error --fail --retry 3 --max-time 30 \
+      --output "$work/public.json" "$base/releases/$tag/release.json" &&
+    cmp -s "$work/public.json" "$work/release.json"; then
+  echo "COS already serves the verified $tag release. Reusing its objects."
+  exit 0
+fi
 
 upload "$mac_installer" "releases/$tag/${mac_installer##*/}" application/octet-stream
 upload "$windows_installer" "releases/$tag/${windows_installer##*/}" application/octet-stream
@@ -166,8 +192,10 @@ fi
 upload "$work/release.json" "releases/$tag/release.json" 'application/json; charset=utf-8'
 
 if [[ "$promote" == true ]]; then
-  upload "$mac_installer" latest/Lumen-latest-arm64.dmg application/octet-stream
-  upload "$windows_installer" latest/Lumen-Setup-latest.exe application/octet-stream
+  transfer "cos://lumen/releases/$tag/${mac_installer##*/}" latest/Lumen-latest-arm64.dmg --part-size 64
+  verify_public_size latest/Lumen-latest-arm64.dmg "$mac_size"
+  transfer "cos://lumen/releases/$tag/${windows_installer##*/}" latest/Lumen-Setup-latest.exe --part-size 64
+  verify_public_size latest/Lumen-Setup-latest.exe "$windows_size"
   upload "$work/release.json" latest/release.json 'application/json; charset=utf-8'
   echo "Published $tag as the latest stable COS release."
 else
