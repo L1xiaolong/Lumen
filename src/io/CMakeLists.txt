@@ -63,6 +63,8 @@ qt_add_library(mvpview_io STATIC
     raw_preset_store.cpp
     qt_image_decoder.h
     qt_image_decoder.cpp
+    png_preview_decoder.h
+    png_preview_decoder.cpp
     sequence_image_codec.h
     sequence_image_codec.cpp
     jxl_exr_decoder.h
@@ -97,7 +99,7 @@ qt_add_library(mvpview_io STATIC
 )
 
 target_include_directories(mvpview_io PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg Exiv2::exiv2lib mvpview_miniz
+target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG Exiv2::exiv2lib mvpview_miniz
     JpegXL::JpegXL OpenEXR::OpenEXR)
 if(TARGET libjpeg-turbo::turbojpeg)
     target_sources(mvpview_io PRIVATE jpeg_stripe_cache.cpp)
@@ -114,7 +116,25 @@ target_link_libraries(mvpview_io
         mvpview_io_exiv2_adapter
         mvpview_io_lcms2_adapter
 )
+# The accelerated indexed-PNG path is optional. libpng handles all other builds.
+find_package(libdeflate CONFIG QUIET)
+if(TARGET libdeflate::libdeflate_shared OR TARGET libdeflate::libdeflate_static)
+    target_sources(mvpview_io PRIVATE png_indexed_decoder.cpp png_indexed_decoder.h)
+    if(TARGET libdeflate::libdeflate_shared)
+        target_link_libraries(mvpview_io PRIVATE libdeflate::libdeflate_shared)
+    else()
+        target_link_libraries(mvpview_io PRIVATE libdeflate::libdeflate_static)
+    endif()
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_FAST_INDEXED_PNG)
+endif()
 mvpview_enable_warnings(mvpview_io)
+
+if(BUILD_TESTING)
+    add_executable(png_viewport_test png_viewport_test.cpp)
+    target_link_libraries(png_viewport_test PRIVATE mvpview_io)
+    add_test(NAME png_viewport COMMAND png_viewport_test)
+    set_tests_properties(png_viewport PROPERTIES TIMEOUT 30)
+endif()
 
 find_package(TIFF QUIET)
 find_package(GIF QUIET)

@@ -3,6 +3,7 @@
 
 #include "core/comparison_pixel_probe.h"
 #include "core/nominal_gpu_bytes.h"
+#include "io/png_preview_decoder.h"
 #include "render/bayer_render_parameters.h"
 #include "render/yuv_render_parameters.h"
 
@@ -202,6 +203,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         std::unique_ptr<QRhiTexture> raw;
         std::unique_ptr<QRhiShaderResourceBindings> sideBindings;
         QRect encodedSourceRect;
+        QRect rasterRegion;
+        int rasterStep = 1;
         bool gpuYuv = false;
         bool gpuBayer = false;
 
@@ -509,7 +512,45 @@ class Renderer final : public QQuickRhiItemRenderer {
         resourceCreated(bayerCompareBindings_->create(), "bayerCompareBindings");
     }
 
+    void updateRasterTextures() {
+        if (itemSize_.isEmpty()) return;
+        const double dpr = double(renderTarget()->pixelSize().width()) / itemSize_.width();
+        for (int index = 0; index < frames_.size() && index < kMaximumImages; ++index) {
+            const auto& frame = frames_.at(index);
+            auto& slot = slots_[size_t(index)];
+            if (!frame || frame->mappedPixels.isNull()) {
+                slot.rasterRegion = {};
+                continue;
+            }
+            // Wipe comparison shares the reference image's normalized viewport.
+            const int reference = presentationMode_ == 0 ? index : 0;
+            const auto cell = comparisonCell(reference, int(frames_.size()), presentationMode_, itemSize_);
+            const auto state = viewStates_.value(reference);
+            const auto referenceSize = logicalSize(frames_.value(reference));
+            const auto& pixels = frame->mappedPixels;
+            const auto normalized = ViewTransform::visibleNormalizedRect(cell.size(), referenceSize, state);
+            const double scale = state.pixelsPerImagePixel * dpr * referenceSize.width() / pixels.width();
+            QRect visible;
+            int step = 1;
+            if (!normalized.isEmpty() && scale * pixels.width() > frame->descriptor.size.width()) {
+                visible = QRectF(normalized.x() * pixels.width(), normalized.y() * pixels.height(),
+                                 normalized.width() * pixels.width(), normalized.height() * pixels.height())
+                              .toAlignedRect().intersected(pixels.rect());
+                while (step < 65536 && scale * step <= 0.5) step *= 2;
+            }
+            if (visible.isEmpty() ? slot.rasterRegion.isEmpty()
+                                  : slot.rasterStep == step && slot.rasterRegion.contains(visible) &&
+                                    pixels.rect().contains(slot.rasterRegion)) continue;
+            const int margin = 64 * step;
+            slot.rasterRegion = visible.isEmpty() ? QRect{} :
+                visible.adjusted(-margin, -margin, margin, margin).intersected(pixels.rect());
+            slot.rasterStep = step;
+            slotDirty_[size_t(index)] = resourcesDirty_ = true;
+        }
+    }
+
     void updateViewportTexture() {
+        updateRasterTextures();
         QRect visible;
         int sampleStep = 1;
         constexpr qsizetype minimumViewportTextureBytes = 64LL * 1024 * 1024;
@@ -579,7 +620,17 @@ class Renderer final : public QQuickRhiItemRenderer {
                 encoded.fill(Qt::transparent);
             }
             slot.encodedSourceRect = frame ? frame->decodedRegion : QRect{};
-            if (index == 0 && !viewportSourceRect_.isEmpty()) {
+            if (frame && !slot.rasterRegion.isEmpty()) {
+                const auto region = slot.rasterRegion;
+                const int step = slot.rasterStep;
+                const auto maximum = QSize((region.width() + step - 1) / step,
+                                           (region.height() + step - 1) / step).boundedTo({8192, 8192});
+                auto detail = pngViewport(frame->mappedPixels, region, maximum);
+                if (!detail.isNull()) {
+                    encoded = std::move(detail);
+                    slot.encodedSourceRect = region;
+                }
+            } else if (index == 0 && !viewportSourceRect_.isEmpty()) {
                 QImage region = viewportImage(encoded);
                 if (!region.isNull()) {
                     encoded = std::move(region);
@@ -669,8 +720,14 @@ class Renderer final : public QQuickRhiItemRenderer {
         const QRectF region = sourceRect.isEmpty() ? QRectF(QPointF{}, imageSize) : QRectF(sourceRect);
         const double imageWidth = region.width() * state.pixelsPerImagePixel;
         const double imageHeight = region.height() * state.pixelsPerImagePixel;
-        const QPointF center = cell.topLeft() + ViewTransform::imageToWidget(
+        QPointF center = cell.topLeft() + ViewTransform::imageToWidget(
             region.center(), cell.size(), imageSize, state);
+        if (!sourceRect.isEmpty() && !frames_.at(sourceSlot)->mappedPixels.isNull() &&
+            qFuzzyCompare(state.pixelsPerImagePixel, 1.0)) {
+            // Odd dimensions can leave the texture half a texel off the pixel grid.
+            const QPointF halfExtent(imageWidth / 2, imageHeight / 2);
+            center = QPointF((center - halfExtent).toPoint()) + halfExtent;
+        }
         const float ndcX = static_cast<float>(2.0 * center.x() / itemSize_.width() - 1.0);
         const float ndcY = static_cast<float>(1.0 - 2.0 * center.y() / itemSize_.height());
         QMatrix4x4 model;
@@ -842,14 +899,19 @@ class Renderer final : public QQuickRhiItemRenderer {
                                          0, static_cast<quint32>(sizeof(sourceValues)),
                                          sourceValues.data());
         }
-        const std::array<float, 8> compareValues{static_cast<float>(presentationMode_),
-                                                 static_cast<float>(compareAmount_),
-                                                 0.F,
-                                                 0.F,
-                                                 0.F,
-                                                 0.F,
-                                                 0.F,
-                                                 0.F};
+        const auto textureRect = [this](int index) {
+            const auto rect = slots_[size_t(index)].encodedSourceRect;
+            const auto size = logicalSize(frames_.value(index));
+            if (rect.isEmpty() || size.isEmpty()) return QRectF(0, 0, 1, 1);
+            return QRectF(double(rect.x()) / size.width(), double(rect.y()) / size.height(),
+                          double(rect.width()) / size.width(), double(rect.height()) / size.height());
+        };
+        const auto first = textureRect(0);
+        const auto second = textureRect(1);
+        const std::array<float, 8> compareValues{
+            float(presentationMode_), float((compareAmount_ - first.x()) / first.width()), 0.F, 0.F,
+            float(first.width() / second.width()), float(first.height() / second.height()),
+            float((first.x() - second.x()) / second.width()), float((first.y() - second.y()) / second.height())};
         updates->updateDynamicBuffer(compareUniform_.get(), 0, 32, compareValues.data());
 
         const QSize outputSize = renderTarget()->pixelSize();

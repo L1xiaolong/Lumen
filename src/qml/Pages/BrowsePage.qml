@@ -532,7 +532,7 @@ Rectangle {
                 root.controller.galleryFullResolution === undefined
                     ? false : root.controller.galleryFullResolution
             readonly property bool useFullResolutionTexture:
-                fullResolutionAvailable && actualPixels && manualZoom >= 1.0 &&
+                fullResolutionAvailable && !root.controller.galleryHasRaster && actualPixels && manualZoom >= 1.0 &&
                 !root.smoothDisplay
             function fitImage() {
                 actualPixels = false
@@ -796,6 +796,7 @@ Rectangle {
                     Image {
                         id: galleryImage
                         objectName: "galleryImage"
+                        visible: !galleryRasterViewport.visible
                         readonly property bool fitPresentation: !galleryWorkspace.actualPixels &&
                             root.controller.galleryHasPresentationSize
                         readonly property real availableWidth: Math.max(1, galleryFlick.width - 36)
@@ -832,6 +833,20 @@ Rectangle {
                             if (status === Image.Ready && galleryProbeArea.containsMouse)
                                 galleryWorkspace.refreshPixelProbe()
                         }
+                    }
+
+                    PngViewport {
+                        id: galleryRasterViewport
+                        objectName: "galleryRasterViewport"
+                        visible: galleryWorkspace.actualPixels && root.controller.galleryHasRaster
+                        x: galleryFlick.contentX
+                        y: galleryFlick.contentY
+                        width: galleryFlick.width
+                        height: galleryFlick.height
+                        raster: root.controller.galleryRaster
+                        imageRect: Qt.rect(galleryImage.x - x, galleryImage.y - y,
+                                           galleryImage.width, galleryImage.height)
+                        smooth: root.smoothDisplay
                     }
 
                     MouseArea {

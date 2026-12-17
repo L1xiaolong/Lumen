@@ -117,6 +117,8 @@ open -a Lumen --args /path/to/images
 | Qt | 6.9+；`Core`、`Gui`、`Network`、`Quick`、`QuickControls2`、`QuickLayouts`、`QuickTemplates2`、`Svg`、`ShaderTools`、`LinguistTools`，及**同版本 `Qt6::GuiPrivate` 私有开发头文件** |
 | LibRaw / Exiv2 | LibRaw 0.21+、Exiv2 0.28+；用于相机 RAW 解码与 EXIF/XMP 元数据读写 |
 | libjpeg-turbo | 3.1.2+；用于全景缩采样、局部解码与瓦片解码 |
+| libpng | 逐行解码超大 PNG，按可见区域读取原始像素 |
+| libdeflate | 可选，加速超大 8 位非交错调色板 PNG。内存充足时只缓存概览，放大时使用无损原图像素 |
 | libjxl / OpenEXR | 用于 JPEG XL 与 OpenEXR 解码（OpenEXR 需 3.3+） |
 | giflib | 用于 GIF 相关解码依赖 |
 | LittleCMS | 可选，2.x；提供内嵌 ICC 色彩管理，未找到时自动禁用 |
@@ -136,7 +138,7 @@ cd Lumen
 安装 Homebrew 与 Xcode Command Line Tools 后：
 
 ```sh
-brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf giflib
+brew install cmake qt libraw exiv2 jpeg-turbo libpng libdeflate jpeg-xl openexr little-cms2 pkgconf giflib
 ./build_macos.sh release
 
 # 生成包含运行依赖的 DMG 与便携 ZIP，输出到 dist/
@@ -173,7 +175,7 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-qt6-svg mingw-w64-ucrt-x86_64-qt6-shadertools \
   mingw-w64-ucrt-x86_64-qt6-tools \
   mingw-w64-ucrt-x86_64-libraw mingw-w64-ucrt-x86_64-exiv2 \
-  mingw-w64-ucrt-x86_64-libjpeg-turbo \
+  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate \
   mingw-w64-ucrt-x86_64-libjxl mingw-w64-ucrt-x86_64-openexr \
   mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-python \
   mingw-w64-ucrt-x86_64-nsis
