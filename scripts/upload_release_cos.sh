@@ -83,7 +83,8 @@ config = {"cos": {"base": {
     "sessiontoken": os.environ.get("COS_SESSION_TOKEN", ""),
     "disableencryption": "true",
     "disableautofetchbuckettype": "true",
-}, "buckets": [{"name": os.environ["COS_BUCKET"], "alias": "lumen", "region": os.environ["COS_REGION"]}]}}
+}, "buckets": [{"name": os.environ["COS_BUCKET"], "alias": "lumen", "region": os.environ["COS_REGION"],
+                 "endpoint": f"cos.{os.environ['COS_REGION']}.myqcloud.com"}]}}
 (work / "cos.yaml").write_text(json.dumps(config), encoding="utf-8")
 PY
 
@@ -128,12 +129,20 @@ upload() {
     *) source="$PWD/$source" ;;
   esac
   echo "Uploading ${source##*/} to cos://${COS_BUCKET}/${key}"
-  (
+  if ! (
     cd "$work"
     coscli cp "$source" "cos://lumen/${key}" \
       --meta "Content-Type:${content_type}#Cache-Control:no-cache" \
-      --retry-num 3 --disable-log -c "$work/cos.yaml"
-  )
+      --part-size 64 --err-retry-num 2 --disable-log -c "$work/cos.yaml"
+  ); then
+    for report in "$work"/coscli_output/*/error.report; do
+      if [[ -s "$report" ]]; then
+        tail -n 8 "$report" |
+          sed -E 's/(q-(ak|signature)=)[^&[:space:]]+/\1[redacted]/g' >&2
+      fi
+    done
+    return 1
+  fi
   size="$(wc -c < "$source" | tr -d '[:space:]')"
   length="$(curl --silent --show-error --fail --retry 3 --max-time 30 --head \
     --header 'Cache-Control: no-cache' "$base/$key" | tr -d '\r' |
