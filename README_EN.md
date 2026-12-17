@@ -82,7 +82,7 @@ Open 2–4 browser panes (`P1`–`P4`) to select images across different folders
 | Headerless RAW / YUV | Bayer RAW10 / RAW12 / RAW16, YUV NV12 / NV21 / I420 / P010; automatic parameter matching from filename, file size, and saved presets, plus interactive editing |
 | 360° Panorama | Equirectangular JPEGs with GPano metadata; tiled streaming for single-scan images up to 32K wide |
 
-> **Note**: Support for HEIF / HEIC and AVIF (`.heif`, `.heic`, `.avif`) has been removed on macOS and Windows. Official installers on both platforms also disable the TIFF, WebP, and DICOM decoders to keep packages lean.
+> **Note**: Support for HEIF / HEIC and AVIF (`.heif`, `.heic`, `.avif`) has been removed on macOS and Windows. Official installers on both platforms support TIFF (.tif and .tiff) and disable WebP and DICOM decoding to keep packages lean.
 
 ## Download and run
 
@@ -118,7 +118,7 @@ These dependencies are required only when **building from source**. The reposito
 | LibRaw / Exiv2 | LibRaw 0.21+ and Exiv2 0.28+ for camera RAW decoding and EXIF/XMP metadata |
 | libjpeg-turbo | 3.1.2+ for scaled JPEG decoding, region decoding, and panorama tiles |
 | libpng | Streaming large PNG decode and native-resolution viewport access |
-| libdeflate | Optional fast path for large, non-interlaced 8-bit palette PNGs. When memory permits, only the overview is cached on disk. Zoom uses lossless source pixels. |
+| libdeflate / zstd | Optional streaming decode for large, non-interlaced 8-bit palette PNGs. Lossless tiles stay in memory and only the overview is cached on disk. |
 | libjxl / OpenEXR | JPEG XL and OpenEXR decoding (OpenEXR 3.3+) |
 | giflib | GIF decoding support |
 | LittleCMS | Optional, 2.x; enables embedded ICC color management and is automatically disabled if unavailable |
@@ -138,7 +138,7 @@ cd Lumen
 After installing Homebrew and Xcode Command Line Tools:
 
 ```sh
-brew install cmake qt libraw exiv2 jpeg-turbo libpng libdeflate jpeg-xl openexr little-cms2 pkgconf giflib
+brew install cmake qt libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr little-cms2 pkgconf giflib
 ./build_macos.sh release
 
 # Create a DMG and portable ZIP with runtime dependencies in dist/
@@ -175,8 +175,8 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-qt6-svg mingw-w64-ucrt-x86_64-qt6-shadertools \
   mingw-w64-ucrt-x86_64-qt6-tools \
   mingw-w64-ucrt-x86_64-libraw mingw-w64-ucrt-x86_64-exiv2 \
-  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate \
-  mingw-w64-ucrt-x86_64-libjxl mingw-w64-ucrt-x86_64-openexr \
+  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-zstd \
+  mingw-w64-ucrt-x86_64-libtiff mingw-w64-ucrt-x86_64-libjxl mingw-w64-ucrt-x86_64-openexr \
   mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-python \
   mingw-w64-ucrt-x86_64-nsis
 ```

@@ -15,6 +15,12 @@
 #include <QtEndian>
 #include <libdeflate.h>
 #include <png.h>
+#include <zstd.h>
+#include "../../third_party/deflate_stream/stream.h"
+#include <QCache>
+#include <QThreadPool>
+#include <QSemaphore>
+#include <vector>
 
 #include <algorithm>
 #include <cstring>
@@ -55,39 +61,58 @@ qint64 availableMemory() {
     return 0;
 }
 
-// One deflate stream spans all consecutive IDAT chunks. Verify the container CRCs
-// here and the stream's Adler-32 in libdeflate before publishing any image.
-bool readStream(QFile& file, const DecodeRequest& request, QByteArray& compressed) {
-    if (!file.seek(8)) return false;
-    bool ended = false;
-    const auto size = file.size();
-    if (size <= 0 || size > maxInput) return false;
-    compressed.resize(size);
-    qsizetype used = 0;
-    while (!request.isCancelled()) {
-        uchar header[8], crc[4];
-        if (file.read(reinterpret_cast<char*>(header), 8) != 8) return false;
-        const qint64 length = qFromBigEndian<quint32>(header);
-        const auto* tag = header + 4;
-        if (length > size - file.pos() - 4) return false;
-        const bool data = std::memcmp(tag, "IDAT", 4) == 0;
-        if (!data && used) ended = true;
-        if (data && ended) return false;
-        if (!data && !(tag[0] & 32) && std::memcmp(tag, "IHDR", 4) &&
-            std::memcmp(tag, "PLTE", 4) && std::memcmp(tag, "IEND", 4)) return false;
-        auto* dest = compressed.data() + used;
-        if (file.read(dest, length) != length || file.read(reinterpret_cast<char*>(crc), 4) != 4)
-            return false;
-        const auto hash = libdeflate_crc32(libdeflate_crc32(0, tag, 4), dest, size_t(length));
-        if (hash != qFromBigEndian<quint32>(crc)) return false;
-        if (data) used += length;
-        if (std::memcmp(tag, "IEND", 4) == 0) {
-            compressed.resize(used);
-            return used > 0 && length == 0;
+// Flatten IDAT chunks without copying the entire file. A short read marks
+// the end of the zlib stream. No image is published until IEND and Adler pass.
+struct PngInput {
+    QFile& file;
+    const DecodeRequest& request;
+    qint64 remaining = 0;
+    quint32 crc = 0;
+    bool data = false, started = false, closed = false, ended = false, failed = false;
+
+    size_t read(uchar* dest, size_t count) {
+        size_t used = 0;
+        while (used < count && !ended && !failed) {
+            if (request.isCancelled()) { failed = true; break; }
+            if (!remaining) {
+                uchar word[4];
+                if (started && (file.read(reinterpret_cast<char*>(word), 4) != 4 ||
+                                qFromBigEndian<quint32>(word) != crc)) {
+                    failed = true;
+                    break;
+                }
+                uchar header[8];
+                if (file.read(reinterpret_cast<char*>(header), 8) != 8) { failed = true; break; }
+                const auto* tag = header + 4;
+                remaining = qFromBigEndian<quint32>(header);
+                started = true;
+                crc = libdeflate_crc32(0, tag, 4);
+                const bool idat = !std::memcmp(tag, "IDAT", 4);
+                if (data && !idat) closed = true;
+                data = idat;
+                if (idat && closed) { failed = true; break; }
+                if (!std::memcmp(tag, "IEND", 4)) {
+                    ended = closed && !remaining && file.read(reinterpret_cast<char*>(word), 4) == 4 &&
+                            qFromBigEndian<quint32>(word) == crc;
+                    failed = !ended;
+                    break;
+                }
+                if (!idat && !(tag[0] & 32) && std::memcmp(tag, "IHDR", 4) &&
+                    std::memcmp(tag, "PLTE", 4)) { failed = true; break; }
+                if (!remaining) continue;
+            }
+            const auto take = std::min(size_t(remaining), count - used);
+            if (file.read(reinterpret_cast<char*>(dest + used), qint64(take)) != qint64(take)) {
+                failed = true;
+                break;
+            }
+            crc = libdeflate_crc32(crc, dest + used, take);
+            remaining -= qint64(take);
+            if (data) used += take;
         }
+        return used;
     }
-    return false;
-}
+};
 
 // Palette PNGs have one byte per pixel. Sub is a prefix sum modulo 256.
 void undoSub(uchar* row, int width) {
@@ -131,45 +156,249 @@ bool undoFilter(uchar* row, const uchar* above, int width, int filter) {
     return true;
 }
 
-struct Raster {
-    QByteArray bytes;
-    QImage overview;
+constexpr int tileWidth = 512;
+constexpr int tileHeight = 128;
+constexpr int tileArea = tileWidth * tileHeight;
+
+struct Raster final : PngTiles {
+    int columns = 0;
+    std::vector<QByteArray> blocks;
+    mutable QMutex mutex;
+    mutable QCache<int, QByteArray> cache{256}; // 16 MiB of hot source pixels
+
+    qsizetype cost() const override {
+        qsizetype total = overview.sizeInBytes() + 256 * tileArea;
+        for (const auto& block : blocks) total += block.capacity();
+        return total;
+    }
+
+    QByteArray tile(int id) const {
+        {
+            QMutexLocker lock(&mutex);
+            if (auto* hit = cache.object(id)) return *hit;
+        }
+        const auto& encoded = blocks[size_t(id)];
+        if (encoded.size() == tileArea) return encoded;
+        QByteArray raw(tileArea, Qt::Uninitialized);
+        if (ZSTD_decompress(raw.data(), tileArea, encoded.constData(), size_t(encoded.size())) != tileArea)
+            return {};
+        QMutexLocker lock(&mutex);
+        cache.insert(id, new QByteArray(raw));
+        return raw;
+    }
+
+    QColor pixel(QPoint point) const override {
+        if (!QRect(QPoint{}, extent).contains(point)) return {};
+        const int x = point.x(), y = point.y();
+        const auto block = tile((y / tileHeight) * columns + x / tileWidth);
+        if (block.isEmpty()) return {};
+        return QColor::fromRgba(overview.color(uchar(block[(y % tileHeight) * tileWidth + x % tileWidth])));
+    }
+
+    QImage read(QRect region, QSize output) const override {
+        if (output.isEmpty() || !QRect(QPoint{}, extent).contains(region)) return {};
+        QImage result(output, QImage::Format_Indexed8);
+        if (result.isNull()) return {};
+        result.setColorTable(overview.colorTable());
+        result.setColorSpace(overview.colorSpace());
+        const auto sample = [](int i, int length, int n) { return int((2LL*i+1)*length/(2LL*n)); };
+        for (int y = 0; y < output.height(); ++y) {
+            const int sy = region.top() + sample(y, region.height(), output.height());
+            auto* dst = result.scanLine(y);
+            for (int x = 0; x < output.width();) {
+                const int sx = region.left() + sample(x, region.width(), output.width());
+                const auto block = tile((sy / tileHeight) * columns + sx / tileWidth);
+                if (block.isEmpty()) return {};
+                const auto* row = block.constData() + (sy % tileHeight) * tileWidth;
+                if (region.width() == output.width()) {
+                    const int n = std::min(tileWidth - sx % tileWidth, output.width() - x);
+                    std::memcpy(dst+x, row + sx % tileWidth, size_t(n));
+                    x += n;
+                } else {
+                    int col = sx;
+                    do {
+                        dst[x++] = uchar(row[col % tileWidth]);
+                        if (x == output.width()) break;
+                        col = region.left() + sample(x, region.width(), output.width());
+                    } while (col / tileWidth == sx / tileWidth);
+                }
+            }
+        }
+        return result.convertToFormat(QImage::Format_RGBA8888);
+    }
+
+    bool compressBand(const QByteArray& band, int top, const DecodeRequest& request) {
+        const int rows = std::min(tileHeight, extent.height() - top);
+        std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> ctx(ZSTD_createCCtx(), ZSTD_freeCCtx);
+        if (!ctx) return false;
+        QByteArray scratch(tileArea, 0), compressed(tileArea, Qt::Uninitialized);
+        for (int col = 0; col < columns; ++col) {
+            if (request.isCancelled()) return false;
+            const int x = col * tileWidth;
+            const int width = std::min(tileWidth, extent.width() - x);
+            if (width < tileWidth) scratch.fill(0);
+            for (int y = 0; y < rows; ++y)
+                std::memcpy(scratch.data() + y * tileWidth,
+                            band.constData() + y * extent.width() + x, size_t(width));
+            const size_t n = ZSTD_compressCCtx(ctx.get(), compressed.data(), tileArea,
+                                              scratch.constData(), tileArea, 1);
+            blocks[size_t(top / tileHeight * columns + col)] =
+                n >= tileArea ? QByteArray(scratch.constData(), tileArea) :
+                                QByteArray(compressed.constData(), qsizetype(n));
+        }
+        return true;
+    }
+};
+
+// One sequential PNG filter chain, with independent compression workers.
+// At most four completed bands and two inflate buffers can wait for a worker.
+struct Pipeline {
+    PngInput input;
+    Raster& raster;
+    std::atomic_bool failed{false};
+    quint32 adler = 1;
+    int y = 0, oy = 0, used = 0;
+    QByteArray row, previous, band;
+    QSemaphore bandSlots{4}, chunkSlots{2};
+    QThreadPool compression, filters, reader;
+    // Two slots overlap file I/O and CRC verification with the serial Huffman decoder.
+    QByteArray chunks[2];
+    // The consumer is ordered. With at most two outstanding chunks the third
+    // window is always available to the decoder without copying its output.
+    QByteArray windows[3];
+    int writing = 0;
+    QSemaphore freeSlots{2}, ready;
+    std::atomic_bool stopping{false};
+    int chunkIndex = 0;
+    qsizetype offset = 0;
+
+    void prefetch() {
+        reader.start([this] {
+            for (int i = 0; ; i ^= 1) {
+                freeSlots.acquire();
+                if (stopping) return;
+                auto& chunk = chunks[i];
+                try {
+                    chunk.resize(2 * MiB);
+                    chunk.resize(qsizetype(input.read(reinterpret_cast<uchar*>(chunk.data()), size_t(chunk.size()))));
+                } catch (...) {
+                    failed = true;
+                    chunk.clear();
+                }
+                const bool last = chunk.size() < 2 * MiB;
+                ready.release();
+                if (last) return;
+            }
+        });
+    }
+
+    Pipeline(QFile& file, const DecodeRequest& request, Raster& target)
+        : input{file, request}, raster(target), row(target.extent.width()+1, Qt::Uninitialized) {
+        for (auto& window : windows) window.resize(LUMEN_INFLATE_WINDOW);
+        filters.setMaxThreadCount(1);
+        compression.setMaxThreadCount(4);
+    }
+
+    bool consume(const char* bytes, int n) {
+        const int width = raster.extent.width(), height = raster.extent.height();
+        auto& overview = raster.overview;
+        adler = libdeflate_adler32(adler, bytes, size_t(n));
+        while (n > 0) {
+            if (y >= height || failed || input.request.isCancelled()) return false;
+            const int take = std::min(n, width + 1 - used);
+            const bool whole = take == width + 1;
+            const auto* src = whole ? bytes : row.constData();
+            if (!whole) std::memcpy(row.data() + used, bytes, size_t(take));
+            used += take;
+            bytes += take;
+            n -= take;
+            if (used < width + 1) continue;
+            used = 0;
+            if (y % tileHeight == 0) band.resize(qsizetype(width) * tileHeight);
+            auto* dst = reinterpret_cast<uchar*>(band.data()) + (y % tileHeight) * width;
+            const auto* above = y % tileHeight ? dst - width :
+                y ? reinterpret_cast<const uchar*>(previous.constData()) : nullptr;
+            std::memcpy(dst, src+1, size_t(width));
+            if (!undoFilter(dst, above, width, uchar(src[0]))) return false;
+            if (oy < overview.height() && y == (2LL*oy+1)*height/(2LL*overview.height())) {
+                auto* out = overview.scanLine(oy++);
+                for (int x = 0; x < overview.width(); ++x)
+                    out[x] = dst[(2LL*x+1)*width/(2LL*overview.width())];
+            }
+            ++y;
+            if (y == height || y % tileHeight == 0) {
+                previous = QByteArray(reinterpret_cast<char*>(dst), width);
+                bandSlots.acquire();
+                compression.start([this, data = std::move(band), top = (y-1)/tileHeight*tileHeight] {
+                    const auto release = qScopeGuard([this] { bandSlots.release(); });
+                    try {
+                        if (!raster.compressBand(data, top, input.request)) failed = true;
+                    } catch (...) { failed = true; }
+                });
+            }
+        }
+        return true;
+    }
+
+    static size_t read(void* context, uchar* dest, size_t count) {
+        auto& self = *static_cast<Pipeline*>(context);
+        size_t used = 0;
+        while (used < count) {
+            if (!self.offset) self.ready.acquire();
+            const auto& chunk = self.chunks[self.chunkIndex];
+            const size_t n = std::min(count-used, size_t(chunk.size()-self.offset));
+            std::memcpy(dest+used, chunk.constData()+self.offset, n);
+            used += n;
+            self.offset += qsizetype(n);
+            if (self.offset == chunk.size()) {
+                if (chunk.size() < 2 * MiB) break;
+                self.chunkIndex ^= 1;
+                self.offset = 0;
+                self.freeSlots.release();
+            }
+        }
+        return used;
+    }
+
+    static uchar* write(void* context, size_t size) {
+        auto& self = *static_cast<Pipeline*>(context);
+        if (self.failed || self.input.request.isCancelled()) return 0;
+        try {
+            self.chunkSlots.acquire();
+            const auto* data = self.windows[self.writing].constData();
+            self.filters.start([&self, data, size] {
+                const auto release = qScopeGuard([&self] { self.chunkSlots.release(); });
+                try {
+                    if (!self.consume(data, int(size))) self.failed = true;
+                } catch (...) { self.failed = true; }
+            });
+            self.writing = (self.writing + 1) % 3;
+            return reinterpret_cast<uchar*>(self.windows[self.writing].data());
+        } catch (...) { return nullptr; }
+    }
 };
 
 bool inflateImage(Raster& raster, QFile& file, QSize size, const DecodeRequest& request) {
-    const qsizetype rowBytes = size.width() + 1;
-    const qsizetype stride = (size.width() + 3) & ~3;
-    const qsizetype packed = rowBytes * size.height();
-    raster.bytes.resize(std::max(rowBytes, stride) * size.height());
-    auto* base = reinterpret_cast<uchar*>(raster.bytes.data());
-    // Allow for 4-byte QImage alignment without a second raster allocation.
-    auto* filtered = base + (raster.bytes.size() - packed);
-    {
-        QByteArray stream;
-        if (!readStream(file, request, stream) || request.isCancelled()) return false;
-        std::unique_ptr<libdeflate_decompressor, decltype(&libdeflate_free_decompressor)> decoder(
-            libdeflate_alloc_decompressor(), libdeflate_free_decompressor);
-        size_t consumed = 0;
-        if (!decoder || libdeflate_zlib_decompress_ex(decoder.get(), stream.constData(), stream.size(),
-                filtered, packed, &consumed, nullptr) != LIBDEFLATE_SUCCESS ||
-                consumed != size_t(stream.size())) return false;
-    }
-    auto& overview = raster.overview;
-    int oy = 0;
-    for (int y = 0; y < size.height(); ++y) {
-        if (request.isCancelled()) return false;
-        auto* row = base + y * stride;
-        const auto* source = filtered + y * rowBytes;
-        const int filter = source[0];
-        std::memmove(row, source + 1, size_t(size.width()));
-        if (!undoFilter(row, y ? row - stride : nullptr, size.width(), filter)) return false;
-        if (oy < overview.height() && y == (2LL * oy + 1) * size.height() / (2LL * overview.height())) {
-            auto* out = overview.scanLine(oy++);
-            for (int x = 0; x < overview.width(); ++x)
-                out[x] = row[(2LL * x + 1) * size.width() / (2LL * overview.width())];
-        }
-    }
-    return true;
+    if (!file.seek(8)) return false;
+    raster.extent = size;
+    raster.columns = (size.width() + tileWidth - 1) / tileWidth;
+    raster.blocks.resize(size_t(raster.columns) * ((size.height()+tileHeight-1)/tileHeight));
+    Pipeline pipeline(file, request, raster);
+    uchar header[2];
+    if (pipeline.input.read(header, 2) != 2 || (header[0] & 15) != 8 || header[0] > 120 ||
+        header[1] & 32 || qFromBigEndian<quint16>(header) % 31) return false;
+    lumen_stream stream{&pipeline, Pipeline::read, Pipeline::write,
+                        reinterpret_cast<uchar*>(pipeline.windows[0].data()), {}};
+    pipeline.prefetch();
+    const bool ok = lumen_inflate(&stream);
+    pipeline.stopping = true;
+    pipeline.freeSlots.release();
+    pipeline.reader.waitForDone();
+    pipeline.filters.waitForDone();
+    pipeline.compression.waitForDone();
+    return ok && pipeline.input.ended && !pipeline.input.failed && !pipeline.failed &&
+           pipeline.y == size.height() && pipeline.used == 0 &&
+           pipeline.adler == qFromBigEndian<quint32>(stream.trailing);
 }
 
 bool readOverview(const QString& path, QImage& overview) {
@@ -225,9 +454,10 @@ void offerHandoff(ActiveRasters& active, const std::shared_ptr<Raster>& raster) 
 } // namespace
 
 IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, const QString& key,
-                                  QSize source, QSize output, QImage& overview, QImage& pixels) {
+                                  QSize source, QSize output, QImage& overview, PngRaster& pixels) {
     const qint64 bytes = ((qint64(source.width()) + 4) & ~3LL) * source.height();
-    if (bytes > maxRaster || overview.isNull()) return IndexedPngResult::Unavailable;
+    if (bytes > maxRaster || overview.isNull() || source.width() > 131072 ||
+        source.width() < 256 || source.height() < 128) return IndexedPngResult::Unavailable;
     const bool preview = source != overview.size() && output != source && output.width() <= overview.width() &&
                          output.height() <= overview.height() && overview.width() > 1 && overview.height() > 1;
     const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
@@ -245,11 +475,11 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
         const QFileInfo before(request.path);
         const auto inputBytes = before.size();
         if (inputBytes <= 0 || inputBytes > maxInput ||
-            availableMemory() < 2 * (bytes + inputBytes) + 512 * MiB)
+            availableMemory() < bytes + 512 * MiB)
             return IndexedPngResult::Unavailable;
         const auto previewBytes = output == source ? 0 : estimatedPixelBytes(output, 24);
         if (!request.prepareAllocation(addedAllocationBytes(previewBytes,
-                bytes + inputBytes + 2 * overview.sizeInBytes() + 16 * MiB)))
+                bytes + 2 * overview.sizeInBytes() + 128 * MiB)))
             return IndexedPngResult::Failed;
 
         // Only one working set may contain a full compressed stream at once.
@@ -268,7 +498,7 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
             }
         }
         if (!raster) {
-            if (availableMemory() < 2 * (bytes + inputBytes) + 512 * MiB)
+            if (availableMemory() < bytes + 512 * MiB)
                 return IndexedPngResult::Unavailable;
             raster = std::make_shared<Raster>();
             raster->overview = overview;
@@ -285,14 +515,7 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
         }
     }
     overview = raster->overview;
-    auto handle = std::make_unique<std::shared_ptr<Raster>>(raster);
-    pixels = QImage(reinterpret_cast<const uchar*>(raster->bytes.constData()), source.width(),
-                    source.height(), (source.width() + 3) & ~3, QImage::Format_Indexed8,
-                    [](void* p) { delete static_cast<std::shared_ptr<Raster>*>(p); }, handle.get());
-    if (pixels.isNull()) return IndexedPngResult::Failed;
-    handle.release();
-    pixels.setColorTable(overview.colorTable());
-    pixels.setColorSpace(overview.colorSpace());
+    pixels.tiles = std::move(raster);
     return IndexedPngResult::Ready;
 }
 } // namespace mvpview

@@ -5,6 +5,7 @@
 #include "core/raw_plane_access.h"
 #include "core/raw_plane_histogram.h"
 #include "io/image_loader.h"
+#include "io/sequence_image_codec.h"
 #include "io/jxl_exr_decoder.h"
 #include "qml/properties_export.h"
 
@@ -266,8 +267,18 @@ QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<
         return {{QStringLiteral("valid"), !channels.isEmpty()}, {QStringLiteral("loading"), false},
                 {QStringLiteral("floatingPoint"), true}, {QStringLiteral("channels"), channels}};
     }
-    QImageReader reader(path);
-    QImage image = frame.mappedPixels.isNull() ? reader.read() : frame.mappedPixels;
+    QImage image;
+    if (frame.mappedPixels.tiles) {
+        image = frame.mappedPixels.tiles->overview;
+    } else if (!frame.mappedPixels.isNull()) {
+        image = frame.mappedPixels.image;
+    } else if (frame.frameFileFormat == QStringLiteral("tif") ||
+               frame.frameFileFormat == QStringLiteral("tiff")) {
+        auto sequence = readSequenceImage({path, DecodePurpose::Full, {}, {}, frame.frameIndex});
+        image = sequence ? std::move(sequence->pixels) : QImageReader(path).read();
+    } else {
+        image = QImageReader(path).read();
+    }
     if (image.isNull() || cancelled())
         return {{QStringLiteral("valid"), false}, {QStringLiteral("loading"), false}};
     const int bits = image.format() == QImage::Format_Grayscale16 || image.depth() > 32 ? 16 : 8;
@@ -275,6 +286,7 @@ QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<
     native.descriptor.size = image.size();
     native.descriptor.validBits = native.descriptor.storageBits = bits;
     native.storage = std::move(image);
+    native.mappedPixels = frame.mappedPixels;
     const auto histogram = DisplayHistogramAnalyzer::analyzeNativeRgb(native, cancelled);
     auto result = displayHistogramMap(histogram);
     if (!histogram.isValid()) return result;
@@ -397,7 +409,10 @@ void ImagePropertiesController::retranslate() {
 void ImagePropertiesController::startLoading() {
     const quint64 generation = loadGeneration_;
     const QPointer<ImagePropertiesController> self(this);
-    loadHandle_ = loader_->request(generation, {path_, DecodePurpose::Full, {}},
+    const auto suffix = QFileInfo(path_).suffix().toLower();
+    const auto purpose = suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff")
+        ? DecodePurpose::Preview : DecodePurpose::Full;
+    loadHandle_ = loader_->request(generation, {path_, purpose, {}},
         [self, generation](quint64 id, const DecodeResult& result) {
             if (!self || id != generation || self->loadGeneration_ != generation) return;
             self->loading_ = false;

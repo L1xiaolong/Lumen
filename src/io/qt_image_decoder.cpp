@@ -12,6 +12,9 @@
 #include <QImageReader>
 
 #include <png.h>
+#ifdef LUMEN_MULTIFRAME_TIFF
+#include <tiffio.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -188,13 +191,14 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     bool fromStripes = false;
     bool streamedPng = false;
     bool transientPng = false;
-    QImage mappedPixels;
+    PngRaster mappedPixels;
     const auto sequence = regional ? std::optional<SequenceImage>{} : readSequenceImage(request);
     if (sequence) {
         if (sequence->pixels.isNull()) return {{}, sequence->error.isEmpty()
             ? QStringLiteral("Could not decode the requested image frame") : sequence->error};
         image = sequence->pixels;
-        sourceSize = image.size();
+        sourceSize = sequence->sourceSize.isEmpty() ? image.size() : sequence->sourceSize;
+        mappedPixels.tiles = sequence->raster;
         frameCount = sequence->count;
         frameFileFormat = sequence->format;
         if (sequence->format == QStringLiteral("apng")) fileFormat = QStringLiteral("APNG");
@@ -314,8 +318,15 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     frame->metadata.modifiedAt = fileInfo.lastModified();
     frame->metadata.decoderName = QStringLiteral("Qt Image Formats");
     frame->metadata.decoderVersion = QString::fromLatin1(qVersion());
+#ifdef LUMEN_MULTIFRAME_TIFF
+    if (sequence && (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff"))) {
+        frame->metadata.decoderName = QStringLiteral("libtiff");
+        frame->metadata.decoderVersion = QString::fromLatin1(TIFFGetVersion()).section(QLatin1Char('\n'), 0, 0);
+    }
+#endif
     if (streamedPng) {
-        frame->metadata.decoderName = QStringLiteral("libpng (scanlines)");
+        frame->metadata.decoderName = transientPng ? QStringLiteral("libpng + libdeflate (tiles)")
+                                                  : QStringLiteral("libpng (scanlines)");
         frame->metadata.decoderVersion = QString::fromLatin1(png_get_libpng_ver(nullptr));
     }
 #ifdef MVPVIEW_JPEG_STRIPES

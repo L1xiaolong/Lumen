@@ -11,6 +11,8 @@ struct SequenceImage {
     int count = 1;
     QString format;
     QString error;
+    QSize sourceSize{};
+    std::shared_ptr<const PngTiles> raster{};
 };
 
 [[nodiscard]] QStringList sequenceImageSuffixes();

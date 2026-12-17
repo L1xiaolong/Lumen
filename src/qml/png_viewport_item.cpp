@@ -7,13 +7,28 @@
 namespace mvpview {
 
 PngViewportItem::PngViewportItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
+    connect(this, &PngViewportItem::previewChanged, this, [this] { update(); });
     connect(this, &PngViewportItem::rasterChanged, this, [this] { update(); });
     connect(this, &PngViewportItem::imageRectChanged, this, [this] { update(); });
     connect(this, &QQuickItem::smoothChanged, this, [this] { update(); });
 }
 
 void PngViewportItem::paint(QPainter* painter) {
-    if (raster_.isNull() || imageRect_.isEmpty()) return;
+    if (imageRect_.isEmpty()) return;
+    // Use the already color-managed overview immediately, including while native
+    // detail is loading. Clip to the viewport for very large manual zooms.
+    if (!preview_.isNull() && (raster_.isNull() ||
+        imageRect_.width() * painter->device()->devicePixelRatioF() <= preview_.width())) {
+        const QRectF target = imageRect_.intersected(boundingRect());
+        if (target.isEmpty()) return;
+        const double xScale = preview_.width() / imageRect_.width();
+        const double yScale = preview_.height() / imageRect_.height();
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, smooth());
+        painter->drawImage(target, preview_, QRectF((target.x()-imageRect_.x()) * xScale,
+            (target.y()-imageRect_.y()) * yScale, target.width() * xScale, target.height() * yScale));
+        return;
+    }
+    if (raster_.isNull()) return;
     const double sx = imageRect_.width() / raster_.width();
     const double sy = imageRect_.height() / raster_.height();
     const QRect region = QRectF(-imageRect_.x() / sx, -imageRect_.y() / sy,

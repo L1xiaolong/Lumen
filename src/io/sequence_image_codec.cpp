@@ -1,12 +1,17 @@
 #include "io/sequence_image_codec.h"
 
 #include <QBuffer>
+#include <QCache>
 #include <QColorSpace>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QDateTime>
+#include <QMutex>
 #include <QPainter>
 #include <QTransform>
+#include <QThread>
+#include <QThreadPool>
 #include <QtEndian>
 
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
@@ -288,8 +293,249 @@ QImage orientTiff(QImage image, uint16_t orientation) {
     }
 }
 
+// Shared by the normal decoder and the viewport reader so it treats alpha and
+// grayscale identically at fit size, 1:1 zoom, and export.
+struct TiffLayout {
+    QSize size;
+    QSize block;
+    uint16_t samples;
+    uint16_t bits;
+    uint16_t orientation;
+    bool tiled;
+    bool gray;
+    bool whiteIsZero;
+    bool alpha;
+    bool associated;
+    qsizetype blockBytes;
+
+    bool transposed() const {
+        return orientation >= ORIENTATION_LEFTTOP && orientation <= ORIENTATION_LEFTBOT;
+    }
+
+    QImage::Format format() const {
+        if (bits == 8) return gray ? QImage::Format_Grayscale8 :
+            associated ? QImage::Format_RGBA8888_Premultiplied : QImage::Format_RGBA8888;
+        return gray ? QImage::Format_Grayscale16 :
+            associated ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA64;
+    }
+
+    template<typename Channel>
+    void copyPixel(const Channel* source, Channel* target) const {
+        constexpr auto opaque = std::numeric_limits<Channel>::max();
+        if (gray) {
+            target[0] = whiteIsZero ? Channel(opaque - source[0]) : source[0];
+            return;
+        }
+        target[0] = source[0];
+        target[1] = source[1];
+        target[2] = source[2];
+        target[3] = alpha ? source[3] : opaque;
+    }
+
+    QPoint toStored(QPoint point) const {
+        const int right = size.width() - 1, bottom = size.height() - 1;
+        const int x = point.x(), y = point.y();
+        switch (orientation) {
+        case ORIENTATION_TOPRIGHT: return {right - x, y};
+        case ORIENTATION_BOTRIGHT: return {right - x, bottom - y};
+        case ORIENTATION_BOTLEFT: return {x, bottom - y};
+        case ORIENTATION_LEFTTOP: return {y, x};
+        case ORIENTATION_RIGHTTOP: return {y, bottom - x};
+        case ORIENTATION_RIGHTBOT: return {right - y, bottom - x};
+        case ORIENTATION_LEFTBOT: return {right - y, x};
+        default: return point;
+        }
+    }
+};
+
+constexpr qsizetype tiffBlockLimit = 8 * 1024 * 1024;
+constexpr qsizetype tiffCacheLimit = 40 * 1024 * 1024;
+
+class TiffViewportRaster final : public PngTiles {
+public:
+    TiffViewportRaster(const QFileInfo& source, tdir_t directory, TiffLayout layout,
+                       QColorSpace colorSpace)
+        : path_(source.absoluteFilePath()), modified_(source.lastModified()), bytes_(source.size()),
+          directory_(directory), layout_(layout), colorSpace_(std::move(colorSpace)),
+          columns_((layout.size.width() - 1) / layout.block.width() + 1) {
+        extent = layout.transposed() ? layout.size.transposed() : layout.size;
+    }
+
+    QImage buildOverview(QSize output, const DecodeRequest& request) {
+        const auto image = readRegion(QRect(QPoint{}, extent), output, &request);
+        overview = image;
+        return image;
+    }
+
+    qsizetype cost() const override {
+        return overview.sizeInBytes() + tiffCacheLimit;
+    }
+
+    QImage read(QRect region, QSize output) const override {
+        return readRegion(region, output, nullptr);
+    }
+
+    QColor pixel(QPoint point) const override {
+        const auto image = read(QRect(point, QSize(1, 1)), {1, 1});
+        return image.isNull() ? QColor{} : image.pixelColor(0, 0);
+    }
+
+private:
+    QImage readRegion(QRect region, QSize output, const DecodeRequest* overviewRequest) const {
+        if (region.isEmpty() || !QRect(QPoint{}, extent).contains(region) || output.isEmpty())
+            return {};
+        const auto first = layout_.toStored(region.topLeft());
+        const auto last = layout_.toStored(region.bottomRight());
+        // QRect endpoints are inclusive. Order the transformed corners before
+        // constructing the rectangle, so a reflected axis keeps both edge pixels.
+        const QRect stored(QPoint(std::min(first.x(), last.x()), std::min(first.y(), last.y())),
+                           QPoint(std::max(first.x(), last.x()), std::max(first.y(), last.y())));
+        const auto size = layout_.transposed() ? output.transposed() : output;
+        QImage pixels(size, layout_.format());
+        if (pixels.isNull()) return {};
+        auto* destination = pixels.bits();
+        const auto stride = pixels.bytesPerLine();
+        const auto fill = [&](int first, int last) {
+            Reader reader(path_, overviewRequest);
+            return layout_.bits == 8
+                ? readPixels<quint8>(reader, stored, size, destination, stride, first, last)
+                : readPixels<quint16>(reader, stored, size, destination, stride, first, last);
+        };
+        if (overviewRequest && !layout_.tiled && layout_.block.height() == 1 &&
+            size.height() >= 512 && QThread::idealThreadCount() >= 4) {
+            // Independent single-row strips can be decoded in parallel. Each
+            // worker owns its file handle, scratch data and destination rows.
+            bool first = false, second = false;
+            QThreadPool pool;
+            pool.setMaxThreadCount(2);
+            const int third = size.height() / 3;
+            const auto fillOnWorker = [&](int begin, int end, bool& success) {
+                try {
+                    success = fill(begin, end);
+                } catch (const std::bad_alloc&) {
+                    success = false;
+                }
+            };
+            pool.start([&] { fillOnWorker(0, third, first); });
+            pool.start([&] { fillOnWorker(third, 2 * third, second); });
+            const bool last = fill(2 * third, size.height());
+            pool.waitForDone();
+            if (!first || !second || !last) return {};
+        } else {
+            // A QFile is opened only on a cache miss and released before returning.
+            // Serialize shared-cache access between render and analysis threads.
+            QMutexLocker lock(&mutex_);
+            if (!fill(0, size.height())) return {};
+        }
+        pixels.setColorSpace(colorSpace_);
+        return orientTiff(std::move(pixels), layout_.orientation);
+    }
+
+    struct Reader {
+        Reader(const QString& path, const DecodeRequest* request) : file(path), overviewRequest(request) {}
+        QFile file;
+        TiffPtr tiff{nullptr, TIFFClose};
+        const DecodeRequest* overviewRequest;
+        QByteArray scratch;
+    };
+
+    const QByteArray* block(Reader& reader, uint32_t index, int blockY) const {
+        if (!reader.overviewRequest) {
+            if (const auto* hit = cache_.object(index)) return hit;
+        }
+        if (!reader.tiff) {
+            const QFileInfo current(reader.file.fileName());
+            if (current.size() != bytes_ || current.lastModified() != modified_ ||
+                !reader.file.open(QIODevice::ReadOnly)) return nullptr;
+            reader.tiff = openTiff(reader.file, "r");
+            if (!reader.tiff || (directory_ != TIFFCurrentDirectory(reader.tiff.get()) &&
+                !TIFFSetDirectory(reader.tiff.get(), directory_))) return nullptr;
+        }
+        const auto encodedSize = TIFFGetStrileByteCount(reader.tiff.get(), index);
+        if (!encodedSize || encodedSize > tiffBlockLimit) return nullptr;
+        const auto rows = layout_.tiled ? layout_.block.height() :
+            std::min(layout_.block.height(), layout_.size.height() - blockY);
+        const auto size = layout_.blockBytes / layout_.block.height() * rows;
+        reader.scratch.resize(size);
+        const auto decoded = layout_.tiled
+            ? TIFFReadEncodedTile(reader.tiff.get(), index, reader.scratch.data(), size)
+            : TIFFReadEncodedStrip(reader.tiff.get(), index, reader.scratch.data(), size);
+        if (decoded != size) return nullptr;
+        if (reader.overviewRequest) return &reader.scratch;
+        if (!cache_.insert(index, new QByteArray(std::move(reader.scratch)), size)) return nullptr;
+        return cache_.object(index);
+    }
+
+    template<typename Channel>
+    bool readPixels(Reader& reader, const QRect& region, QSize output, uchar* destination,
+                    qsizetype stride, int firstRow, int lastRow) const {
+        const int blockWidth = layout_.block.width(), blockHeight = layout_.block.height();
+        const qsizetype rowBytes = layout_.blockBytes / blockHeight;
+        const int channels = layout_.gray ? 1 : 4;
+        const bool contiguous = region.width() == output.width();
+        const bool direct = (layout_.gray && !layout_.whiteIsZero) || (layout_.samples == 4 && layout_.alpha);
+        const auto sample = [](int offset, int length, int count) {
+            return int((2LL * offset + 1) * length / (2LL * count));
+        };
+        struct Span { int begin, end, column; };
+        QList<Span> spans;
+        QList<int> columns(output.width());
+        for (int x = 0; x < output.width(); ++x) {
+            const int sx = region.left() + (contiguous ? x : sample(x, region.width(), output.width()));
+            const int column = sx / blockWidth;
+            columns[x] = sx % blockWidth;
+            if (spans.isEmpty() || spans.last().column != column) spans.append({x, x + 1, column});
+            else spans.last().end = x + 1;
+        }
+        const auto* sourceColumns = columns.constData();
+        const auto sampleY = [&](int y) {
+            return region.top() + (region.height() == output.height() ?
+                y : sample(y, region.height(), output.height()));
+        };
+        for (int y = firstRow; y < lastRow;) {
+            if (reader.overviewRequest && reader.overviewRequest->isCancelled()) return false;
+            const int blockRow = sampleY(y) / blockHeight;
+            int endY = y + 1;
+            while (endY < lastRow && sampleY(endY) / blockHeight == blockRow) ++endY;
+            for (const auto& span : std::as_const(spans)) {
+                const uint32_t index = uint32_t(quint64(blockRow) * columns_ + span.column);
+                const auto* data = block(reader, index, blockRow * blockHeight);
+                if (!data) return false;
+                for (int dy = y; dy < endY; ++dy) {
+                    const int sy = sampleY(dy);
+                    auto* target = reinterpret_cast<Channel*>(destination + qsizetype(dy) * stride) +
+                        qsizetype(span.begin) * channels;
+                    const auto* source = reinterpret_cast<const Channel*>(
+                        data->constData() + (sy % blockHeight) * rowBytes);
+                    if (contiguous && direct) {
+                        std::memcpy(target, source + qsizetype(sourceColumns[span.begin]) * channels,
+                                    size_t(span.end - span.begin) * channels * sizeof(Channel));
+                    } else {
+                        for (int dx = span.begin; dx < span.end; ++dx, target += channels)
+                            layout_.copyPixel(source + qsizetype(sourceColumns[dx]) * layout_.samples, target);
+                    }
+                }
+            }
+            y = endY;
+        }
+        return true;
+    }
+
+    QString path_;
+    QDateTime modified_;
+    qint64 bytes_;
+    tdir_t directory_;
+    TiffLayout layout_;
+    QColorSpace colorSpace_;
+    int columns_;
+    mutable QMutex mutex_;
+    mutable QCache<uint32_t, QByteArray> cache_{tiffCacheLimit};
+};
+
 SequenceImage readTiff(const DecodeRequest& request) {
-    const QString format = QFileInfo(request.path).suffix().toLower();
+    QFileInfo source(request.path);
+    source.stat();
+    const QString format = source.suffix().toLower();
     QFile file(request.path);
     if (!file.open(QIODevice::ReadOnly)) return invalid(format);
     auto tiff = openTiff(file, "r");
@@ -303,7 +549,7 @@ SequenceImage readTiff(const DecodeRequest& request) {
         if (request.isCancelled()) return invalid(format);
     } while (TIFFReadDirectory(tiff.get()));
     const int index = request.frameIndex.value_or(0);
-    if (index >= pages.size() || !TIFFSetDirectory(tiff.get(), pages.at(index))) return invalid(format);
+    if (index < 0 || index >= pages.size() || !TIFFSetDirectory(tiff.get(), pages.at(index))) return invalid(format);
     uint32_t width = 0, height = 0;
     uint16_t bits = 0, sampleCount = 0, photo = 0, interleave = 0, orientation = 0, sampleFormat = 0;
     TIFFGetField(tiff.get(), TIFFTAG_IMAGEWIDTH, &width);
@@ -314,13 +560,20 @@ SequenceImage readTiff(const DecodeRequest& request) {
     TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_PLANARCONFIG, &interleave);
     TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_ORIENTATION, &orientation);
     TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_SAMPLEFORMAT, &sampleFormat);
-    if (width > INT_MAX || height > INT_MAX || !prepare(request, QSize(int(width), int(height)), 24))
-        return invalid(format);
+    if (!width || !height || width > INT_MAX || height > INT_MAX) return invalid(format);
     const QSize size{int(width), int(height)};
+    const bool transpose = orientation >= ORIENTATION_LEFTTOP && orientation <= ORIENTATION_LEFTBOT;
+    const QSize sourceSize = transpose ? size.transposed() : size;
+    QColorSpace colorSpace;
+    uint32_t profileSize = 0;
+    void* profile = nullptr;
+    if (TIFFGetField(tiff.get(), TIFFTAG_ICCPROFILE, &profileSize, &profile) && profile)
+        colorSpace = QColorSpace::fromIccProfile(QByteArray(static_cast<const char*>(profile), profileSize));
     QImage image;
     const bool gray = (photo == PHOTOMETRIC_MINISBLACK || photo == PHOTOMETRIC_MINISWHITE) && sampleCount == 1;
-    if (bits == 16 && sampleFormat == SAMPLEFORMAT_UINT &&
-        interleave == PLANARCONFIG_CONTIG && (gray || (photo == PHOTOMETRIC_RGB && sampleCount >= 3))) {
+    const bool rgb = photo == PHOTOMETRIC_RGB && sampleCount >= 3;
+    if ((bits == 8 || bits == 16) && sampleFormat == SAMPLEFORMAT_UINT &&
+        interleave == PLANARCONFIG_CONTIG && (gray || rgb)) {
         const bool tiled = TIFFIsTiled(tiff.get());
         uint32_t blockWidth = width, blockHeight = 1;
         if (tiled && (!TIFFGetField(tiff.get(), TIFFTAG_TILEWIDTH, &blockWidth) ||
@@ -328,61 +581,127 @@ SequenceImage readTiff(const DecodeRequest& request) {
         const auto blockBytes = tiled ? TIFFTileSize(tiff.get()) : TIFFScanlineSize(tiff.get());
         const quint64 rowSamples = quint64(blockWidth) * sampleCount;
         if (!blockWidth || !blockHeight || blockWidth > INT_MAX || blockHeight > INT_MAX ||
-            blockBytes <= 0 || rowSamples * 2 > quint64(blockBytes) / blockHeight ||
-            !request.prepareAllocation(addedAllocationBytes(estimatedPixelBytes(size, 24), blockBytes)))
+            blockBytes <= 0 || rowSamples * (bits / 8) > quint64(blockBytes) / blockHeight)
             return invalid(format);
+
+        QSize output = size;
+        uint32_t rowsPerStrip = 0;
+        TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_ROWSPERSTRIP, &rowsPerStrip);
+        if (!tiled && rowsPerStrip == 1 && !request.maximumSize.isEmpty()) {
+            // Independent strips support random scanline access. Oversample the
+            // overview so Qt can apply a smooth filter at the final display size.
+            const auto limit = request.maximumSize.boundedTo({INT_MAX / 2, INT_MAX / 2}) * 2;
+            const auto bound = transpose ? limit.transposed() : limit;
+            if (width > uint32_t(bound.width()) || height > uint32_t(bound.height()))
+                output = size.scaled(bound, Qt::KeepAspectRatio).expandedTo({1, 1});
+        }
+        if (!request.prepareAllocation(addedAllocationBytes(estimatedPixelBytes(output, 24), blockBytes)))
+            return invalid(format);
+
         uint16_t extras = 0;
         uint16_t* extraTypes = nullptr;
         TIFFGetField(tiff.get(), TIFFTAG_EXTRASAMPLES, &extras, &extraTypes);
-        const bool alpha = !gray && sampleCount >= 4 && extras > 0 &&
+        const bool alpha = rgb && sampleCount >= 4 && extras > 0 &&
             (extraTypes[0] == EXTRASAMPLE_UNASSALPHA || extraTypes[0] == EXTRASAMPLE_ASSOCALPHA);
-        image = QImage(size, gray ? QImage::Format_Grayscale16 :
-            alpha && extraTypes[0] == EXTRASAMPLE_ASSOCALPHA ? QImage::Format_RGBA64_Premultiplied
-                                                            : QImage::Format_RGBA64);
-        if (image.isNull()) return invalid(format);
-        QByteArray block(blockBytes, Qt::Uninitialized);
-        for (uint32_t y = 0; y < height; y += blockHeight) {
-            for (uint32_t x = 0; x < width; x += blockWidth) {
+        const bool associated = alpha && extraTypes[0] == EXTRASAMPLE_ASSOCALPHA;
+        const TiffLayout layout{size, {int(blockWidth), int(blockHeight)}, sampleCount, bits, orientation,
+            tiled, gray, photo == PHOTOMETRIC_MINISWHITE, alpha, associated, blockBytes};
+        constexpr qsizetype viewportThreshold = 64 * 1024 * 1024;
+        if (request.purpose == DecodePurpose::Preview &&
+            estimatedPixelBytes(sourceSize, (bits / 8) * (gray ? 1 : 4)) > viewportThreshold) {
+            const auto stripHeight = std::clamp(rowsPerStrip, uint32_t(1), height);
+            const auto nativeBlockBytes = tiled ? uint64_t(blockBytes) : TIFFStripSize64(tiff.get());
+            const auto count = tiled ? TIFFNumberOfTiles(tiff.get()) : TIFFNumberOfStrips(tiff.get());
+            // Avoid a viewport path when a single file block already needs a large allocation.
+            bool boundedBlocks = nativeBlockBytes > 0 && nativeBlockBytes <= tiffBlockLimit && count > 0;
+            uint64_t largestEncodedBlock = 0;
+            for (uint32_t block = 0; boundedBlocks && block < count; ++block) {
                 if (request.isCancelled()) return invalid(format);
-                if (tiled ? TIFFReadTile(tiff.get(), block.data(), x, y, 0, 0) < tmsize_t(rowSamples * 2 * blockHeight)
-                          : TIFFReadScanline(tiff.get(), block.data(), y) < 0) return invalid(format);
-                for (uint32_t row = 0; row < std::min(blockHeight, height - y); ++row) {
-                    const auto* from = reinterpret_cast<const quint16*>(block.constData()) + rowSamples * row;
-                    auto* to = reinterpret_cast<quint16*>(image.scanLine(int(y + row))) + qsizetype(x) * (gray ? 1 : 4);
-                    for (uint32_t column = 0; column < std::min(blockWidth, width - x); ++column, from += sampleCount) {
-                        if (gray) *to++ = photo == PHOTOMETRIC_MINISWHITE ? quint16(65535 - *from) : *from;
-                        else {
-                            *to++ = from[0];
-                            *to++ = from[1];
-                            *to++ = from[2];
-                            *to++ = alpha ? from[3] : 65535;
+                const auto encodedSize = TIFFGetStrileByteCount(tiff.get(), block);
+                boundedBlocks = encodedSize > 0 && encodedSize <= tiffBlockLimit;
+                largestEncodedBlock = std::max(largestEncodedBlock, encodedSize);
+            }
+            if (boundedBlocks) {
+                auto native = layout;
+                if (!tiled) native.block.setHeight(int(stripHeight));
+                native.blockBytes = qsizetype(nativeBlockBytes);
+                // One bounded overview is enough for fit view; exact pixels come from the file.
+                const QSize maximum = request.maximumSize.isEmpty() ? QSize(2048, 2048) : request.maximumSize;
+                const auto limit = (maximum.boundedTo({4096, 4096}) * 1.25).boundedTo({4096, 4096});
+                const auto overviewSize = (limit.expandedTo(sourceSize) == limit ? sourceSize :
+                    sourceSize.scaled(limit, Qt::KeepAspectRatio)).expandedTo({1, 1});
+                const qsizetype scratch = qsizetype(nativeBlockBytes + largestEncodedBlock) *
+                    (!tiled && stripHeight == 1 ? 3 : 1);
+                if (!request.prepareAllocation(addedAllocationBytes(estimatedPixelBytes(overviewSize, 24), scratch)))
+                    return invalid(format);
+                auto raster = std::make_shared<TiffViewportRaster>(source, pages.at(index), native, colorSpace);
+                image = raster->buildOverview(overviewSize, request);
+                if (image.isNull()) return invalid(format);
+                return {std::move(image), int(pages.size()), format, {}, sourceSize, std::move(raster)};
+            }
+        }
+
+        const auto decode = [&]<typename Channel>() -> QImage {
+            QImage pixels(output, layout.format());
+            if (pixels.isNull()) return {};
+            QByteArray block(blockBytes, Qt::Uninitialized);
+            const int channels = gray ? 1 : 4;
+            if (output != size) {
+                const auto sample = [](int i, int extent, int count) {
+                    return (2LL * i + 1) * extent / (2LL * count);
+                };
+                for (int y = 0; y < output.height(); ++y) {
+                    const auto sy = uint32_t(sample(y, size.height(), output.height()));
+                    if (request.isCancelled() || TIFFReadScanline(tiff.get(), block.data(), sy) < 0)
+                        return {};
+                    const auto* row = reinterpret_cast<const Channel*>(block.constData());
+                    auto* to = reinterpret_cast<Channel*>(pixels.scanLine(y));
+                    for (int x = 0; x < output.width(); ++x, to += channels)
+                        layout.copyPixel(row + sample(x, size.width(), output.width()) * sampleCount, to);
+                }
+            } else {
+                for (uint32_t y = 0; y < height; y += blockHeight) {
+                    for (uint32_t x = 0; x < width; x += blockWidth) {
+                        if (request.isCancelled()) return {};
+                        if (tiled ? TIFFReadTile(tiff.get(), block.data(), x, y, 0, 0) < blockBytes
+                                  : TIFFReadScanline(tiff.get(), block.data(), y) < 0)
+                            return {};
+                        for (uint32_t row = 0; row < std::min(blockHeight, height - y); ++row) {
+                            const auto* from = reinterpret_cast<const Channel*>(block.constData()) + rowSamples * row;
+                            auto* to = reinterpret_cast<Channel*>(pixels.scanLine(int(y + row))) + qsizetype(x) * channels;
+                            for (uint32_t col = 0; col < std::min(blockWidth, width - x); ++col) {
+                                layout.copyPixel(from, to);
+                                from += sampleCount;
+                                to += channels;
+                            }
                         }
                     }
                 }
             }
-        }
-        image = orientTiff(std::move(image), orientation);
+            return orientTiff(std::move(pixels), orientation);
+        };
+        // Copy straight alpha directly so low-alpha RGB values survive a full decode.
+        image = bits == 8 ? decode.template operator()<quint8>() : decode.template operator()<quint16>();
     } else {
+        if (!prepare(request, size, 24)) return invalid(format);
         if (bits > 8) {
             QImageReader reader(request.path, "tiff");
             reader.setAutoTransform(true);
-            if (!reader.jumpToImage(int(pages.at(index)))) return invalid(format);
+            if (pages.at(index) != 0 && !reader.jumpToImage(int(pages.at(index)))) return invalid(format);
             image = reader.read();
         } else {
             image = QImage(size, QImage::Format_RGBA8888_Premultiplied);
             // Let Qt apply transposed EXIF orientations after libtiff assembles the raster.
-            if (orientation >= ORIENTATION_LEFTTOP &&
-                !TIFFSetField(tiff.get(), TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT)) return invalid(format);
+            if (transpose && !TIFFSetField(tiff.get(), TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT))
+                return invalid(format);
             if (image.isNull() || !TIFFReadRGBAImageOriented(tiff.get(), width, height,
                     reinterpret_cast<uint32_t*>(image.bits()), ORIENTATION_TOPLEFT, 1)) return invalid(format);
-            if (orientation >= ORIENTATION_LEFTTOP) image = orientTiff(std::move(image), orientation);
+            if (transpose) image = orientTiff(std::move(image), orientation);
         }
     }
-    uint32_t profileSize = 0;
-    void* profile = nullptr;
-    if (TIFFGetField(tiff.get(), TIFFTAG_ICCPROFILE, &profileSize, &profile) && profile)
-        image.setColorSpace(QColorSpace::fromIccProfile(QByteArray(static_cast<const char*>(profile), profileSize)));
-    return {std::move(image), int(pages.size()), format, {}};
+    if (image.isNull()) return invalid(format);
+    image.setColorSpace(colorSpace);
+    return {std::move(image), int(pages.size()), format, {}, sourceSize};
 }
 
 bool writeTiff(QIODevice& file, const QImage& image) {
