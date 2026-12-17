@@ -17,6 +17,9 @@ on:
         options:
           - macos-26
           - macos-15
+      artifacts_run_id:
+        description: Reuse the installers from a completed Release run after a publishing-only fix
+        type: string
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -24,6 +27,7 @@ env:
   COS_REGION: ap-guangzhou
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -34,13 +38,19 @@ jobs:
   validate:
     name: Validate release
     runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Validate release tag
+        id: source
         shell: bash
+        env:
+          ARTIFACTS_RUN_ID: ${{ inputs.artifacts_run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $RELEASE_TAG" >&2
@@ -56,13 +66,32 @@ jobs:
             exit 1
           fi
 
+          source_sha="$GITHUB_SHA"
+          if [[ -n "$ARTIFACTS_RUN_ID" ]]; then
+            if [[ ! "$ARTIFACTS_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "Expected a numeric GitHub Actions run ID." >&2
+              exit 1
+            fi
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACTS_RUN_ID")"
+            source_sha="$(jq -er --arg repository "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/release.yml" and .status == "completed"
+                and .head_repository.full_name == $repository) | .head_sha
+            ' <<< "$run")"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACTS_RUN_ID/jobs" --jq '.jobs' |
+              jq -e 'any(.[]; .name == "Package (macOS arm64)" and .conclusion == "success") and
+                any(.[]; .name == "Package (Windows x64)" and .conclusion == "success")' >/dev/null
+            git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+            git diff --exit-code "$source_sha" "$GITHUB_SHA" -- . \
+              ':!.github/workflows/release.yml' ':!scripts/upload_release_cos.sh' ':!docs/release-mirror.md'
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+
           # A manual rerun for an existing tag must build the tagged commit,
           # never a different commit that happens to have the same version.
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
             tag_commit="$(git rev-list -n 1 "$RELEASE_TAG")"
-            checked_out_commit="$(git rev-parse HEAD)"
-            if [[ "$tag_commit" != "$checked_out_commit" ]]; then
-              echo "Existing tag $RELEASE_TAG points to $tag_commit, not $checked_out_commit" >&2
+            if [[ "$tag_commit" != "$source_sha" ]]; then
+              echo "Existing tag $RELEASE_TAG points to $tag_commit, not $source_sha" >&2
               echo "Run the workflow from the tag ref or publish a new version." >&2
               exit 1
             fi
@@ -71,6 +100,7 @@ jobs:
   ci:
     name: CI gate
     needs: validate
+    if: inputs.artifacts_run_id == ''
     uses: ./.github/workflows/build.yml
     with:
       macos_runner: ${{ inputs.macos_runner || 'macos-26' }}
@@ -324,7 +354,10 @@ jobs:
 
   publish:
     name: Publish release
-    needs: package
+    needs: [validate, package]
+    if: >-
+      always() && !cancelled() && needs.validate.result == 'success' &&
+      (needs.package.result == 'success' || (inputs.artifacts_run_id != '' && needs.package.result == 'skipped'))
     runs-on: ubuntu-latest
     concurrency:
       group: release-distribution
@@ -338,6 +371,8 @@ jobs:
           pattern: Lumen-*
           path: release-assets
           merge-multiple: true
+          run-id: ${{ inputs.artifacts_run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Verify release assets
         env:
@@ -377,6 +412,7 @@ jobs:
       - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
         run: |
           assets=("release-assets/Lumen-$RELEASE_TAG-macos-arm64.dmg"
                   "release-assets/Lumen-$RELEASE_TAG-windows-x64-setup.exe")
@@ -394,7 +430,7 @@ jobs:
             fi
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
+              --target "$SOURCE_SHA" \
               --title "Lumen $RELEASE_TAG" \
               --notes-file RELEASE_NOTES.md "${release_flags[@]}"
           fi
