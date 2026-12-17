@@ -261,15 +261,16 @@ void CompareController::requestPreview(int slot, const QString& path, quint64 ge
             self->errors_[slot].clear();
             const bool firstFrame = !self->frames_.value(slot);
             self->frames_[slot] = result.frame;
+            self->fullResolution_[slot] = !result.frame->mappedPixels.isNull();
             self->metadata_[slot] = result.frame->metadata;
             if (self->exifVisible_) self->requestMetadata(slot);
             self->refreshCanvas(slot, firstFrame);
             self->clearHistograms(slot);
             if (self->histogramRequested_.value(slot)) self->requestHistogram(slot);
-            emit self->frameChanged(slot, false);
+            emit self->frameChanged(slot, self->fullResolution_[slot]);
             ++self->revision_;
             emit self->revisionChanged();
-            if (self->pixelValueVisible_ || self->histogramVisible_) {
+            if (result.frame->needsPngDetail() || self->pixelValueVisible_ || self->histogramVisible_) {
                 self->requestFullFrame(slot, LoadCategory::Interactive);
             } else if (quick) {
                 QTimer::singleShot(0, self, [self, slot, path, generation, size, raw] {
@@ -307,7 +308,7 @@ void CompareController::requestFullFrame(int slot, LoadCategory category) {
                 return;
             }
             self->fullResolution_[slot] = true;
-            self->frames_[slot] = full.frame;
+            self->frames_[slot] = withPngDetail(self->frames_[slot], full.frame);
             self->refreshCanvas(slot, false);
             self->clearHistograms(slot);
             if (self->histogramRequested_.value(slot)) {

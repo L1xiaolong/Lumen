@@ -117,6 +117,8 @@ These dependencies are required only when **building from source**. The reposito
 | Qt | 6.9+; `Core`, `Gui`, `Network`, `Quick`, `QuickControls2`, `QuickLayouts`, `QuickTemplates2`, `Svg`, `ShaderTools`, `LinguistTools`, and **`Qt6::GuiPrivate` private development headers matching the Qt version** |
 | LibRaw / Exiv2 | LibRaw 0.21+ and Exiv2 0.28+ for camera RAW decoding and EXIF/XMP metadata |
 | libjpeg-turbo | 3.1.2+ for scaled JPEG decoding, region decoding, and panorama tiles |
+| libpng | Streaming large PNG decode and native-resolution viewport access |
+| libdeflate | Optional fast path for large, non-interlaced 8-bit palette PNGs. When memory permits, only the overview is cached on disk. Zoom uses lossless source pixels. |
 | libjxl / OpenEXR | JPEG XL and OpenEXR decoding (OpenEXR 3.3+) |
 | giflib | GIF decoding support |
 | LittleCMS | Optional, 2.x; enables embedded ICC color management and is automatically disabled if unavailable |
@@ -136,7 +138,7 @@ cd Lumen
 After installing Homebrew and Xcode Command Line Tools:
 
 ```sh
-brew install cmake qt libraw exiv2 jpeg-turbo jpeg-xl openexr little-cms2 pkgconf giflib
+brew install cmake qt libraw exiv2 jpeg-turbo libpng libdeflate jpeg-xl openexr little-cms2 pkgconf giflib
 ./build_macos.sh release
 
 # Create a DMG and portable ZIP with runtime dependencies in dist/
@@ -173,7 +175,7 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-qt6-svg mingw-w64-ucrt-x86_64-qt6-shadertools \
   mingw-w64-ucrt-x86_64-qt6-tools \
   mingw-w64-ucrt-x86_64-libraw mingw-w64-ucrt-x86_64-exiv2 \
-  mingw-w64-ucrt-x86_64-libjpeg-turbo \
+  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate \
   mingw-w64-ucrt-x86_64-libjxl mingw-w64-ucrt-x86_64-openexr \
   mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-python \
   mingw-w64-ucrt-x86_64-nsis

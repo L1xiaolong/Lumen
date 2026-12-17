@@ -16,6 +16,8 @@ qt_add_executable(LumenQml
     thumbnail_image_provider.cpp
     qml_image_canvas.h
     qml_image_canvas.cpp
+    png_viewport_item.h
+    png_viewport_item.cpp
     panorama_canvas.h
     panorama_canvas.cpp
     compare_controller.h

@@ -11,7 +11,7 @@ layout(std140, binding = 3) uniform CompareParameters {
 
 void main() {
     vec4 source = texture(imageTexture, uv);
-    vec2 comparisonUv = uv;
+    vec2 comparisonUv = uv * comparisonTransform.xy + comparisonTransform.zw;
     bool comparisonInside = all(greaterThanEqual(comparisonUv, vec2(0.0))) &&
                             all(lessThanEqual(comparisonUv, vec2(1.0)));
     vec4 comparison = comparisonInside ? texture(comparisonTexture, comparisonUv) : vec4(0.0);

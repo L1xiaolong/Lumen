@@ -47,7 +47,7 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
             fullLoadTimer_.start();
             return;
         }
-        if (loader_->canAutomaticallyLoadFull({frame_})) {
+        if (frame_->needsPngDetail() || loader_->canAutomaticallyLoadFull({frame_})) {
             requestFullFrame(currentPath(), generation_);
         }
     });
@@ -534,7 +534,7 @@ void FullScreenController::updateZoomDetail(const ViewState& state, bool force) 
     const QSize source = imageSize();
     const QSize preview = frame_->descriptor.size;
     if (source.isEmpty() || preview.isEmpty()) return;
-    if (source == preview && !frame_->sourceSamplesPending) return;
+    if (!frame_->mappedPixels.isNull() || (source == preview && !frame_->sourceSamplesPending)) return;
     const qreal dpr = canvas_->window() ? canvas_->window()->effectiveDevicePixelRatio() : 1.0;
     const double previewScale = std::max(double(preview.width()) / source.width(),
                                          double(preview.height()) / source.height());
@@ -584,7 +584,8 @@ void FullScreenController::requestDetailRegion(const QRect& region) {
 }
 
 void FullScreenController::requestFullFrame(const QString& path, quint64 generation) {
-    if (panoramaEnabled_ || fullRequested_ || path != currentPath() || generation != generation_) {
+    if (panoramaEnabled_ || fullRequested_ || (frame_ && !frame_->mappedPixels.isNull()) ||
+        path != currentPath() || generation != generation_) {
         return;
     }
     fullRequested_ = true;
@@ -604,7 +605,7 @@ void FullScreenController::requestFullFrame(const QString& path, quint64 generat
             return;
         }
         self->detailFrame_.reset();
-        self->frame_ = result.frame;
+        self->frame_ = withPngDetail(self->frame_, result.frame);
         self->discoverSequence(*result.frame);
         self->refreshCanvas(false);
         emit self->stateChanged();

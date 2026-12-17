@@ -361,7 +361,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     connect(galleryUpgradeTimer_, &QTimer::timeout, this, [this] {
         if (!galleryFrame_ || galleryFullRequested_ || galleryFullResolution_) return;
         if (loader_->fastScrolling() || loader_->hasInteractiveWork()) galleryUpgradeTimer_->start();
-        else if (loader_->canAutomaticallyLoadFull({galleryFrame_})) requestGalleryFull();
+        else if (galleryFrame_->needsPngDetail() || loader_->canAutomaticallyLoadFull({galleryFrame_})) requestGalleryFull();
     });
     scanBatchTimer_ = new QTimer(this);
     scanBatchTimer_->setSingleShot(true);
@@ -2235,7 +2235,7 @@ void BrowseController::setGalleryPath(const QString& path) {
 }
 
 void BrowseController::requestGalleryFull() {
-    if (galleryFullRequested_ || galleryFullResolution_ || galleryPath_.isEmpty()) {
+    if (galleryFullRequested_ || galleryFullResolution_ || galleryHasRaster() || galleryPath_.isEmpty()) {
         return;
     }
     galleryFullRequested_ = true;
@@ -2251,7 +2251,7 @@ void BrowseController::requestGalleryFull() {
             }
             self->galleryFullRequested_ = false;
             if (result.frame) {
-                self->applyGalleryFrame(result.frame, true);
+                self->applyGalleryFrame(withPngDetail(self->galleryFrame_, result.frame), true);
             }
         },
         RequestOptions{LoadCategory::Interactive, 10, QStringLiteral("gallery-pixel-probe")});
@@ -2268,6 +2268,8 @@ void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullRe
             galleryImageSize_ = frame->descriptor.presentationSize;
         } else if (raw.isValid()) {
             galleryImageSize_ = raw.displaySize();
+        } else if (!frame->mappedPixels.isNull()) {
+            galleryImageSize_ = frame->mappedPixels.size();
         } else if (fullResolution) {
             if (const QImage* image = frame->qImage()) {
                 // Full decoded pixels already include EXIF orientation.
@@ -2305,7 +2307,7 @@ QString BrowseController::probeGalleryPixel(int x, int y) {
         x >= galleryImageSize_.width() || y >= galleryImageSize_.height()) {
         return {};
     }
-    if (!galleryFullResolution_) {
+    if (!galleryFullResolution_ && !galleryHasRaster()) {
         requestGalleryFull();
         return QCoreApplication::translate("FileOperations", "Loading pixel data…");
     }

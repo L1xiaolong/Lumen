@@ -4,6 +4,7 @@
 #include "core/raw_plane_access.h"
 #include "core/yuv_plane_view.h"
 #include <QColorSpace>
+#include <QColorTransform>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QThread>
@@ -392,14 +393,20 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         return result;
     }
 
-    const QImage* source = frame.qImage();
+    const bool mapped = !frame.mappedPixels.isNull();
+    const QImage* source = mapped ? &frame.mappedPixels : frame.qImage();
     if (!source || source->isNull() || maximumSamples <= 0) {
         return result;
     }
 
     QImage colorConverted;
     const QColorSpace displaySpace = displayQColorSpace(currentDisplayColorSpace());
-    if (!nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace) {
+    // For a mapped raster convert just the sampled pixels, keeping native readouts unchanged.
+    std::optional<QColorTransform> sampleTransform;
+    if (mapped && !nativeRgb && frame.metadata.colorProfile && frame.metadata.colorProfile->converted) {
+        const auto space = source->colorSpace().isValid() ? source->colorSpace() : QColorSpace(QColorSpace::SRgb);
+        sampleTransform = space.transformationToColorSpace(displaySpace);
+    } else if (!mapped && !nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace) {
         // Readouts follow the presentation space so the numbers describe the pixels the canvas
         // samples, not the file's own space.
         colorConverted = source->convertedToColorSpace(displaySpace);
@@ -411,7 +418,9 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
     const QImage::Format targetFormat = highBitDepth ? QImage::Format_RGBA64
                                                       : QImage::Format_RGBA8888;
     QImage converted;
-    if (source->format() != targetFormat &&
+    const bool indexed = source->format() == QImage::Format_Indexed8;
+    const auto palette = source->colorTable();
+    if (!indexed && source->format() != targetFormat &&
         !(targetFormat == QImage::Format_RGBA8888 &&
           source->format() == QImage::Format_RGBX8888)) {
         converted = source->convertToFormat(targetFormat);
@@ -422,7 +431,7 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
     }
 
     result.analyzedSize = source->size();
-    result.logicalSize = frame.descriptor.size.isEmpty() ? source->size() : frame.descriptor.size;
+    result.logicalSize = mapped || frame.descriptor.size.isEmpty() ? source->size() : frame.descriptor.size;
     result.analyzedRegion = pixelRegion(result.analyzedSize, normalizedRegion);
     result.logicalRegion = pixelRegion(result.logicalSize, normalizedRegion);
     if (result.analyzedRegion.isEmpty() || result.logicalRegion.isEmpty()) {
@@ -456,7 +465,17 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
             int r = 0;
             int g = 0;
             int b = 0;
-            if (highBitDepth) {
+            if (sampleTransform) {
+                const auto color = sampleTransform->map(source->pixelColor(point));
+                r = color.red();
+                g = color.green();
+                b = color.blue();
+            } else if (indexed) {
+                const QRgb color = palette.value(pixelRow[x]);
+                r = qRed(color);
+                g = qGreen(color);
+                b = qBlue(color);
+            } else if (highBitDepth) {
                 const QRgba64 pixel = reinterpret_cast<const QRgba64*>(pixelRow)[x];
                 r = pixel.red();
                 g = pixel.green();

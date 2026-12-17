@@ -237,7 +237,8 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
             {QStringLiteral("sourceHeight"), histogram.logicalSize.height()}};
 }
 
-QVariantMap nativeFileHistogramMap(const QString& path, const std::function<bool()>& cancelled) {
+QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<bool()>& cancelled) {
+    const auto& path = frame.metadata.path;
     // Analyze original encoded values rather than the display-converted QImage in the cache.
     // Read on the analysis worker and leave application-wide decoder/color settings untouched.
     if (cancelled()) return {};
@@ -266,7 +267,7 @@ QVariantMap nativeFileHistogramMap(const QString& path, const std::function<bool
                 {QStringLiteral("floatingPoint"), true}, {QStringLiteral("channels"), channels}};
     }
     QImageReader reader(path);
-    QImage image = reader.read();
+    QImage image = frame.mappedPixels.isNull() ? reader.read() : frame.mappedPixels;
     if (image.isNull() || cancelled())
         return {{QStringLiteral("valid"), false}, {QStringLiteral("loading"), false}};
     const int bits = image.format() == QImage::Format_Grayscale16 || image.depth() > 32 ? 16 : 8;
@@ -584,7 +585,7 @@ void ImagePropertiesController::requestHistogram(int source) {
             : RawPlaneAccessor(*frame).isValid()
                 ? rawHistogramMap(RawPlaneHistogramAnalyzer::analyze(*frame,
                     RawPlaneHistogramAnalyzer::kDefaultMaximumSamplesPerChannel, cancelled))
-                : nativeFileHistogramMap(frame->metadata.path, cancelled);
+                : nativeFileHistogramMap(*frame, cancelled);
     }, [self, source, requestedGeneration](QVariantMap result) {
         if (self) self->setHistogram(source, requestedGeneration, std::move(result));
     });

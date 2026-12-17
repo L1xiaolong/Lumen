@@ -72,6 +72,8 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QSize galleryImageSize READ galleryImageSize NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryHasPresentationSize READ galleryHasPresentationSize NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryImageReady READ galleryImageReady NOTIFY galleryImageChanged)
+    Q_PROPERTY(QImage galleryRaster READ galleryRaster NOTIFY galleryImageChanged)
+    Q_PROPERTY(bool galleryHasRaster READ galleryHasRaster NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryFullResolution READ galleryFullResolution NOTIFY galleryImageChanged)
     Q_PROPERTY(QString galleryInfoText READ galleryInfoText NOTIFY galleryImageChanged)
     Q_PROPERTY(bool canEditRaw READ canEditRaw NOTIFY selectionChanged)
@@ -119,6 +121,8 @@ class BrowseController final : public QObject {
         return galleryFrame_ && galleryFrame_->descriptor.presentationSize.isValid();
     }
     [[nodiscard]] bool galleryImageReady() const { return galleryFrame_ != nullptr; }
+    [[nodiscard]] bool galleryHasRaster() const { return galleryFrame_ && !galleryFrame_->mappedPixels.isNull(); }
+    [[nodiscard]] QImage galleryRaster() const { return galleryFrame_ ? galleryFrame_->mappedPixels : QImage{}; }
     [[nodiscard]] bool galleryFullResolution() const { return galleryFullResolution_; }
     [[nodiscard]] QString galleryInfoText() const { return galleryInfoText_; }
     [[nodiscard]] bool canEditRaw() const;
