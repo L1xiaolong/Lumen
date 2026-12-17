@@ -22,7 +22,7 @@
 #include <QDateTime>
 #include <QtEndian>
 
-#include <png.h>
+#include "png.h"
 
 #include <algorithm>
 #include <cstring>

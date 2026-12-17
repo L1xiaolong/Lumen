@@ -101,6 +101,11 @@ qt_add_library(mvpview_io STATIC
 target_include_directories(mvpview_io PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG Exiv2::exiv2lib mvpview_miniz
     JpegXL::JpegXL OpenEXR::OpenEXR)
+if(APPLE)
+    # Apple Clang can search /usr/local/include before imported system includes.
+    # Resolve quoted png.h includes from the libpng installation CMake selected.
+    target_compile_options(mvpview_io PRIVATE "SHELL:-iquote \"${PNG_PNG_INCLUDE_DIR}\"")
+endif()
 if(TARGET libjpeg-turbo::turbojpeg)
     target_sources(mvpview_io PRIVATE jpeg_stripe_cache.cpp)
     target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::turbojpeg)

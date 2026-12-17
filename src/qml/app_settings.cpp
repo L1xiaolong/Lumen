@@ -47,6 +47,8 @@
 namespace mvpview {
 namespace {
 constexpr auto kDefaultRepositorySlug = "L1xiaolong/Lumen";
+constexpr auto kCosHost = "lumen-1328255054.cos.ap-guangzhou.myqcloud.com";
+constexpr auto kDownloadPage = "https://lumen-image-viewer.pages.dev/#download";
 constexpr auto kLanguageKey = "general/language";
 constexpr auto kThemeKey = "appearance/theme";
 constexpr auto kRestoreLastDirectoryKey = "general/restoreLastDirectory";
@@ -92,6 +94,14 @@ QString platformInstallerSuffix() {
 #else
     return {};
 #endif
+}
+
+QUrl cosUrl(const QString& path) {
+    QUrl url;
+    url.setScheme(QStringLiteral("https"));
+    url.setHost(QLatin1String(kCosHost));
+    url.setPath(path);
+    return url;
 }
 
 QString formatReleaseNotes(const QString& markdown, const QString& version) {
@@ -217,6 +227,8 @@ QUrl AppSettings::repositoryUrl(const QString& suffix) {
 }
 
 QUrl AppSettings::latestReleaseApiUrl() {
+    if (repositorySlug().compare(QLatin1String(kDefaultRepositorySlug), Qt::CaseInsensitive) == 0)
+        return cosUrl(QStringLiteral("/latest/release.json"));
     return QUrl(
         QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repositorySlug()));
 }
@@ -721,11 +733,13 @@ void AppSettings::checkForUpdates(bool showDetails) {
         return;
     }
     QNetworkRequest request{endpoint};
+    const bool fromCos = endpoint.host() == QLatin1String(kCosHost);
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Lumen/%1").arg(applicationVersion()));
-    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setRawHeader("Accept", fromCos ? "application/json" : "application/vnd.github+json");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+                         fromCos ? QNetworkRequest::SameOriginRedirectPolicy
+                                 : QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(30'000);
     if (!updateCheckWorker_) {
         updateCheckWorker_ = new QObject;
@@ -737,21 +751,21 @@ void AppSettings::checkForUpdates(bool showDetails) {
 
     // Qt can resolve the system proxy synchronously when initiating an HTTP request.
     auto* worker = updateCheckWorker_;
-    QMetaObject::invokeMethod(worker, [this, worker, request] {
+    QMetaObject::invokeMethod(worker, [this, worker, request, fromCos] {
         auto* manager = new QNetworkAccessManager(worker);
         auto* reply = manager->get(request);
-        connect(reply, &QNetworkReply::finished, manager, [this, manager, reply] {
+        connect(reply, &QNetworkReply::finished, manager, [this, manager, reply, fromCos] {
             const QByteArray releaseData = reply->error() == QNetworkReply::NoError
                 ? reply->readAll() : QByteArray{};
-            QMetaObject::invokeMethod(this, [this, releaseData] {
-                finishUpdateCheck(releaseData);
+            QMetaObject::invokeMethod(this, [this, releaseData, fromCos] {
+                finishUpdateCheck(releaseData, fromCos);
             }, Qt::QueuedConnection);
             manager->deleteLater();
         });
     }, Qt::QueuedConnection);
 }
 
-void AppSettings::finishUpdateCheck(const QByteArray& releaseData) {
+void AppSettings::finishUpdateCheck(const QByteArray& releaseData, bool fromCos) {
     QSettings().setValue(QLatin1String(kLastUpdateCheckKey), QDateTime::currentDateTimeUtc());
     const QJsonObject release = QJsonDocument::fromJson(releaseData).object();
     const bool showDetails = std::exchange(showUpdateDetails_, false);
@@ -759,10 +773,14 @@ void AppSettings::finishUpdateCheck(const QByteArray& releaseData) {
     QString version = tag;
     while (version.startsWith(QLatin1Char('v'), Qt::CaseInsensitive))
         version.remove(0, 1);
-    const QUrl url(release.value(QStringLiteral("html_url")).toString());
+    const QUrl url(fromCos ? QLatin1String(kDownloadPage)
+                          : release.value(QStringLiteral("html_url")).toString());
     qsizetype versionLength = 0;
     const auto releaseVersion = QVersionNumber::fromString(version, &versionLength);
-    if (releaseVersion.isNull() || versionLength != version.size() || !isAllowedUpdateUrl(url)) {
+    if (releaseVersion.isNull() || versionLength != version.size() || !isAllowedUpdateUrl(url) ||
+        (fromCos && (tag != QStringLiteral("v") + version || releaseVersion.segmentCount() != 3 ||
+                     release.value(QStringLiteral("draft")).toBool() ||
+                     release.value(QStringLiteral("prerelease")).toBool()))) {
         setUpdateState(QStringLiteral("error"));
         return;
     }
@@ -778,6 +796,10 @@ void AppSettings::finishUpdateCheck(const QByteArray& releaseData) {
     const QString suffix = platformInstallerSuffix();
     const QRegularExpression sha256DigestPattern(
         QStringLiteral("^sha256:([0-9a-fA-F]{64})$"));
+    const auto assetUrl = [fromCos, &tag](const QString& name) {
+        return fromCos ? cosUrl(QStringLiteral("/releases/%1/%2").arg(tag, name))
+                       : repositoryUrl(QStringLiteral("/releases/download/%1/%2").arg(tag, name));
+    };
     const QJsonArray assets = release.value(QStringLiteral("assets")).toArray();
     for (const QJsonValue& value : assets) {
         const QJsonObject asset = value.toObject();
@@ -786,25 +808,27 @@ void AppSettings::finishUpdateCheck(const QByteArray& releaseData) {
             asset.value(QStringLiteral("browser_download_url")).toString());
 #ifdef MVPVIEW_HAS_SPARKLE
         if (name == QStringLiteral("lumen-appcast.xml") &&
-            downloadUrl == repositoryUrl(QStringLiteral("/releases/download/%1/lumen-appcast.xml")
-                                             .arg(tag))) {
+            downloadUrl == assetUrl(name)) {
             macAppcastUrl_ = downloadUrl;
         }
 #endif
-        bool matchesDownloadUrl = downloadUrl ==
-            repositoryUrl(QStringLiteral("/releases/download/%1/%2").arg(tag, name));
+        bool matchesDownloadUrl = downloadUrl == assetUrl(name);
 #ifndef NDEBUG
-        matchesDownloadUrl = matchesDownloadUrl || qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL");
+        matchesDownloadUrl = matchesDownloadUrl ||
+            (!fromCos && qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL"));
 #endif
-        if (!suffix.isEmpty() && name.endsWith(suffix, Qt::CaseInsensitive) &&
+        const bool matchesInstaller = fromCos ? name == QStringLiteral("Lumen-") + tag + suffix
+                                              : name.endsWith(suffix, Qt::CaseInsensitive);
+        if (!suffix.isEmpty() && matchesInstaller &&
             QFileInfo(name).fileName() == name && matchesDownloadUrl) {
             const QRegularExpressionMatch digestMatch = sha256DigestPattern.match(
                 asset.value(QStringLiteral("digest")).toString());
-            if (!digestMatch.hasMatch() || !isAllowedUpdateUrl(downloadUrl))
+            const qint64 size = asset.value(QStringLiteral("size")).toInteger();
+            if (!digestMatch.hasMatch() || !isAllowedUpdateUrl(downloadUrl) || (fromCos && size <= 0))
                 continue;
             installerAssetName_ = name;
             installerUrl_ = downloadUrl;
-            installerAssetSize_ = asset.value(QStringLiteral("size")).toInteger();
+            installerAssetSize_ = size;
             expectedInstallerSha256_ = digestMatch.captured(1).toLower();
         }
     }
@@ -883,7 +907,9 @@ void AppSettings::beginInstallerDownload() {
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Lumen/%1").arg(applicationVersion()));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+                         installerUrl_.host() == QLatin1String(kCosHost)
+                             ? QNetworkRequest::SameOriginRedirectPolicy
+                             : QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(60'000);
     QNetworkReply* reply = networkManager_->get(request);
     activeUpdateReply_ = reply;

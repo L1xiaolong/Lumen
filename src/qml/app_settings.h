@@ -177,7 +177,7 @@ class AppSettings final : public QObject {
     void applyLanguage();
     void setUpdateState(const QString& state, const QString& latestVersion = {},
                         const QUrl& releaseUrl = {});
-    void finishUpdateCheck(const QByteArray& releaseData);
+    void finishUpdateCheck(const QByteArray& releaseData, bool fromCos);
     void beginInstallerDownload();
     void failUpdate(const QString& error);
     void clearDownloadedUpdate();
