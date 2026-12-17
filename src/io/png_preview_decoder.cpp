@@ -43,7 +43,7 @@ struct PngReadState {
     QList<QRgb> palette;
     QColorSpace colorSpace;
     QImage overview;
-    QImage mapped;
+    PngRaster mapped;
     QTemporaryFile temporary;
     std::unique_ptr<QLockFile> lock;
     QString cachePath;
@@ -126,13 +126,13 @@ bool openRaster(PngReadState& state, const RasterLayout& layout) {
     const uchar* data = file->map(0, layout.bytes());
     if (!data) return false;
     // The last QImage releases the mapping, including after a cache eviction.
-    state.mapped = QImage(data, layout.size.width(), layout.size.height(), layout.stride(),
+    state.mapped.image = QImage(data, layout.size.width(), layout.size.height(), layout.stride(),
                           layout.format, [](void* handle) { delete static_cast<QFile*>(handle); },
                           file.get());
     if (state.mapped.isNull()) return false;
     file.release();
-    if (!state.palette.isEmpty()) state.mapped.setColorTable(state.palette);
-    state.mapped.setColorSpace(state.colorSpace);
+    if (!state.palette.isEmpty()) state.mapped.image.setColorTable(state.palette);
+    state.mapped.image.setColorSpace(state.colorSpace);
     return true;
 }
 
@@ -343,16 +343,19 @@ static QImage sampleRaster(const QImage& pixels, QRect region, QSize size) {
     return image;
 }
 
-QImage pngViewport(const QImage& pixels, QRect region, QSize maximum) {
+QImage pngViewport(const PngRaster& pixels, QRect region, QSize maximum) {
     if (maximum.isEmpty() || region.isEmpty() || !pixels.rect().contains(region)) return {};
-    auto image = sampleRaster(pixels, region, boundedSize(region.size(), maximum));
+    const auto size = boundedSize(region.size(), maximum);
+    auto image = pixels.tiles ? pixels.tiles->read(region, size) : sampleRaster(pixels.image, region, size);
+    if (image.format() == QImage::Format_Grayscale16 || image.format() == QImage::Format_RGBA64_Premultiplied)
+        image.convertTo(QImage::Format_RGBA64);
     ImageMetadata metadata;
     EncodedColorManagement::normalizeToDisplay(image, metadata);
     return image;
 }
 
 QImage readPngPreview(const DecodeRequest& request, QSize source, QSize output,
-                      QImage& mappedPixels, bool& transient) {
+                      PngRaster& mappedPixels, bool& transient) {
     // Include native and expanded libpng scanlines, codec state and output conversion.
     const QSize overview = boundedSize(source, {4096, 4096});
     const qsizetype workingBytes = addedAllocationBytes(
@@ -367,14 +370,17 @@ QImage readPngPreview(const DecodeRequest& request, QSize source, QSize output,
     transient = state.transient;
     if (!transient && state.mapped.isNull()) return std::move(state.image);
     if (request.purpose != DecodePurpose::Thumbnail || output == source) mappedPixels = state.mapped;
-    if (source == output) return state.mapped;
+    if (source == output && !state.mapped.tiles) return state.mapped.image;
+    if (state.mapped.tiles && source == output && estimatedPixelBytes(source, 1) > 32 * 1024 * 1024)
+        return state.overview.convertToFormat(QImage::Format_RGBA8888);
     if (output.width() <= overview.width() && output.height() <= overview.height() &&
         source != overview && overview.height() > 1 && overview.width() > 1) {
         auto image = state.overview.scaled(output, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         image.setColorSpace(state.colorSpace);
         return image;
     }
-    return sampleRaster(state.mapped, state.mapped.rect(), output);
+    if (state.mapped.tiles) return state.mapped.tiles->read(state.mapped.rect(), output);
+    return sampleRaster(state.mapped.image, state.mapped.rect(), output);
 }
 
 } // namespace mvpview

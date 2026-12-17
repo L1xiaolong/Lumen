@@ -109,7 +109,7 @@ jobs:
 
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo libpng libdeflate jpeg-xl openexr pkgconf giflib
+        run: brew install libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr pkgconf giflib
 
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
@@ -117,8 +117,6 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          # Omitting libtiff, libwebp and dcmtk keeps their multi-frame codecs
-          # out of the installer.
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
@@ -133,7 +131,9 @@ jobs:
             mingw-w64-ucrt-x86_64-exiv2
             mingw-w64-ucrt-x86_64-libjpeg-turbo
             mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libtiff
             mingw-w64-ucrt-x86_64-libdeflate
+            mingw-w64-ucrt-x86_64-zstd
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
             mingw-w64-ucrt-x86_64-giflib

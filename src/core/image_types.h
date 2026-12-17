@@ -2,6 +2,7 @@
 
 #include "core/raw_image_parameters.h"
 #include "core/pixel_memory_ledger.h"
+#include "core/png_raster.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -151,8 +152,8 @@ struct ImageFrame {
     ImageMetadata metadata;
     ImageStorage storage;
     QRect decodedRegion;
-    // Native PNG samples are either file-backed or owned by the active view.
-    QImage mappedPixels;
+    // Native samples for the visible region, independent of the display preview.
+    PngRaster mappedPixels;
     bool transientPng = false;
     [[nodiscard]] bool needsPngDetail() const { return transientPng && mappedPixels.isNull(); }
     // Immutable upload buffers are prepared on decoder workers, never during scene sync.
@@ -185,7 +186,8 @@ struct ImageFrame {
             footprint.add((*planes)->storage);
             footprint.add((*planes)->displayImage);
         }
-        if (transientPng) footprint.add(mappedPixels);
+        if (mappedPixels.tiles) footprint.addResource(mappedPixels.tiles.get(), mappedPixels.tiles->cost());
+        else if (transientPng) footprint.add(mappedPixels.image);
         footprint.add(uploadImage);
         if (uploadPlanes) {
             footprint.add(uploadPlanes->storage);

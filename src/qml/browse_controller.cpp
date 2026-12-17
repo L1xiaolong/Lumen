@@ -2260,7 +2260,7 @@ void BrowseController::requestGalleryFull() {
 void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullResolution) {
     galleryFrame_ = frame;
     galleryFullResolution_ = fullResolution && frame;
-    if (frame && !fullResolution) galleryUpgradeTimer_->start();
+    if (frame && !fullResolution && !galleryHasRaster()) galleryUpgradeTimer_->start();
     else galleryUpgradeTimer_->stop();
     if (frame) {
         const RawPlaneAccessor raw(*frame);

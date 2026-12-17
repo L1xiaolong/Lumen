@@ -9,6 +9,7 @@
 #include <QImageReader>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <algorithm>
 
 using namespace mvpview;
 
@@ -81,6 +82,35 @@ bool checkImage(const QString& path, QImage::Format format, int width = 1027) {
     return !decoder.decode({path, DecodePurpose::Preview, QSize(83, 60)}).succeeded();
 }
 
+// Incompressible data exercises stored DEFLATE blocks, IDAT boundaries,
+// ring-buffer wraparound and the raw fallback for an incompressible tile.
+bool checkWindowBoundaries(const QString& path) {
+    QImage source(5131, 1319, QImage::Format_Indexed8);
+    for (int i = 0; i < 256; ++i) source.setColor(i, qRgba(i, 255 - i, 127, i));
+    quint32 state = 12345;
+    for (int y = 0; y < source.height(); ++y) {
+        auto* row = source.scanLine(y);
+        for (int x = 0; x < source.width(); ++x) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            row[x] = uchar(state);
+        }
+    }
+    if (!source.save(path)) return false;
+    QtImageDecoder decoder;
+    const auto decoded = decoder.decode({path, DecodePurpose::Preview, QSize(400, 400)});
+    if (!decoded.frame) return false;
+    const auto& pixels = decoded.frame->mappedPixels;
+    if (pixels.size() != source.size()) return false;
+    for (int y = 0; y < source.height(); y += 103) {
+        const QRect region(0, y, source.width(), std::min(103, source.height() - y));
+        if (pngViewport(pixels, region, region.size()) !=
+            source.copy(region).convertToFormat(QImage::Format_RGBA8888)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -92,7 +122,8 @@ int main(int argc, char** argv) {
     if (!directory.isValid()) return 1;
     app.setApplicationName(QDir(directory.path()).dirName());
     QImageReader::setAllocationLimit(1);
-    const bool passed = checkImage(directory.filePath("indexed.png"), QImage::Format_Indexed8) &&
+    const bool passed = checkWindowBoundaries(directory.filePath("windows.png")) &&
+                        checkImage(directory.filePath("indexed.png"), QImage::Format_Indexed8) &&
                         checkImage(directory.filePath("aligned.png"), QImage::Format_Indexed8, 1028) &&
                         checkImage(directory.filePath("padded.png"), QImage::Format_Indexed8, 1029) &&
                         checkImage(directory.filePath("wide.png"), QImage::Format_Indexed8, 4110) &&

@@ -34,9 +34,9 @@ QString rgbText(const QColor& color) {
 QString encodedRgbText(const QImage& image, int x, int y, const QColor& color) {
     switch (image.format()) {
     case QImage::Format_RGBA64:
-    case QImage::Format_RGBA64_Premultiplied: {
-        // pixelColor() unpremultiplies, so the reported sample is the encoded colour value.
-        const QRgba64 pixel = image.pixelColor(x, y).rgba64();
+    case QImage::Format_RGBA64_Premultiplied:
+    case QImage::Format_Grayscale16: {
+        const QRgba64 pixel = color.rgba64();
         return QStringLiteral("RGB(%1,%2,%3)")
             .arg(pixel.red())
             .arg(pixel.green())
@@ -411,7 +411,19 @@ ComparisonPixelSample ComparisonPixelProbe::sampleAtDisplayPixel(const ImageFram
         }
     }
 
-    const QImage* display = frame.mappedPixels.isNull() ? frame.qImage() : &frame.mappedPixels;
+    const auto& tiles = frame.mappedPixels.tiles;
+    if (tiles) {
+        result.displayColor = tiles->pixel(displayPixel);
+        if (!result.displayColor.isValid()) return {};
+        result.encodedValueText = encodedRgbText(tiles->overview, 0, 0, result.displayColor);
+        if (frame.metadata.colorProfile && frame.metadata.colorProfile->converted) {
+            const auto cs = tiles->overview.colorSpace();
+            result.displayColor = (cs.isValid() ? cs : QColorSpace(QColorSpace::SRgb))
+                .transformationToColorSpace(displayQColorSpace(currentDisplayColorSpace())).map(result.displayColor);
+        }
+        return result;
+    }
+    const QImage* display = frame.mappedPixels.isNull() ? frame.qImage() : &frame.mappedPixels.image;
     if (!result.displayColor.isValid() && display && !display->isNull()) {
         const int sampleX = std::clamp(
             static_cast<int>((displayPixel.x() + 0.5) * display->width() / logicalSize.width()), 0,

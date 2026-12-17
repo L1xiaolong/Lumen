@@ -16,6 +16,8 @@ foreach(_notice IN ITEMS LICENSE THIRD_PARTY_NOTICES.md)
 endforeach()
 
 configure_file("${_source_root}/third_party/miniz/LICENSE" "${NOTICE_DESTINATION}/licenses/miniz-LICENSE" COPYONLY)
+configure_file("${_source_root}/third_party/deflate_stream/COPYING"
+    "${NOTICE_DESTINATION}/licenses/libdeflate-LICENSE" COPYONLY)
 if(CMAKE_HOST_APPLE AND MVPVIEW_INCLUDE_CRASHPAD_LICENSES)
     if(MVPVIEW_CRASHPAD_ROOT)
         set(_crashpad "${MVPVIEW_CRASHPAD_ROOT}")

@@ -355,11 +355,10 @@ if ($Toolchain -eq "msys2") {
         "-S", $ScriptDir, "-B", $BuildDir, "-G", "Ninja",
         "-DCMAKE_PREFIX_PATH=$Msys2Ucrt64", "-DCMAKE_BUILD_TYPE=$BuildMode"
     )
-    # Mirror the CI dependency set (see .github/workflows): even when
-    # libtiff/libwebp/dcmtk happen to be installed in this shared MSYS2
-    # prefix, omit their multi-frame codecs to match official releases.
+    # Match the release configuration when this shared prefix also contains
+    # the WebP and DICOM development packages.
     $configureArgs += @(
-        "-DCMAKE_DISABLE_FIND_PACKAGE_TIFF=ON",
+        "-DCMAKE_DISABLE_FIND_PACKAGE_TIFF=OFF",
         "-DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON",
         "-DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON"
     )
