@@ -78,9 +78,9 @@ release = {
 # COSCLI accepts JSON configuration as YAML. Keep credentials out of its arguments.
 config = {"cos": {"base": {
     "protocol": "https",
-    "secretid": os.environ["COS_SECRET_ID"],
-    "secretkey": os.environ["COS_SECRET_KEY"],
-    "sessiontoken": os.environ.get("COS_SESSION_TOKEN", ""),
+    "secretid": os.environ["COS_SECRET_ID"].strip(),
+    "secretkey": os.environ["COS_SECRET_KEY"].strip(),
+    "sessiontoken": os.environ.get("COS_SESSION_TOKEN", "").strip(),
     "disableencryption": "true",
     "disableautofetchbuckettype": "true",
 }, "buckets": [{"name": os.environ["COS_BUCKET"], "alias": "lumen", "region": os.environ["COS_REGION"],
