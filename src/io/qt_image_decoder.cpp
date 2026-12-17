@@ -3,12 +3,18 @@
 #include "io/encoded_color_management.h"
 #include "io/jpeg_stripe_cache.h"
 #include "io/metadata_reader.h"
+#include "io/png_preview_decoder.h"
 #include "io/sequence_image_codec.h"
 
 #include <QColorSpace>
 #include <QFileInfo>
 #include <QImageIOHandler>
 #include <QImageReader>
+
+#include "png.h"
+#ifdef LUMEN_MULTIFRAME_TIFF
+#include <tiffio.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -71,6 +77,15 @@ QSize scaledDecodeSize(QSize source, QSize maximum, bool preferNativeJpegScale) 
         }
     }
     return target;
+}
+
+bool needsStreamingPng(const QImageReader& reader, QSize source) {
+    if (reader.format() != "png" || source.isEmpty()) return false;
+    const int qtLimitMiB = QImageReader::allocationLimit();
+    const int limitMiB = qtLimitMiB > 0 ? std::min(qtLimitMiB, 512) : 512;
+    const auto nativeBits = QImage::toPixelFormat(reader.imageFormat()).bitsPerPixel();
+    // Qt decodes a native PNG image first, even when setScaledSize() was specified.
+    return estimatedPixelBytes(source, std::max(4, nativeBits / 8)) > qsizetype(limitMiB) * 1024 * 1024;
 }
 }
 
@@ -174,12 +189,16 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     const int frameIndex = request.frameIndex.value_or(0);
     QString frameFileFormat = suffix;
     bool fromStripes = false;
+    bool streamedPng = false;
+    bool transientPng = false;
+    PngRaster mappedPixels;
     const auto sequence = regional ? std::optional<SequenceImage>{} : readSequenceImage(request);
     if (sequence) {
         if (sequence->pixels.isNull()) return {{}, sequence->error.isEmpty()
             ? QStringLiteral("Could not decode the requested image frame") : sequence->error};
         image = sequence->pixels;
-        sourceSize = image.size();
+        sourceSize = sequence->sourceSize.isEmpty() ? image.size() : sequence->sourceSize;
+        mappedPixels.tiles = sequence->raster;
         frameCount = sequence->count;
         frameFileFormat = sequence->format;
         if (sequence->format == QStringLiteral("apng")) fileFormat = QStringLiteral("APNG");
@@ -197,14 +216,19 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
             return {{}, QStringLiteral("Regional JPEG decode unavailable")};
         }
 
-        const auto prepareReader = [&request, regional](QImageReader& reader, QSize source) {
+        const auto prepareReader = [&request, regional, &streamedPng](QImageReader& reader, QSize source) {
+            streamedPng = false;
             if (source.isEmpty()) return request.prepareAllocation(512LL * 1024 * 1024);
             const QByteArray format = reader.format();
             const bool jpeg = isJpeg(format);
             const QSize output = regional ? request.sourceRegion.size() :
                 scaledDecodeSize(source, request.maximumSize, jpeg && request.purpose == DecodePurpose::Preview);
             if (regional) reader.setClipRect(request.sourceRegion);
-            else if (output != source) reader.setScaledSize(output);
+            else if (needsStreamingPng(reader, source)) {
+                streamedPng = true;
+                reader.setScaledSize(output.expandedTo(QSize(1, 1)));
+                return !request.isCancelled();
+            } else if (output != source) reader.setScaledSize(output);
             // PNG/JPEG/BMP have integer output up to RGBA64. Other plugins can expose
             // RGBA32F. Include native pixels even if a plugin scales after decoding,
             // and two output images for conversion/color or upload preparation.
@@ -232,8 +256,13 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
 #endif
         fromStripes = !image.isNull();
         if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-        if (!fromStripes) image = reader.read();
+        const auto readPixels = [&request, &streamedPng, &mappedPixels, &transientPng](QImageReader& reader, QSize source) {
+            return streamedPng ? readPngPreview(request, source, reader.scaledSize(), mappedPixels, transientPng) : reader.read();
+        };
+        if (!fromStripes) image = readPixels(reader, sourceSize);
         if (image.isNull()) {
+            if (streamedPng) return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
+                : QStringLiteral("Could not decode the PNG preview")};
             if (regional || frameIndex != 0) return {{}, reader.errorString()};
             // Some camera exports keep an old extension when replacing a damaged file. Let Qt
             // inspect the signature if the suffix-selected decoder could not read its contents.
@@ -245,8 +274,10 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
             sourceSize = contentReader.size();
             swapAxes = sourceSize.isValid() && swapsImageAxes(contentReader);
             if (!prepareReader(contentReader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
-            image = contentReader.read();
-            if (image.isNull()) return {{}, contentReader.errorString()};
+            image = readPixels(contentReader, sourceSize);
+            if (image.isNull()) return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
+                : streamedPng ? QStringLiteral("Could not decode the PNG preview")
+                              : contentReader.errorString()};
             fileFormat = QString::fromLatin1(detectedFormat).toUpper();
             frameCount = std::max(1, contentReader.imageCount());
         }
@@ -258,13 +289,14 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     }
     const bool sourceHighBitDepth = image.depth() > 32 || image.format() == QImage::Format_Grayscale16;
     const bool highBitDepth = sourceHighBitDepth && preserveHighBitDepth();
+    const bool mappedFull = !mappedPixels.isNull() && image.constBits() == mappedPixels.constBits();
     if (highBitDepth) {
         if (image.format() != QImage::Format_RGBA64 &&
             image.format() != QImage::Format_RGBA16FPx4 &&
             image.format() != QImage::Format_RGBA32FPx4) {
             image.convertTo(QImage::Format_RGBA64);
         }
-    } else if (image.format() != QImage::Format_RGBA8888) {
+    } else if (!mappedFull && image.format() != QImage::Format_RGBA8888) {
         image.convertTo(QImage::Format_RGBA8888);
     }
 
@@ -286,13 +318,26 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     frame->metadata.modifiedAt = fileInfo.lastModified();
     frame->metadata.decoderName = QStringLiteral("Qt Image Formats");
     frame->metadata.decoderVersion = QString::fromLatin1(qVersion());
+#ifdef LUMEN_MULTIFRAME_TIFF
+    if (sequence && (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff"))) {
+        frame->metadata.decoderName = QStringLiteral("libtiff");
+        frame->metadata.decoderVersion = QString::fromLatin1(TIFFGetVersion()).section(QLatin1Char('\n'), 0, 0);
+    }
+#endif
+    if (streamedPng) {
+        frame->metadata.decoderName = transientPng ? QStringLiteral("libpng + libdeflate (tiles)")
+                                                  : QStringLiteral("libpng (scanlines)");
+        frame->metadata.decoderVersion = QString::fromLatin1(png_get_libpng_ver(nullptr));
+    }
 #ifdef MVPVIEW_JPEG_STRIPES
     if (fromStripes) {
         frame->metadata.decoderName = QStringLiteral("TurboJPEG (parallel stripes)");
         frame->metadata.decoderVersion = QStringLiteral(MVPVIEW_TURBOJPEG_VERSION);
     }
 #endif
-    EncodedColorManagement::normalizeToDisplay(image, frame->metadata);
+    if (!mappedFull) EncodedColorManagement::normalizeToDisplay(image, frame->metadata);
+    frame->mappedPixels = std::move(mappedPixels);
+    frame->transientPng = transientPng && request.purpose != DecodePurpose::Thumbnail;
     frame->descriptor.sampleType =
         image.format() == QImage::Format_RGBA16FPx4 ||
                 image.format() == QImage::Format_RGBA32FPx4

@@ -63,6 +63,8 @@ qt_add_library(mvpview_io STATIC
     raw_preset_store.cpp
     qt_image_decoder.h
     qt_image_decoder.cpp
+    png_preview_decoder.h
+    png_preview_decoder.cpp
     sequence_image_codec.h
     sequence_image_codec.cpp
     jxl_exr_decoder.h
@@ -97,8 +99,13 @@ qt_add_library(mvpview_io STATIC
 )
 
 target_include_directories(mvpview_io PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg Exiv2::exiv2lib mvpview_miniz
+target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG Exiv2::exiv2lib mvpview_miniz
     JpegXL::JpegXL OpenEXR::OpenEXR)
+if(APPLE)
+    # Apple Clang can search /usr/local/include before imported system includes.
+    # Resolve quoted png.h includes from the libpng installation CMake selected.
+    target_compile_options(mvpview_io PRIVATE "SHELL:-iquote \"${PNG_PNG_INCLUDE_DIR}\"")
+endif()
 if(TARGET libjpeg-turbo::turbojpeg)
     target_sources(mvpview_io PRIVATE jpeg_stripe_cache.cpp)
     target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::turbojpeg)
@@ -114,7 +121,36 @@ target_link_libraries(mvpview_io
         mvpview_io_exiv2_adapter
         mvpview_io_lcms2_adapter
 )
+# The accelerated indexed-PNG path is optional. libpng handles all other builds.
+find_package(libdeflate CONFIG QUIET)
+find_package(zstd CONFIG QUIET)
+if((TARGET libdeflate::libdeflate_shared OR TARGET libdeflate::libdeflate_static)
+   AND (TARGET zstd::libzstd OR TARGET zstd::libzstd_shared OR TARGET zstd::libzstd_static))
+    add_library(lumen_inflate STATIC ../../third_party/deflate_stream/lib/deflate_decompress.c)
+    if(TARGET libdeflate::libdeflate_shared)
+        target_link_libraries(lumen_inflate PUBLIC libdeflate::libdeflate_shared)
+    else()
+        target_link_libraries(lumen_inflate PUBLIC libdeflate::libdeflate_static)
+    endif()
+    target_sources(mvpview_io PRIVATE png_indexed_decoder.cpp png_indexed_decoder.h)
+    target_link_libraries(mvpview_io PRIVATE lumen_inflate)
+    if(TARGET zstd::libzstd)
+        target_link_libraries(mvpview_io PRIVATE zstd::libzstd)
+    elseif(TARGET zstd::libzstd_shared)
+        target_link_libraries(mvpview_io PRIVATE zstd::libzstd_shared)
+    else()
+        target_link_libraries(mvpview_io PRIVATE zstd::libzstd_static)
+    endif()
+    target_compile_definitions(mvpview_io PRIVATE LUMEN_FAST_INDEXED_PNG)
+endif()
 mvpview_enable_warnings(mvpview_io)
+
+if(BUILD_TESTING)
+    add_executable(png_viewport_test png_viewport_test.cpp)
+    target_link_libraries(png_viewport_test PRIVATE mvpview_io)
+    add_test(NAME png_viewport COMMAND png_viewport_test)
+    set_tests_properties(png_viewport PROPERTIES TIMEOUT 30)
+endif()
 
 find_package(TIFF QUIET)
 find_package(GIF QUIET)
@@ -123,6 +159,12 @@ find_package(DCMTK 3.7 CONFIG QUIET)
 if(TARGET TIFF::TIFF)
     target_link_libraries(mvpview_io PRIVATE TIFF::TIFF)
     target_compile_definitions(mvpview_io PRIVATE LUMEN_MULTIFRAME_TIFF)
+    if(BUILD_TESTING)
+        add_executable(tiff_decode_test tiff_decode_test.cpp)
+        target_link_libraries(tiff_decode_test PRIVATE mvpview_io TIFF::TIFF)
+        add_test(NAME tiff_decode COMMAND tiff_decode_test)
+        set_tests_properties(tiff_decode PROPERTIES TIMEOUT 30)
+    endif()
 endif()
 if(TARGET GIF::GIF)
     target_link_libraries(mvpview_io PRIVATE GIF::GIF)

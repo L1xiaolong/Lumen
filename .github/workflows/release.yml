@@ -17,11 +17,17 @@ on:
         options:
           - macos-26
           - macos-15
+      artifacts_run_id:
+        description: Reuse the installers from a completed Release run after a publishing-only fix
+        type: string
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  COS_BUCKET: lumen-1328255054
+  COS_REGION: ap-guangzhou
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -32,13 +38,19 @@ jobs:
   validate:
     name: Validate release
     runs-on: ubuntu-latest
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Validate release tag
+        id: source
         shell: bash
+        env:
+          ARTIFACTS_RUN_ID: ${{ inputs.artifacts_run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Invalid release tag: $RELEASE_TAG" >&2
@@ -54,13 +66,32 @@ jobs:
             exit 1
           fi
 
+          source_sha="$GITHUB_SHA"
+          if [[ -n "$ARTIFACTS_RUN_ID" ]]; then
+            if [[ ! "$ARTIFACTS_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "Expected a numeric GitHub Actions run ID." >&2
+              exit 1
+            fi
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACTS_RUN_ID")"
+            source_sha="$(jq -er --arg repository "$GITHUB_REPOSITORY" '
+              select(.path == ".github/workflows/release.yml" and .status == "completed"
+                and .head_repository.full_name == $repository) | .head_sha
+            ' <<< "$run")"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACTS_RUN_ID/jobs" --jq '.jobs' |
+              jq -e 'any(.[]; .name == "Package (macOS arm64)" and .conclusion == "success") and
+                any(.[]; .name == "Package (Windows x64)" and .conclusion == "success")' >/dev/null
+            git merge-base --is-ancestor "$source_sha" "$GITHUB_SHA"
+            git diff --exit-code "$source_sha" "$GITHUB_SHA" -- . \
+              ':!.github/workflows/release.yml' ':!scripts/upload_release_cos.sh' ':!docs/release-mirror.md'
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+
           # A manual rerun for an existing tag must build the tagged commit,
           # never a different commit that happens to have the same version.
           if git rev-parse -q --verify "refs/tags/$RELEASE_TAG" >/dev/null; then
             tag_commit="$(git rev-list -n 1 "$RELEASE_TAG")"
-            checked_out_commit="$(git rev-parse HEAD)"
-            if [[ "$tag_commit" != "$checked_out_commit" ]]; then
-              echo "Existing tag $RELEASE_TAG points to $tag_commit, not $checked_out_commit" >&2
+            if [[ "$tag_commit" != "$source_sha" ]]; then
+              echo "Existing tag $RELEASE_TAG points to $tag_commit, not $source_sha" >&2
               echo "Run the workflow from the tag ref or publish a new version." >&2
               exit 1
             fi
@@ -69,6 +100,7 @@ jobs:
   ci:
     name: CI gate
     needs: validate
+    if: inputs.artifacts_run_id == ''
     uses: ./.github/workflows/build.yml
     with:
       macos_runner: ${{ inputs.macos_runner || 'macos-26' }}
@@ -109,7 +141,7 @@ jobs:
 
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo jpeg-xl openexr pkgconf giflib
+        run: brew install libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr pkgconf giflib
 
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
@@ -117,8 +149,6 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          # Omitting libtiff, libwebp and dcmtk keeps their multi-frame codecs
-          # out of the installer.
           install: >-
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-cmake
@@ -132,6 +162,10 @@ jobs:
             mingw-w64-ucrt-x86_64-libraw
             mingw-w64-ucrt-x86_64-exiv2
             mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-libtiff
+            mingw-w64-ucrt-x86_64-libdeflate
+            mingw-w64-ucrt-x86_64-zstd
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
             mingw-w64-ucrt-x86_64-giflib
@@ -192,9 +226,14 @@ jobs:
           MVPVIEW_SPARKLE_PRIVATE_KEY: ${{ secrets.MVPVIEW_SPARKLE_PRIVATE_KEY }}
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' dist/Lumen.app/Contents/Info.plist)"
+          appcast_options=()
+          if [[ "$GITHUB_REPOSITORY" == "L1xiaolong/Lumen" ]]; then
+            appcast_options=(--mirror-base "https://${COS_BUCKET}.cos.${COS_REGION}.myqcloud.com")
+          fi
           python3 scripts/create_sparkle_appcast.py "$RUNNER_TEMP/lumen-sparkle/bin/sign_update" \
             "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$version" \
-            "dist/Lumen-$RELEASE_TAG-macos-arm64.dmg" dist/lumen-appcast.xml
+            "dist/Lumen-$RELEASE_TAG-macos-arm64.dmg" dist/lumen-appcast.xml \
+            "${appcast_options[@]}"
 
       - name: Configure and build (Windows)
         if: runner.os == 'Windows'
@@ -314,9 +353,15 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish GitHub Release
-    needs: package
+    name: Publish release
+    needs: [validate, package]
+    if: >-
+      always() && !cancelled() && needs.validate.result == 'success' &&
+      (needs.package.result == 'success' || (inputs.artifacts_run_id != '' && needs.package.result == 'skipped'))
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-distribution
+      queue: max
     steps:
       - uses: actions/checkout@v7
 
@@ -326,21 +371,51 @@ jobs:
           pattern: Lumen-*
           path: release-assets
           merge-multiple: true
+          run-id: ${{ inputs.artifacts_run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Verify release assets
-        shell: bash
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.MVPVIEW_SPARKLE_PUBLIC_KEY }}
         run: |
-          set -euo pipefail
-          mac_installer="release-assets/Lumen-${RELEASE_TAG}-macos-arm64.dmg"
-          windows_installer="release-assets/Lumen-${RELEASE_TAG}-windows-x64-setup.exe"
-          test -s "$mac_installer"
-          test -s "$windows_installer"
+          test -s "release-assets/Lumen-$RELEASE_TAG-macos-arm64.dmg"
+          test -s "release-assets/Lumen-$RELEASE_TAG-windows-x64-setup.exe"
+          if [[ -n "$SPARKLE_PUBLIC_KEY" ]]; then
+            test -s release-assets/lumen-appcast.xml
+          fi
 
-      - name: Create release and upload packages
+      - name: Install COSCLI
+        if: github.repository == 'L1xiaolong/Lumen'
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/tencentyun/coscli/releases/download/v1.0.9/coscli-v1.0.9-linux-amd64 \
+            --output "$RUNNER_TEMP/coscli"
+          printf '%s  %s\n' \
+            a07de5ba2800147a700ed29036b0c76a4229088cee68e1682d0eae19b638a915 \
+            "$RUNNER_TEMP/coscli" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/coscli"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Publish to Tencent Cloud COS
+        if: github.repository == 'L1xiaolong/Lumen'
+        env:
+          COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
+          COS_SECRET_KEY: ${{ secrets.COS_SECRET_KEY }}
+        run: |
+          assets=("release-assets/Lumen-$RELEASE_TAG-macos-arm64.dmg"
+                  "release-assets/Lumen-$RELEASE_TAG-windows-x64-setup.exe")
+          if [[ -f release-assets/lumen-appcast.xml ]]; then
+            assets+=(release-assets/lumen-appcast.xml)
+          fi
+          ./scripts/upload_release_cos.sh "$RELEASE_TAG" "${assets[@]}"
+
+      - name: Publish to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
         run: |
-          assets=(release-assets/*.dmg release-assets/*-setup.exe)
+          assets=("release-assets/Lumen-$RELEASE_TAG-macos-arm64.dmg"
+                  "release-assets/Lumen-$RELEASE_TAG-windows-x64-setup.exe")
           if [[ -f release-assets/lumen-appcast.xml ]]; then
             assets+=(release-assets/lumen-appcast.xml)
           fi
@@ -349,9 +424,17 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --clobber
           else
+            release_flags=()
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --silent; then
+              release_flags+=(--verify-tag)
+            else
+              release_flags+=(--target "$SOURCE_SHA")
+            fi
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              release_flags+=(--prerelease)
+            fi
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
               --title "Lumen $RELEASE_TAG" \
-              --notes-file RELEASE_NOTES.md
+              --notes-file RELEASE_NOTES.md "${release_flags[@]}"
           fi

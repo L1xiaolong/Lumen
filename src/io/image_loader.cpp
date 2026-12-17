@@ -592,7 +592,8 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                 if (result.frame && !request.isCancelled() && request.purpose != DecodePurpose::Thumbnail &&
                     !request.metadataSource && !request.requireDisplayImage) {
                     auto prepared = std::make_shared<ImageFrame>(*result.frame);
-                    if (const auto* image = prepared->qImage(); image && image->format() == QImage::Format_RGBA64)
+                    if (const auto* image = prepared->qImage(); image && image->format() == QImage::Format_RGBA64 &&
+                        image->constBits() != prepared->mappedPixels.constBits())
                         prepared->uploadImage = image->convertedTo(QImage::Format_RGBA16FPx4);
                     if (prepared->rawParameters && prepared->rawParameters->format == RawPixelFormat::P010 &&
                         !prepared->rawParameters->littleEndian) {
@@ -673,7 +674,9 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                                 for (const auto& prefix : coveringPreviewPrefixes)
                                     covered = covered || self->previewCache_.contains(prefix + suffix);
                             }
-                            if (!covered) self->cacheFor(purpose).put(frameKey, result.frame, result.frame->byteSize());
+                            // Native RAM rasters belong to the active view, never to the preview LRU.
+                            if (!covered && (!result.frame->transientPng || result.frame->needsPngDetail()))
+                                self->cacheFor(purpose).put(frameKey, result.frame, result.frame->byteSize());
                         }
                         self->enforceMemoryBudget(purpose);
                         // Only discard fallbacks after global budget enforcement: a

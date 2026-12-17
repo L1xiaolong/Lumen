@@ -571,8 +571,12 @@ QString ImageTransformer::ensureBackup(const QString& path) {
 }
 
 bool ImageTransformer::supportsEditing(const QString& path) {
-    return !JxlExrDecoder::supportsPath(path) &&
-        !QtImageDecoder::isDisabledFormat(QFileInfo(path).suffix().toLatin1());
+    const auto suffix = QFileInfo(path).suffix().toLower();
+#ifdef LUMEN_MULTIFRAME_TIFF
+    // In-place edits would collapse TIFF directories and can lose GeoTIFF tags.
+    if (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff")) return false;
+#endif
+    return !JxlExrDecoder::supportsPath(path) && !QtImageDecoder::isDisabledFormat(suffix.toLatin1());
 }
 
 QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,

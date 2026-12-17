@@ -4,6 +4,7 @@
 #include "core/raw_plane_access.h"
 #include "core/yuv_plane_view.h"
 #include <QColorSpace>
+#include <QColorTransform>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QThread>
@@ -392,14 +393,21 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         return result;
     }
 
-    const QImage* source = frame.qImage();
+    const bool mapped = !frame.mappedPixels.isNull();
+    const auto& tiles = frame.mappedPixels.tiles;
+    const QImage* source = tiles ? &tiles->overview : mapped ? &frame.mappedPixels.image : frame.qImage();
     if (!source || source->isNull() || maximumSamples <= 0) {
         return result;
     }
 
     QImage colorConverted;
     const QColorSpace displaySpace = displayQColorSpace(currentDisplayColorSpace());
-    if (!nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace) {
+    // For a mapped raster convert just the sampled pixels, keeping native readouts unchanged.
+    std::optional<QColorTransform> sampleTransform;
+    if (mapped && !nativeRgb && frame.metadata.colorProfile && frame.metadata.colorProfile->converted) {
+        const auto space = source->colorSpace().isValid() ? source->colorSpace() : QColorSpace(QColorSpace::SRgb);
+        sampleTransform = space.transformationToColorSpace(displaySpace);
+    } else if (!mapped && !nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace) {
         // Readouts follow the presentation space so the numbers describe the pixels the canvas
         // samples, not the file's own space.
         colorConverted = source->convertedToColorSpace(displaySpace);
@@ -407,11 +415,14 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         source = &colorConverted;
     }
 
-    const bool highBitDepth = frame.descriptor.validBits > 8 || source->depth() > 32;
+    const bool highBitDepth = frame.descriptor.validBits > 8 || source->depth() > 32 ||
+        source->format() == QImage::Format_Grayscale16;
     const QImage::Format targetFormat = highBitDepth ? QImage::Format_RGBA64
                                                       : QImage::Format_RGBA8888;
     QImage converted;
-    if (source->format() != targetFormat &&
+    const bool indexed = source->format() == QImage::Format_Indexed8;
+    const auto palette = source->colorTable();
+    if (!indexed && source->format() != targetFormat &&
         !(targetFormat == QImage::Format_RGBA8888 &&
           source->format() == QImage::Format_RGBX8888)) {
         converted = source->convertToFormat(targetFormat);
@@ -421,8 +432,8 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         return result;
     }
 
-    result.analyzedSize = source->size();
-    result.logicalSize = frame.descriptor.size.isEmpty() ? source->size() : frame.descriptor.size;
+    result.analyzedSize = tiles ? tiles->extent : source->size();
+    result.logicalSize = mapped || frame.descriptor.size.isEmpty() ? result.analyzedSize : frame.descriptor.size;
     result.analyzedRegion = pixelRegion(result.analyzedSize, normalizedRegion);
     result.logicalRegion = pixelRegion(result.logicalSize, normalizedRegion);
     if (result.analyzedRegion.isEmpty() || result.logicalRegion.isEmpty()) {
@@ -447,16 +458,35 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         const int y = result.analyzedRegion.top() +
                       static_cast<int>(static_cast<qint64>(rowIndex) *
                                        result.analyzedRegion.height() / sampleRows);
-        const uchar* row = source->constScanLine(y);
+        const uchar* row = tiles ? nullptr : source->constScanLine(y);
         for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
             const QPoint point = detail::histogramSamplePoint(result.analyzedRegion,
                 columnIndex, rowIndex, sampleColumns, sampleRows);
             const int x = point.x();
-            const uchar* pixelRow = point.y() == y ? row : source->constScanLine(point.y());
+            const uchar* pixelRow = tiles || point.y() == y ? row : source->constScanLine(point.y());
             int r = 0;
             int g = 0;
             int b = 0;
-            if (highBitDepth) {
+            if (tiles || sampleTransform) {
+                auto color = tiles ? tiles->pixel(point) : source->pixelColor(point);
+                if (sampleTransform) color = sampleTransform->map(color);
+                if (!color.isValid()) return {};
+                if (nativeRgb && highBitDepth) {
+                    const auto pixel = color.rgba64();
+                    r = pixel.red();
+                    g = pixel.green();
+                    b = pixel.blue();
+                } else {
+                    r = color.red();
+                    g = color.green();
+                    b = color.blue();
+                }
+            } else if (indexed) {
+                const QRgb color = palette.value(pixelRow[x]);
+                r = qRed(color);
+                g = qGreen(color);
+                b = qBlue(color);
+            } else if (highBitDepth) {
                 const QRgba64 pixel = reinterpret_cast<const QRgba64*>(pixelRow)[x];
                 r = pixel.red();
                 g = pixel.green();

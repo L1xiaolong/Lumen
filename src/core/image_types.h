@@ -2,6 +2,7 @@
 
 #include "core/raw_image_parameters.h"
 #include "core/pixel_memory_ledger.h"
+#include "core/png_raster.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -151,6 +152,10 @@ struct ImageFrame {
     ImageMetadata metadata;
     ImageStorage storage;
     QRect decodedRegion;
+    // Native samples for the visible region, independent of the display preview.
+    PngRaster mappedPixels;
+    bool transientPng = false;
+    [[nodiscard]] bool needsPngDetail() const { return transientPng && mappedPixels.isNull(); }
     // Immutable upload buffers are prepared on decoder workers, never during scene sync.
     QImage uploadImage;
     std::shared_ptr<const PlaneBufferSet> uploadPlanes;
@@ -175,12 +180,14 @@ struct ImageFrame {
 
     void appendPixelStorage(PixelStorageFootprint& footprint) const {
         if (const auto* image = std::get_if<QImage>(&storage)) {
-            footprint.add(*image);
+            if (image->constBits() != mappedPixels.constBits()) footprint.add(*image);
         } else if (const auto* planes = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&storage);
                    planes && *planes) {
             footprint.add((*planes)->storage);
             footprint.add((*planes)->displayImage);
         }
+        if (mappedPixels.tiles) footprint.addResource(mappedPixels.tiles.get(), mappedPixels.tiles->cost());
+        else if (transientPng) footprint.add(mappedPixels.image);
         footprint.add(uploadImage);
         if (uploadPlanes) {
             footprint.add(uploadPlanes->storage);
@@ -195,5 +202,22 @@ struct ImageFrame {
 };
 
 using ImageFramePtr = std::shared_ptr<const ImageFrame>;
+
+// Keep the bounded display image on the GPU when a deferred PNG decode finishes.
+inline ImageFramePtr withPngDetail(const ImageFramePtr& preview, const ImageFramePtr& full) {
+    if (!preview || !preview->needsPngDetail() || !full || full->mappedPixels.isNull()) return full;
+    if (preview->metadata.sourceSize != full->mappedPixels.size() ||
+        preview->metadata.modifiedAt != full->metadata.modifiedAt ||
+        preview->metadata.fileSize != full->metadata.fileSize) return preview;
+    auto combined = std::make_shared<ImageFrame>(*preview);
+    combined->mappedPixels = full->mappedPixels;
+    combined->transientPng = full->transientPng;
+    if (auto ledger = full->pixelOwnership.ledger()) {
+        PixelStorageFootprint footprint;
+        combined->appendPixelStorage(footprint);
+        combined->pixelOwnership.attach(ledger, std::move(footprint));
+    }
+    return combined;
+}
 
 } // namespace mvpview

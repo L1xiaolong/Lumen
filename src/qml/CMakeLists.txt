@@ -16,6 +16,8 @@ qt_add_executable(LumenQml
     thumbnail_image_provider.cpp
     qml_image_canvas.h
     qml_image_canvas.cpp
+    png_viewport_item.h
+    png_viewport_item.cpp
     panorama_canvas.h
     panorama_canvas.cpp
     compare_controller.h
@@ -253,7 +255,7 @@ if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
     set_tests_properties(workspace_file_drag PROPERTIES
         ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-file-drag;LUMEN_WORKSPACE_TEST_MODE=file_drag;QT_QPA_PLATFORM=offscreen"
         TIMEOUT 15)
-    foreach(mode IN ITEMS windowed maximized)
+    foreach(mode IN ITEMS windowed maximized screen-switch)
         add_test(NAME fullscreen_menu_${mode} COMMAND LumenQml)
         set_tests_properties(fullscreen_menu_${mode} PROPERTIES
             ENVIRONMENT "LUMEN_FULLSCREEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-fullscreen-${mode};LUMEN_FULLSCREEN_TEST_MODE=${mode}"

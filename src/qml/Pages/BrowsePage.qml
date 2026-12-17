@@ -532,7 +532,7 @@ Rectangle {
                 root.controller.galleryFullResolution === undefined
                     ? false : root.controller.galleryFullResolution
             readonly property bool useFullResolutionTexture:
-                fullResolutionAvailable && actualPixels && manualZoom >= 1.0 &&
+                fullResolutionAvailable && !root.controller.galleryHasRaster && actualPixels && manualZoom >= 1.0 &&
                 !root.smoothDisplay
             function fitImage() {
                 actualPixels = false
@@ -553,18 +553,18 @@ Rectangle {
                     return;
                 const sourceSize = root.controller.galleryImageSize;
                 if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
-                        galleryImage.paintedWidth <= 0 || galleryImage.paintedHeight <= 0)
+                        galleryImage.displayWidth <= 0 || galleryImage.displayHeight <= 0)
                     return;
                 const centerX = galleryFlick.width / 2;
                 const centerY = galleryFlick.height / 2;
                 const imagePoint = galleryFlick.mapToItem(galleryImage, centerX, centerY);
-                const imageLeft = (galleryImage.width - galleryImage.paintedWidth) / 2;
-                const imageTop = (galleryImage.height - galleryImage.paintedHeight) / 2;
+                const imageLeft = (galleryImage.width - galleryImage.displayWidth) / 2;
+                const imageTop = (galleryImage.height - galleryImage.displayHeight) / 2;
                 const sourceX = Math.max(0, Math.min(sourceSize.width,
-                    (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.paintedWidth));
+                    (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.displayWidth));
                 const sourceY = Math.max(0, Math.min(sourceSize.height,
-                    (imagePoint.y - imageTop) * sourceSize.height / galleryImage.paintedHeight));
-                const oldScale = galleryImage.paintedWidth / sourceSize.width;
+                    (imagePoint.y - imageTop) * sourceSize.height / galleryImage.displayHeight));
+                const oldScale = galleryImage.displayWidth / sourceSize.width;
                 const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor));
                 actualPixels = true;
                 manualZoom = newScale;
@@ -578,20 +578,20 @@ Rectangle {
             }
 
             function updatePixelProbe(viewportX, viewportY) {
-                if (!root.controller.galleryImageReady || galleryImage.paintedWidth <= 0 ||
-                        galleryImage.paintedHeight <= 0 ||
+                if (!root.controller.galleryImageReady || galleryImage.displayWidth <= 0 ||
+                        galleryImage.displayHeight <= 0 ||
                         (useFullResolutionTexture && galleryImage.status !== Image.Ready)) {
                     pixelProbeText = qsTr("Loading pixel data…")
                     return
                 }
                 const point = galleryFlick.mapToItem(galleryImage, viewportX, viewportY)
-                const left = (galleryImage.width - galleryImage.paintedWidth) / 2
-                const top = (galleryImage.height - galleryImage.paintedHeight) / 2
+                const left = (galleryImage.width - galleryImage.displayWidth) / 2
+                const top = (galleryImage.height - galleryImage.displayHeight) / 2
                 const sourceSize = root.controller.galleryImageSize
                 const px = Math.floor((point.x - left) * sourceSize.width /
-                                      galleryImage.paintedWidth)
+                                      galleryImage.displayWidth)
                 const py = Math.floor((point.y - top) * sourceSize.height /
-                                      galleryImage.paintedHeight)
+                                      galleryImage.displayHeight)
                 const value = root.controller.probeGalleryPixel(px, py)
                 pixelProbeText = value.length > 0 ? value : qsTr("Outside image")
             }
@@ -783,7 +783,7 @@ Rectangle {
                         y: galleryImage.y
                         width: galleryImage.width
                         height: galleryImage.height
-                        visible: galleryImage.status !== Image.Ready && !galleryWorkspace.actualPixels
+                        visible: !galleryRasterViewport.visible && galleryImage.status !== Image.Ready && !galleryWorkspace.actualPixels
                         source: galleryWorkspace.visible && galleryWorkspace.currentPreviewUrl.toString().length > 0
                                 ? galleryWorkspace.currentPreviewUrl.toString() + "&purpose=gallery-thumbnail" : ""
                         sourceSize: Qt.size(320, 240)
@@ -796,8 +796,12 @@ Rectangle {
                     Image {
                         id: galleryImage
                         objectName: "galleryImage"
+                        visible: !galleryRasterViewport.visible
+                        readonly property bool directPreview: root.controller.galleryHasRasterPreview
+                        readonly property real displayWidth: directPreview ? width : paintedWidth
+                        readonly property real displayHeight: directPreview ? height : paintedHeight
                         readonly property bool fitPresentation: !galleryWorkspace.actualPixels &&
-                            root.controller.galleryHasPresentationSize
+                            (directPreview || root.controller.galleryHasPresentationSize)
                         readonly property real availableWidth: Math.max(1, galleryFlick.width - 36)
                         readonly property real availableHeight: Math.max(1, galleryFlick.height - 36)
                         readonly property real fitScale: fitPresentation
@@ -813,7 +817,7 @@ Rectangle {
                         height: galleryWorkspace.actualPixels && root.controller.galleryImageSize.height > 0
                                 ? root.controller.galleryImageSize.height * galleryWorkspace.manualZoom
                                 : fitPresentation ? root.controller.galleryImageSize.height * fitScale : availableHeight
-                        source: galleryWorkspace.visible && galleryWorkspace.currentPreviewUrl.toString().length > 0
+                        source: !directPreview && galleryWorkspace.visible && galleryWorkspace.currentPreviewUrl.toString().length > 0
                                 ? galleryWorkspace.currentPreviewUrl.toString() +
                                   (galleryWorkspace.useFullResolutionTexture
                                    ? "&purpose=gallery-full" : "&purpose=gallery")
@@ -832,6 +836,21 @@ Rectangle {
                             if (status === Image.Ready && galleryProbeArea.containsMouse)
                                 galleryWorkspace.refreshPixelProbe()
                         }
+                    }
+
+                    PngViewport {
+                        id: galleryRasterViewport
+                        objectName: "galleryRasterViewport"
+                        visible: galleryImage.directPreview || (galleryWorkspace.actualPixels && root.controller.galleryHasRaster)
+                        preview: root.controller.galleryRasterPreview
+                        x: galleryFlick.contentX
+                        y: galleryFlick.contentY
+                        width: galleryFlick.width
+                        height: galleryFlick.height
+                        raster: root.controller.galleryRaster
+                        imageRect: Qt.rect(galleryImage.x - x, galleryImage.y - y,
+                                           galleryImage.width, galleryImage.height)
+                        smooth: root.smoothDisplay
                     }
 
                     MouseArea {
@@ -854,16 +873,16 @@ Rectangle {
                                 return;
                             const sourceSize = root.controller.galleryImageSize;
                             if (sourceSize.width <= 0 || sourceSize.height <= 0 ||
-                                    galleryImage.paintedWidth <= 0 || galleryImage.paintedHeight <= 0)
+                                    galleryImage.displayWidth <= 0 || galleryImage.displayHeight <= 0)
                                 return;
                             const imagePoint = mapToItem(galleryImage, wheel.x, wheel.y);
-                            const imageLeft = (galleryImage.width - galleryImage.paintedWidth) / 2;
-                            const imageTop = (galleryImage.height - galleryImage.paintedHeight) / 2;
+                            const imageLeft = (galleryImage.width - galleryImage.displayWidth) / 2;
+                            const imageTop = (galleryImage.height - galleryImage.displayHeight) / 2;
                             const sourceX = Math.max(0, Math.min(sourceSize.width,
-                                (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.paintedWidth));
+                                (imagePoint.x - imageLeft) * sourceSize.width / galleryImage.displayWidth));
                             const sourceY = Math.max(0, Math.min(sourceSize.height,
-                                (imagePoint.y - imageTop) * sourceSize.height / galleryImage.paintedHeight));
-                            const oldScale = galleryImage.paintedWidth / sourceSize.width;
+                                (imagePoint.y - imageTop) * sourceSize.height / galleryImage.displayHeight));
+                            const oldScale = galleryImage.displayWidth / sourceSize.width;
                             const factor = Math.pow(1.2, wheel.angleDelta.y / 120.0);
                             const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor));
                             const viewportPoint = mapToItem(galleryFlick, wheel.x, wheel.y);
@@ -998,8 +1017,8 @@ Rectangle {
                                     return "—";
                                 if (galleryWorkspace.actualPixels)
                                     return Math.round(galleryWorkspace.manualZoom * 100) + "%";
-                                const scale = Math.min(galleryImage.paintedWidth / root.controller.galleryImageSize.width,
-                                                       galleryImage.paintedHeight / root.controller.galleryImageSize.height);
+                                const scale = Math.min(galleryImage.displayWidth / root.controller.galleryImageSize.width,
+                                                       galleryImage.displayHeight / root.controller.galleryImageSize.height);
                                 return Math.round(scale * 100) + "%";
                             }
                             color: Theme.inspectionText

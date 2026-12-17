@@ -72,6 +72,10 @@ class BrowseController final : public QObject {
     Q_PROPERTY(QSize galleryImageSize READ galleryImageSize NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryHasPresentationSize READ galleryHasPresentationSize NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryImageReady READ galleryImageReady NOTIFY galleryImageChanged)
+    Q_PROPERTY(bool galleryHasRasterPreview READ galleryHasRasterPreview NOTIFY galleryImageChanged)
+    Q_PROPERTY(QImage galleryRasterPreview READ galleryRasterPreview NOTIFY galleryImageChanged)
+    Q_PROPERTY(QVariant galleryRaster READ galleryRaster NOTIFY galleryImageChanged)
+    Q_PROPERTY(bool galleryHasRaster READ galleryHasRaster NOTIFY galleryImageChanged)
     Q_PROPERTY(bool galleryFullResolution READ galleryFullResolution NOTIFY galleryImageChanged)
     Q_PROPERTY(QString galleryInfoText READ galleryInfoText NOTIFY galleryImageChanged)
     Q_PROPERTY(bool canEditRaw READ canEditRaw NOTIFY selectionChanged)
@@ -119,6 +123,14 @@ class BrowseController final : public QObject {
         return galleryFrame_ && galleryFrame_->descriptor.presentationSize.isValid();
     }
     [[nodiscard]] bool galleryImageReady() const { return galleryFrame_ != nullptr; }
+    [[nodiscard]] bool galleryHasRaster() const { return galleryFrame_ && !galleryFrame_->mappedPixels.isNull(); }
+    [[nodiscard]] bool galleryHasRasterPreview() const {
+        return galleryFrame_ && (galleryHasRaster() || galleryFrame_->transientPng) && galleryFrame_->qImage();
+    }
+    [[nodiscard]] QImage galleryRasterPreview() const {
+        return galleryHasRasterPreview() ? *galleryFrame_->qImage() : QImage{};
+    }
+    [[nodiscard]] QVariant galleryRaster() const { return QVariant::fromValue(galleryFrame_ ? galleryFrame_->mappedPixels : PngRaster{}); }
     [[nodiscard]] bool galleryFullResolution() const { return galleryFullResolution_; }
     [[nodiscard]] QString galleryInfoText() const { return galleryInfoText_; }
     [[nodiscard]] bool canEditRaw() const;

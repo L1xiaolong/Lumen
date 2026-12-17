@@ -1,13 +1,13 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(Lumen VERSION 2.0.1 LANGUAGES CXX)
+project(Lumen VERSION 2.0.2 LANGUAGES CXX)
 enable_language(C)
 
 option(MVPVIEW_ENABLE_LCMS2 "Enable embedded ICC conversion with LittleCMS when available" ON)
 option(MVPVIEW_ENABLE_CRASHPAD "Enable macOS Crashpad crash capture when the pinned build succeeds" ON)
 option(MVPVIEW_ENABLE_UI_TESTS "Build and register native window interaction tests" OFF)
 set(MVPVIEW_GITHUB_REPOSITORY "L1xiaolong/Lumen" CACHE STRING
-    "GitHub owner/repository used for update checks and project links")
+    "GitHub owner/repository used for project links and fork updates")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 find_package(LibRaw 0.21 REQUIRED)
 find_package(exiv2 CONFIG REQUIRED)
 find_package(libjpeg-turbo 3.1.2 CONFIG REQUIRED)
+find_package(PNG 1.6 REQUIRED)
 find_package(JpegXL REQUIRED)
 find_package(OpenEXR 3.3 CONFIG REQUIRED)
 if(DEFINED exiv2_VERSION AND exiv2_VERSION VERSION_LESS 0.28)
