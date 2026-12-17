@@ -425,12 +425,16 @@ jobs:
               --clobber
           else
             release_flags=()
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --silent; then
+              release_flags+=(--verify-tag)
+            else
+              release_flags+=(--target "$SOURCE_SHA")
+            fi
             if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               release_flags+=(--prerelease)
             fi
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$SOURCE_SHA" \
               --title "Lumen $RELEASE_TAG" \
               --notes-file RELEASE_NOTES.md "${release_flags[@]}"
           fi
