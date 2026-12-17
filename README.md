@@ -5,8 +5,8 @@
 <h1 align="center">Lumen</h1>
 
 <p align="center">
-  <a href="https://github.com/L1xiaolong/Lumen/releases"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon (arm64)"></a>
-  <a href="https://github.com/L1xiaolong/Lumen/releases"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
+  <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon (arm64)"></a>
+  <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
   <a href="#环境依赖"><img src="https://img.shields.io/badge/Qt-6.9%2B-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.9+"></a>
   <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
   <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/CMake-3.25%2B-064F8C?logo=cmake&amp;logoColor=white" alt="CMake 3.25+"></a>
@@ -17,7 +17,7 @@
 <p align="center">基于 Qt 6 与 C++20 打造的轻量化跨平台专业桌面图片浏览、像素检视与同步对比工具</p>
 <p align="center">简体中文 · <a href="README_EN.md">English</a></p>
 <p align="center">
-  <a href="https://github.com/L1xiaolong/Lumen/releases">下载安装</a> ·
+  <a href="https://lumen-image-viewer.pages.dev/#download">下载安装</a> ·
   <a href="#核心特性">核心特性</a> ·
   <a href="#界面一览">界面一览</a> ·
   <a href="#支持格式">支持格式</a> ·
@@ -86,7 +86,7 @@
 
 ## 下载与运行
 
-前往 **[GitHub Releases](https://github.com/L1xiaolong/Lumen/releases)**，展开对应版本的 **Assets** 下载安装包：
+前往 **[Lumen 官网](https://lumen-image-viewer.pages.dev/#download)** 从腾讯云 COS 下载安装包。历史版本和备用安装包见 [GitHub Releases](https://github.com/L1xiaolong/Lumen/releases)。
 
 | 平台 | 安装包 | 安装方式 |
 | --- | --- | --- |
@@ -160,7 +160,9 @@ cmake --build --preset macos-release --parallel
 
 **macOS 应用内更新（Sparkle）配置**：
 
-为 GitHub Release 启用 Sparkle 应用内更新时，使用 Sparkle 的 `generate_keys` 生成专用密钥对，并在仓库 Actions 中将公钥设为变量 `MVPVIEW_SPARKLE_PUBLIC_KEY`，将 `generate_keys -x` 导出的私钥设为密钥 `MVPVIEW_SPARKLE_PRIVATE_KEY`。发布流程会自动嵌入 Sparkle 并签名 DMG 及对应版本的 `lumen-appcast.xml`。已安装版本与后续发布包需保持同一套更新密钥。
+启用 Sparkle 应用内更新时，使用 Sparkle 的 `generate_keys` 生成专用密钥对，并在仓库 Actions 中将公钥设为变量 `MVPVIEW_SPARKLE_PUBLIC_KEY`，将 `generate_keys -x` 导出的私钥设为密钥 `MVPVIEW_SPARKLE_PRIVATE_KEY`。发布流程会自动嵌入 Sparkle 并签名 DMG 及对应版本的 `lumen-appcast.xml`。已安装版本与后续发布包需保持同一套更新密钥。
+
+[腾讯云发布配置](docs/release-mirror.md)
 
 ### Windows · MSYS2 / UCRT64
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign a Lumen DMG and create its version-specific GitHub release appcast."""
+"""Sign a Lumen DMG and its appcast, using COS enclosure URLs for official releases."""
 
 import argparse
 import base64
@@ -34,6 +34,14 @@ def main():
     parser.add_argument("version")
     parser.add_argument("archive", type=Path)
     parser.add_argument("appcast", type=Path)
+    parser.add_argument(
+        "--mirror-base",
+        default="",
+        help=(
+            "Domestic COS mirror base URL. The enclosure then points at "
+            "<mirror-base>/releases/<tag>/<archive> instead of GitHub."
+        ),
+    )
     args = parser.parse_args()
 
     private_key = os.environ.pop("MVPVIEW_SPARKLE_PRIVATE_KEY", "").strip()
@@ -71,6 +79,12 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     channel = ET.SubElement(rss, "channel")
     repository_url = f"https://github.com/{args.repository}"
     release_tag = quote(args.tag, safe="")
+    mirror_base = args.mirror_base.strip().rstrip("/")
+    archive_name = quote(args.archive.name)
+    if mirror_base:
+        enclosure_url = f"{mirror_base}/releases/{release_tag}/{archive_name}"
+    else:
+        enclosure_url = f"{repository_url}/releases/download/{release_tag}/{archive_name}"
     ET.SubElement(channel, "title").text = "Lumen Updates"
     ET.SubElement(channel, "link").text = f"{repository_url}/releases"
     ET.SubElement(channel, "description").text = "Signed Lumen updates for macOS"
@@ -80,7 +94,7 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
     ET.SubElement(item, f"{{{sparkle}}}shortVersionString").text = args.version
     signature = sign(args.signer, private_key, "-p", str(args.archive))
     ET.SubElement(item, "enclosure", {
-        "url": f"{repository_url}/releases/download/{release_tag}/{quote(args.archive.name)}",
+        "url": enclosure_url,
         "length": str(args.archive.stat().st_size),
         "type": "application/octet-stream",
         f"{{{sparkle}}}edSignature": signature,

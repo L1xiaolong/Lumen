@@ -425,7 +425,7 @@ Dialog {
             SettingsButton {
                 visible: root.showNotes && !root.controller.canStartUpdate &&
                          root.controller.releaseUrl.toString().length > 0
-                text: qsTr("View on GitHub")
+                text: qsTr("Open download page")
                 primary: true
                 onClicked: Qt.openUrlExternally(root.controller.releaseUrl)
             }

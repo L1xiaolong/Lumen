@@ -11,7 +11,7 @@
 #include <QImageIOHandler>
 #include <QImageReader>
 
-#include <png.h>
+#include "png.h"
 #ifdef LUMEN_MULTIFRAME_TIFF
 #include <tiffio.h>
 #endif

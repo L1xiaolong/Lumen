@@ -5387,8 +5387,8 @@ Choose another folder or drop images here</source>
         <translation>稍后提醒</translation>
     </message>
     <message>
-        <source>View on GitHub</source>
-        <translation>在 GitHub 查看</translation>
+        <source>Open download page</source>
+        <translation>打开下载页面</translation>
     </message>
 </context>
 <context>

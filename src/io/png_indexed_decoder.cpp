@@ -14,7 +14,7 @@
 #include <QTimer>
 #include <QtEndian>
 #include <libdeflate.h>
-#include <png.h>
+#include "png.h"
 #include <zstd.h>
 #include "../../third_party/deflate_stream/stream.h"
 #include <QCache>
