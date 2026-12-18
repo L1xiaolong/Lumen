@@ -1,139 +1,224 @@
 <p align="center">
-  <img src="assets/brand/app_icon.png" width="88" alt="Lumen icon">
+  <img src="assets/brand/app_icon.png" width="84" alt="Lumen icon">
 </p>
 
 <h1 align="center">Lumen</h1>
 
+<p align="center"><strong>Browse fast. Inspect pixels. Compare in sync.</strong></p>
+<p align="center">A lightweight cross-platform desktop image viewer for photo culling, imaging engineering, and pixel-level comparison—built with Qt 6 and C++20.</p>
+
 <p align="center">
   <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon-000000?logo=apple&amp;logoColor=white" alt="macOS Apple Silicon (arm64)"></a>
   <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
-  <a href="#build-requirements"><img src="https://img.shields.io/badge/Qt-6.9%2B-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.9+"></a>
+  <a href="#building-from-source"><img src="https://img.shields.io/badge/Qt-6.9%2B-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.9+"></a>
   <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
-  <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/CMake-3.25%2B-064F8C?logo=cmake&amp;logoColor=white" alt="CMake 3.25+"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1" alt="MIT License"></a>
   <a href="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml"><img src="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml/badge.svg?label=CI%20%26%20Release" alt="CI &amp; Release status"></a>
 </p>
 
-<p align="center"><strong>Browse fast. Inspect pixels. Compare in sync.</strong></p>
-<p align="center">A lightweight, fast, cross-platform desktop image viewer, pixel inspector, and synchronized comparison tool built with Qt 6 and C++20.</p>
 <p align="center"><a href="README.md">简体中文</a> · English</p>
+
 <p align="center">
-  <a href="https://lumen-image-viewer.pages.dev/#download">Download</a> ·
-  <a href="#features">Features</a> ·
-  <a href="#interface-overview">Interface</a> ·
+  <a href="https://lumen-image-viewer.pages.dev/#download"><strong>Download</strong></a> ·
+  <a href="#why-lumen">Features</a> ·
+  <a href="#visual-tour">Visual Tour</a> ·
   <a href="#supported-formats">Formats</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#building-from-source">Build</a> ·
   <a href="#distribution-and-licensing">Licensing</a>
 </p>
 
-![Lumen gallery view: project sidebar, breadcrumb and filter toolbar, large image canvas, floating zoom controls, and multi-format filmstrip](docs/images/lumen-gallery.jpg)
+<p align="center">
+  <a href="docs/images/lumen-demo.mp4">
+    <img src="docs/images/lumen-demo.gif" width="100%" alt="Lumen walkthrough: main workspace, rapid browsing, multi-image sync comparison, and cross-folder comparison">
+  </a>
+</p>
+<p align="center">
+  <sub>14-second walkthrough: <code>01 Workspace</code> · <code>02 Fast Viewing</code> · <code>03 Multi-File Compare</code> · <code>04 Cross-Folder Compare</code> — <a href="docs/images/lumen-demo.mp4">Watch HD MP4 (1280×738)</a></sub>
+</p>
 
-## Features
+---
 
-- **Professional formats & color management**: Native viewing for camera RAW (DNG, Canon CR2/CR3 including C-RAW, Nikon NEF, Sony ARW, Fujifilm RAF, and more), read-only JPEG XL and OpenEXR, headerless Bayer RAW10/12/16 and YUV (NV12 / NV21 / I420 / P010), and multi-frame image sequences. Supports optional LittleCMS embedded ICC conversion, display color space selection (Auto / sRGB / Display P3), and high-bit-depth preservation.
-- **Fast browsing & multi-pane workspace**: Switch between Grid, List (sortable, resizable columns), and Gallery views with subfolder chips, thumbnail format badges, live search and format filtering, breadcrumb navigation, and a collapsible projects sidebar. Open 2–4 split panes for cross-folder selection with a floating **Compare Staging Dock** offering cross-pane same-name auto-matching, `A↔B` order swapping, and one-click comparison.
-- **Synchronized comparison & pixel inspection**: Compare 2–4 images side by side, with a vertical split curtain, or via hold-to-preview (`B` key), with toggleable synchronized zoom/pan or single-image adjustment. The dark studio HUD toggles file info, EXIF metadata, luma histograms, viewport minimaps, and live RGB / RAW / YUV pixel coordinates; the properties inspector provides linear/log histograms, ROI statistics, and `.txt` export.
-- **360° panorama & large-image performance**: Automatically detects equirectangular JPEGs with GPano metadata and streams tiles for single-scan panoramas up to 32K wide, with independent horizontal/vertical FOV controls, arrow-key turning, wheel zoom, overview thumbnail navigation, and source coordinate + RGB hover readouts. Asynchronous decoding, on-demand tiled decoding, and thumbnail caching keep large folders responsive.
-- **Essential editing, batch export & undo**: Perform single or batch 90° rotation, pixel/percentage resizing, Save As, background batch export (PNG / JPEG, or preserving headerless RAW / YUV format and parameters), and per-frame sequence export. Includes up to 20 steps of session undo (`⌘Z` / `Ctrl+Z`) across browse, compare, and full-screen views for rename, copy, move, new folder, Trash/Recycle Bin, rotation, and resize.
-- **Modern interface & built-in updates**: Unified window chrome with custom-drawn vector icons, instant light/dark theme switching, English and Simplified Chinese UI, customizable shortcuts with per-item reset, local diagnostic archive export, and in-app updates.
+## Why Lumen
 
-## Interface overview
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Ultra-Fast Browsing &amp; Streaming Decode</strong><br>
+      Switch between Grid, List, and Gallery views with thumbnail caching, live search, format filters, and drag-box selection. Large PNG and TIFF files use streaming previews with async on-demand viewport decoding and async pixel sampling so zooming never blocks the UI.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Multi-File Relative Sync Comparison</strong><br>
+      Compare 2–4 images side by side, with a vertical split curtain, or via hold-<code>B</code> A/B preview. Relative sync matches screen displacement across differing resolutions, while the unified HUD toggles EXIF, luma histograms, minimaps, and RGB / RAW / YUV readouts.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Cross-Folder Split-Pane Workspace</strong><br>
+      An expandable projects sidebar supports pinning, drag-and-drop, and undo removal. Open up to 4 panes (paste a path or drop 1–4 folders into an empty pane); the floating Compare Staging Dock keeps selections across panes, auto-matches identical filenames, swaps <code>A↔B</code>, and launches comparison with <code>C</code>.
+    </td>
+    <td width="50%" valign="top">
+      <strong>RAW / YUV / RKRAW &amp; Color Management</strong><br>
+      Native viewing for camera RAW (CR2 / CR3 / DNG / NEF / ARW, etc.), TIFF, Rockchip RKRAW, read-only JPEG XL / OpenEXR, and headerless Bayer RAW10/12/16 &amp; YUV. Supports LittleCMS embedded ICC conversion, Auto / sRGB / Display P3 output, and high-bit-depth preservation.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Unified Inspector &amp; 360° Panorama</strong><br>
+      The inspector combines properties, linear/log histograms, ROI statistics (with <code>.txt</code> export), and RAW / YUV / RKRAW controls (including a CFA color-rendering toggle). GPano-tagged equirectangular JPEGs stream in tiles up to 32K wide with independent H/V FOV controls.
+    </td>
+    <td width="50%" valign="top">
+      <strong>In-App File Management &amp; 20-Step Undo/Redo</strong><br>
+      Create, rename, move, copy, and trash files or folders in place; drag across panes or out to Finder / Explorer; transfer with <code>F5</code>/<code>F6</code>. Includes batch rename with live preview, conflict resolution, cancelable background batch export, auto-refresh via filesystem watcher, and 20-step undo/redo (with sidecars &amp; backups).
+    </td>
+  </tr>
+</table>
 
-### Main window · Grid view
+---
 
-Switch pinned projects and folders from the sidebar, navigate with breadcrumbs, search and filter by format, and browse subfolders alongside format badges (`CR3`, `JXL`, `EXR`, `DNG`, `360`) and the active display color space indicator.
+## Visual Tour
 
-![Lumen grid view: project sidebar, subfolder chips, and multi-format thumbnail badges](docs/images/lumen-grid.jpg)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-grid.jpg" alt="Lumen grid view">
+      <p><strong>Grid View · Projects Sidebar</strong><br>Expand nested folders and create folders in place, with crisp <code>YUV</code>, <code>RAW</code>, <code>CR2</code>, <code>CR3</code>, <code>DNG</code>, and <code>360</code> format badges plus the active display color space.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-gallery.jpg" alt="Lumen gallery view">
+      <p><strong>Gallery View · Rapid Switching</strong><br>Large canvas paired with a multi-format filmstrip and floating zoom dock, displaying resolution, bit depth, format, decimal file size, and live hover pixel values.</p>
+    </td>
+  </tr>
+</table>
 
-### Full-screen viewing
+<p>
+  <img src="docs/images/lumen-compare.jpg" alt="Lumen two-image comparison">
+</p>
+<p><strong>Two-Image Sync Comparison · Dark Studio</strong> — Side-by-side, vertical split curtain, and hold-to-preview modes with relative sync. Use the <strong>HUD</strong> menu to overlay file info, EXIF, luma histograms, viewport minimaps, and synchronized RGB pixel readouts.</p>
 
-Stay focused on the image with a floating dark toolbar (Fit, 1:1, Smooth display, Properties, Exit), edge navigation arrows, a viewport minimap, and live coordinate + RGB pixel readouts.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-folders.jpg" alt="Lumen cross-folder selection">
+      <p><strong>Cross-Folder Split-Pane Selection</strong><br>Browse 2–4 folders (<code>P1</code>–<code>P4</code>) simultaneously while the floating staging dock collects selections, suggests same-name matches, and swaps <code>A↔B</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-cross-compare.jpg" alt="Lumen three-image comparison">
+      <p><strong>Multi-Image Sync Comparison</strong><br>Press <code>C</code> to compare 2–4 images side by side in sync, inspecting exposure, histograms, and fine pixel detail together.</p>
+    </td>
+  </tr>
+</table>
 
-![Lumen full-screen view: floating studio toolbar, viewport minimap, and live RGB pixel readout](docs/images/lumen-fullscreen.jpg)
+<p>
+  <img src="docs/images/lumen-raw-inspector.jpg" alt="Lumen dark theme and RAW/YUV inspector">
+</p>
+<p><strong>Dark Theme &amp; Unified Inspector</strong> — Switch instantaneously between light and dark themes. Press <code>⌘I</code> / <code>Alt+Enter</code> to toggle the inspector across <strong>Properties</strong> and <strong>RAW / YUV</strong> tabs, managing presets and tuning frame layout, storage layout, and Bayer development for an 8000×6000 16-bit headerless RAW file.</p>
 
-### 360° panorama preview
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-fullscreen.jpg" alt="Lumen full-screen view">
+      <p><strong>Full-Screen Viewing</strong><br>Starts distraction-free with only a minimal file info pill; move the pointer or right-click <strong>Display</strong> to toggle the toolbar, minimap, and pixel readout. Exiting restores selection to the last viewed image.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/lumen-panorama.jpg" alt="Lumen 360 panorama preview">
+      <p><strong>360° Panorama Preview</strong><br>Press <code>V</code> on any GPano-tagged JPEG for tiled streaming up to 32K wide, complete with independent horizontal and vertical FOV controls.</p>
+    </td>
+  </tr>
+</table>
 
-Press `V` on any GPano-tagged equirectangular JPEG to enter 360° view. The floating bottom dock provides directional controls, independent horizontal and vertical FOV fields, view reset, and flat-view toggle, alongside an overview locator and source RGB readout.
+---
 
-![Lumen 360° panorama preview: tiled 16K equirectangular JPEG with independent FOV controls and overview locator](docs/images/lumen-panorama.jpg)
+## Supported Formats
 
-### Image comparison
-
-The dark studio comparison workspace offers Side by side, Vertical split, and Hold to preview modes with synchronized zoom and pan. Use the **HUD** menu to overlay file info, EXIF camera details, luma histograms, minimaps, and synchronized pixel values.
-
-![Lumen two-image comparison: dark studio toolbar, EXIF info, luma histograms, and synchronized RGB pixel readouts](docs/images/lumen-compare.jpg)
-
-### Cross-folder selection & multi-image comparison
-
-Open 2–4 browser panes (`P1`–`P4`) to select images across different folders while preserving each pane's selection. The floating staging dock tracks the comparison queue, supports `A↔B` swapping and cross-pane auto-matching, and launches synchronized comparison with `C`.
-
-![Lumen cross-folder selection: three images selected across two panes with the floating compare staging dock](docs/images/lumen-folders.jpg)
-
-![Lumen cross-folder three-image comparison: three images from two folders displayed side by side in sync](docs/images/lumen-cross-compare.jpg)
-
-## Supported formats
-
-| Category | Formats & notes |
+| Category | Formats & Highlights |
 | --- | --- |
-| Standard images | JPEG (`.jpg`, `.jpeg`), PNG (`.png`), BMP (`.bmp`, `.dib`), GIF (`.gif`) |
-| Multi-frame sequences | GIF, APNG (`.apng`), MPO (`.mpo`), and multi-frame headerless RAW / YUV; supports frame stepping and per-frame export |
-| Camera RAW | DNG, Canon CR2 / CR3 (including C-RAW) / CRW, Nikon NEF / NRW, Sony ARW / SR2 / SRF, Fujifilm RAF, Panasonic RW2, Olympus ORF, Pentax PEF, Samsung SRW, Sigma X3F, Leica RWL (via LibRaw) |
-| HDR / Next-gen | JPEG XL (`.jxl`, first frame for animations) and OpenEXR (`.exr`, first readable flat RGB or luminance image, linear colors converted to the active display color space, histogram computed from native float values). Read-only |
-| Rockchip RKRAW | Reads block-based RK-RAW V2 (`.rkraw`) with automatic Bayer layout, adjustable development, and viewing, rotation, and resizing of linear and HDR captures |
-| Headerless RAW / YUV | Bayer RAW10 / RAW12 / RAW16, YUV NV12 / NV21 / I420 / P010; automatic parameter matching from filename, file size, and saved presets, plus interactive editing |
-| 360° Panorama | Equirectangular JPEGs with GPano metadata; tiled streaming for single-scan images up to 32K wide |
+| **Standard images** | JPEG (`.jpg`, `.jpeg`), PNG (`.png`), TIFF (`.tif`, `.tiff`), BMP (`.bmp`, `.dib`), GIF (`.gif`); large PNG / TIFF support streaming preview and async viewport decode/sampling |
+| **Multi-frame sequences** | GIF, APNG (`.apng`), multi-page TIFF, MPO (`.mpo`), and multi-frame headerless RAW / YUV; full-screen frame stepping and per-frame export |
+| **Camera RAW** | DNG, Canon CR2 / CR3 (incl. C-RAW) / CRW, Nikon NEF / NRW, Sony ARW / SR2 / SRF, Fujifilm RAF, Panasonic RW2, Olympus ORF, Pentax PEF, Samsung SRW, Sigma X3F, Leica RWL (LibRaw) |
+| **HDR / Next-gen** | JPEG XL (`.jxl`, first frame for animations) and OpenEXR (`.exr`, first readable flat RGB or luminance image, automatic linear color conversion, native float histogram); read-only |
+| **Rockchip RKRAW** | Block-based RK-RAW V2 (`.rkraw`); reads Bayer layout and dimensions from header, supports linear and HDR exposures (view/rotate/resize) with per-image black/white level, demosaic, color rendering, white balance, and CCM controls (with reset) |
+| **Headerless RAW / YUV** | Bayer RAW10 / RAW12 / RAW16, YUV NV12 / NV21 / I420 / P010; auto-matched via filename, file size, and saved presets, with interactive editing and CFA color-rendering toggle |
+| **360° Panorama** | Equirectangular JPEGs with GPano metadata; tiled streaming for single-scan images up to 32K wide |
 
-> **Note**: Support for HEIF / HEIC and AVIF (`.heif`, `.heic`, `.avif`) has been removed on macOS and Windows. Official installers on both platforms support TIFF (.tif and .tiff) and disable WebP and DICOM decoding to keep packages lean.
+> [!NOTE]
+> HEIF / HEIC and AVIF support has been removed on macOS and Windows. Official installers include TIFF (`.tif` / `.tiff`) and disable WebP and DICOM decoders to keep packages lean. Windows fully supports reading and writing EXIF / XMP metadata on paths containing non-ASCII characters.
 
-## Download and run
+---
 
-Download the installer from Tencent Cloud COS on the **[Lumen website](https://lumen-image-viewer.pages.dev/#download)**. [GitHub Releases](https://github.com/L1xiaolong/Lumen/releases) hosts the release archive and a backup copy.
+## Download & Quick Start
 
-| Platform | Download | Installation |
+Download the latest installer from Tencent Cloud COS on the **[Lumen website](https://lumen-image-viewer.pages.dev/#download)**; release archives and backup copies live on [GitHub Releases](https://github.com/L1xiaolong/Lumen/releases). All runtime dependencies are bundled—no separate Qt installation required.
+
+| Platform | Package | Installation |
 | --- | --- | --- |
-| macOS · Apple Silicon (arm64) | `Lumen-…-macos-arm64.dmg` | Open the DMG and drag `Lumen.app` into Applications |
-| Windows · x64 | `Lumen-…-windows-x64-setup.exe` | Run the installer and follow the setup wizard |
+| **macOS · Apple Silicon (arm64)** | `Lumen-…-macos-arm64.dmg` | Open the DMG and drag `Lumen.app` into Applications |
+| **Windows · x64** | `Lumen-…-windows-x64-setup.exe` | Run the setup wizard (optional desktop shortcut) |
 
-Release packages bundle all runtime dependencies—no separate Qt or build tools are required (GitHub's auto-generated `Source code` archives are for building from source). macOS builds signed with Sparkle support in-app updates (unsigned builds download and verify the DMG in-app and offer to open it); installed Windows builds support confirmed silent updates.
+Lumen checks for and downloads updates from Tencent Cloud COS: Sparkle-signed macOS builds update directly in-app (unsigned builds download and verify the DMG before prompting to open), and installed Windows builds support confirmed silent updates.
 
-Open Lumen, pick an image folder, select 2–4 images, and press `C` to compare. You can also launch a folder from the command line:
+Open a folder, select 2–4 images, and press `C` to compare—or launch directly from the terminal:
 
 ```sh
 # macOS
 open -a Lumen --args /path/to/images
-```
 
-```powershell
-# Windows: run from the installation directory, or add it to PATH first
+# Windows (PowerShell)
 .\Lumen.exe "D:\Photos"
 ```
 
-## Build requirements
+---
 
-These dependencies are required only when **building from source**. The repository includes CMake presets and CI release workflows for macOS arm64 and Windows x64, running builds and QML static checks on both platforms prior to release.
+## Keyboard Shortcuts
 
-| Dependency | Requirements / purpose |
-| --- | --- |
-| Build tools | CMake 3.25+ and a C++20 compiler; Xcode Command Line Tools on macOS, MSYS2/UCRT64 recommended on Windows |
-| Qt | 6.9+; `Core`, `Gui`, `Network`, `Quick`, `QuickControls2`, `QuickLayouts`, `QuickTemplates2`, `Svg`, `ShaderTools`, `LinguistTools`, and **`Qt6::GuiPrivate` private development headers matching the Qt version** |
-| LibRaw / Exiv2 | LibRaw 0.21+ and Exiv2 0.28+ for camera RAW decoding and EXIF/XMP metadata |
-| libjpeg-turbo | 3.1.2+ for scaled JPEG decoding, region decoding, and panorama tiles |
-| libpng | Streaming large PNG decode and native-resolution viewport access |
-| libdeflate / zstd | Optional streaming decode for large, non-interlaced 8-bit palette PNGs. Lossless tiles stay in memory and only the overview is cached on disk. |
-| libjxl / OpenEXR | JPEG XL and OpenEXR decoding (OpenEXR 3.3+) |
-| giflib | GIF decoding support |
-| LittleCMS | Optional, 2.x; enables embedded ICC color management and is automatically disabled if unavailable |
-| Packaging tools | Python 3.9+; `macdeployqt` and system signing/DMG tools on macOS, `windeployqt` and NSIS on Windows |
+Core shortcuts can be customized and individually reset under **Settings → Shortcuts**.
 
-## Building from source
+| Action | macOS | Windows | Action | macOS | Windows |
+| --- | --- | --- | --- | --- | --- |
+| Open folder | `⌘O` | `Ctrl+O` | Compare selected (2–4) | `C` | `C` |
+| Search folder | `⌘F` | `Ctrl+F` | Copy / move to other pane | `F5` / `F6` | `F5` / `F6` |
+| Go to folder | `⌘⇧G` | `Alt+D` / `Ctrl+L` | Duplicate | `⌘D` | `Ctrl+D` |
+| New folder | `⌘⇧N` | `Ctrl+Shift+N` | Rename | `Return` | `F2` |
+| Toggle sidebar | `⌘⌥S` | `Ctrl+B` | Trash / Recycle Bin | `⌘⌫` | `Delete` |
+| Inspector / info | `⌘I` | `Alt+Enter` | Undo / Redo | `⌘Z` / `⌘⇧Z` | `Ctrl+Z` / `Ctrl+Y` |
+| Fit / 1:1 pixels | `F` / `1` | `F` / `1` | Hold to preview B | Hold `B` | Hold `B` |
+| Toggle 360° view | `V` | `V` | Open settings | `⌘,` | `Ctrl+,` |
 
-Clone the repository first and run all commands from the repository root:
+---
+
+## Building from Source
+
+Required only when compiling from source. The repository includes CMake presets and CI release workflows for macOS arm64 and Windows x64 (running builds and QML static checks before publishing).
 
 ```sh
 git clone https://github.com/L1xiaolong/Lumen.git
 cd Lumen
 ```
 
-### macOS · Apple Silicon
+<details>
+<summary><strong>View build dependencies</strong> (Qt 6.9+, C++20, CMake 3.25+, and codec libraries)</summary>
+
+<br>
+
+| Dependency | Requirements / Purpose |
+| --- | --- |
+| Build tools | CMake 3.25+ and a C++20 compiler (macOS: Xcode Command Line Tools; Windows: MSYS2/UCRT64 recommended) |
+| Qt | 6.9+; `Core`, `Gui`, `Network`, `Quick`, `QuickControls2`, `QuickLayouts`, `QuickTemplates2`, `Svg`, `ShaderTools`, `LinguistTools`, and **matching `Qt6::GuiPrivate` private development headers** |
+| LibRaw / Exiv2 | LibRaw 0.21+ and Exiv2 0.28+ for camera RAW decoding and EXIF/XMP metadata |
+| libjpeg-turbo | 3.1.2+ for scaled JPEG decoding, region decoding, and panorama tiles |
+| libpng / libtiff | libpng 1.6+ and libtiff for standard/multi-page TIFF and streaming large PNG/TIFF viewport reads |
+| libdeflate / zstd | Optional; streaming decode for large non-interlaced 8-bit palette PNGs (lossless compressed tiles in memory, overview only on disk) |
+| libjxl / OpenEXR | JPEG XL and OpenEXR decoding (OpenEXR 3.3+) |
+| giflib | GIF decoding and writing support |
+| LittleCMS | Optional, 2.x; embedded ICC color management (automatically disabled if unavailable) |
+| Packaging tools | Python 3.9+; `macdeployqt` & signing/DMG tools on macOS, `windeployqt` & NSIS on Windows |
+
+</details>
+
+<details>
+<summary><strong>macOS · Apple Silicon build &amp; packaging</strong></summary>
+
+<br>
 
 After installing Homebrew and Xcode Command Line Tools:
 
@@ -145,9 +230,9 @@ brew install cmake qt libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpe
 ./build_macos.sh package
 ```
 
-The built app is placed at `build/macos-preset-release/src/qml/Lumen.app`. See `./build_macos.sh --help` for custom Qt paths, code signing, and packaging options.
+The built app is placed at `build/macos-preset-release/src/qml/Lumen.app`. See `./build_macos.sh --help` for custom options.
 
-**Using CMake directly / Crashpad configuration**:
+**Direct CMake invocation**:
 
 ```sh
 cmake --preset macos-release \
@@ -156,15 +241,16 @@ cmake --preset macos-release \
 cmake --build --preset macos-release --parallel
 ```
 
-`build_macos.sh` disables Crashpad by default. Direct CMake invocations enable it by default and require network access, Git, and the Xcode toolchain on the first build to compile the pinned Crashpad revision. Disabling Crashpad turns off crash capture while keeping logging and diagnostic archive export functional.
+`build_macos.sh` disables Crashpad by default; direct CMake calls enable it by default (first configure requires network, Git, and Xcode to compile the pinned Crashpad revision). Disabling Crashpad turns off crash capture while keeping logging and diagnostic archive export working.
 
-**macOS in-app updates (Sparkle)**:
+**Sparkle in-app updates**: Generate a key pair with Sparkle's `generate_keys`, set the Actions variable `MVPVIEW_SPARKLE_PUBLIC_KEY` (public key) and secret `MVPVIEW_SPARKLE_PRIVATE_KEY` (exported via `generate_keys -x`). The release workflow embeds Sparkle and signs both the DMG and its version-specific `lumen-appcast.xml`.
 
-To enable Sparkle in-app updates, generate a key pair with Sparkle's `generate_keys`, set the Actions variable `MVPVIEW_SPARKLE_PUBLIC_KEY` to the public key, and set the Actions secret `MVPVIEW_SPARKLE_PRIVATE_KEY` to the private key exported by `generate_keys -x`. The release workflow embeds Sparkle and signs both the DMG and its version-specific `lumen-appcast.xml`. Installed builds and subsequent releases must share the same key pair.
+</details>
 
-[Tencent Cloud release setup](docs/release-mirror.md)
+<details>
+<summary><strong>Windows · MSYS2 / UCRT64 &amp; MSVC build</strong></summary>
 
-### Windows · MSYS2 / UCRT64
+<br>
 
 Install dependencies in the **MSYS2 UCRT64 terminal**:
 
@@ -177,13 +263,15 @@ pacman -S --needed \
   mingw-w64-ucrt-x86_64-qt6-svg mingw-w64-ucrt-x86_64-qt6-shadertools \
   mingw-w64-ucrt-x86_64-qt6-tools \
   mingw-w64-ucrt-x86_64-libraw mingw-w64-ucrt-x86_64-exiv2 \
-  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate mingw-w64-ucrt-x86_64-zstd \
-  mingw-w64-ucrt-x86_64-libtiff mingw-w64-ucrt-x86_64-libjxl mingw-w64-ucrt-x86_64-openexr \
+  mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng \
+  mingw-w64-ucrt-x86_64-libtiff mingw-w64-ucrt-x86_64-libdeflate \
+  mingw-w64-ucrt-x86_64-zstd mingw-w64-ucrt-x86_64-libjxl \
+  mingw-w64-ucrt-x86_64-openexr mingw-w64-ucrt-x86_64-giflib \
   mingw-w64-ucrt-x86_64-lcms2 mingw-w64-ucrt-x86_64-python \
   mingw-w64-ucrt-x86_64-nsis
 ```
 
-Then run `build_windows.cmd` from PowerShell (it scopes the execution policy to the build process only):
+Run `build_windows.cmd` from PowerShell:
 
 ```powershell
 $env:MSYS2_UCRT64 = "C:/msys64/ucrt64"
@@ -193,9 +281,7 @@ $env:MSYS2_UCRT64 = "C:/msys64/ucrt64"
 .\build_windows.cmd -Toolchain msys2 -Mode package
 ```
 
-**Using CMake directly / building with MSVC**:
-
-You can build directly inside the UCRT64 terminal:
+Or build directly inside the UCRT64 terminal:
 
 ```sh
 export MSYS2_UCRT64="C:/msys64/ucrt64"
@@ -203,11 +289,15 @@ cmake --preset windows-msys2-release
 cmake --build --preset windows-msys2-release --parallel
 ```
 
-The script also supports `-Toolchain msvc` (Visual Studio 2022 x64). Prepare a matching Qt SDK and configure the vcpkg toolchain; see [vcpkg.json](vcpkg.json) for image library dependencies (`color-management` enables ICC support). Run `.\build_windows.cmd -Help` for all options.
+The script also supports `-Toolchain msvc` (Visual Studio 2022 x64) with a matching Qt SDK and vcpkg toolchain; see [vcpkg.json](vcpkg.json) (`color-management` enables ICC support) and `.\build_windows.cmd -Help`.
 
-## Distribution and licensing
+</details>
 
-**Original code is licensed under MIT. Complete installers bundling third-party dependencies must also comply with those dependencies' licenses.**
+---
 
-- **Project code and original assets**: Licensed under the [MIT License](LICENSE), allowing use, modification, and redistribution with copyright and license notices retained. All UI SVG icons are project-authored artwork.
-- **Third-party components**: Qt, LibRaw, Exiv2, libjpeg-turbo, libjxl, OpenEXR, LittleCMS, miniz, Sparkle, and optional Crashpad components retain their respective licenses; see [Third-party notices](THIRD_PARTY_NOTICES.md). In particular, [Exiv2 is licensed under GPL-2.0-or-later](https://exiv2.org/download.html), so distributing a complete application linked against it requires complying with the applicable GPL licensing and source-delivery requirements beyond this repository's MIT license.
+## Distribution and Licensing
+
+**Original code and assets are licensed under MIT. Complete installers bundling third-party dependencies must also comply with those dependencies' licenses.**
+
+- **Project code & original assets**: Licensed under the [MIT License](LICENSE). All 20×20 UI SVG icons are project-authored artwork.
+- **Third-party components**: Qt, LibRaw, Exiv2, libjpeg-turbo, libpng, libtiff, giflib, libjxl, OpenEXR, LittleCMS, miniz, Sparkle, and optional libdeflate, zstd, and Crashpad retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). In particular, [Exiv2 is licensed under GPL-2.0-or-later](https://exiv2.org/download.html), so distributing a complete application linked against it requires complying with the applicable GPL licensing and source-delivery requirements.
