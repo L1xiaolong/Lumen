@@ -1,13 +1,13 @@
 #pragma once
 
-#include "core/png_raster.h"
-#include <QQuickPaintedItem>
+#include "qml/raster_viewport.h"
+#include <QQuickItem>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 namespace mvpview {
 
-// A viewport-sized texture even when the flickable spans tens of thousands of pixels.
-class PngViewportItem : public QQuickPaintedItem {
+// Reposition the overview and detail textures as the gallery flickable moves.
+class PngViewportItem : public QQuickItem {
     Q_OBJECT
     QML_NAMED_ELEMENT(PngViewport)
     Q_PROPERTY(QImage preview MEMBER preview_ NOTIFY previewChanged)
@@ -16,6 +16,7 @@ class PngViewportItem : public QQuickPaintedItem {
 
   public:
     explicit PngViewportItem(QQuickItem* parent = nullptr);
+    ~PngViewportItem() override;
     QVariant raster() const { return QVariant::fromValue(raster_); }
     void setRaster(const QVariant& value) {
         const auto raster = value.value<PngRaster>();
@@ -23,17 +24,23 @@ class PngViewportItem : public QQuickPaintedItem {
         raster_ = raster;
         emit rasterChanged();
     }
-    void paint(QPainter* painter) override;
 
   signals:
     void previewChanged();
     void rasterChanged();
     void imageRectChanged();
 
+  protected:
+    QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) override;
+    void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData& data) override;
+
   private:
+    void refreshViewport();
     QImage preview_;
     PngRaster raster_;
     QRectF imageRect_;
+    RasterViewport viewport_;
 };
 
 } // namespace mvpview

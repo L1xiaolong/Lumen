@@ -340,6 +340,7 @@ BrowseController::BrowseController(ImageLoader* sharedLoader,
 }
 
 void BrowseController::initialize(const QString& initialDirectory, bool startEmpty) {
+    galleryProbe_.changed = [this] { emit galleryPixelProbeChanged(); };
     networkAccess_ = defaultNetworkFolderAccess();
     networkDirectoryTimer_ = new QTimer(this);
     networkDirectoryTimer_->setObjectName(QStringLiteral("networkDirectoryTimer"));
@@ -2204,6 +2205,7 @@ void BrowseController::setGalleryPath(const QString& path) {
     galleryFullRequested_ = false;
     galleryFullResolution_ = false;
     galleryFrame_.reset();
+    galleryProbe_.clear();
     galleryImageSize_ = {};
     galleryInfoText_.clear();
     emit galleryImageChanged();
@@ -2258,6 +2260,7 @@ void BrowseController::requestGalleryFull() {
 }
 
 void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullResolution) {
+    galleryProbe_.clear();
     galleryFrame_ = frame;
     galleryFullResolution_ = fullResolution && frame;
     if (frame && !fullResolution && !galleryHasRaster()) galleryUpgradeTimer_->start();
@@ -2305,6 +2308,7 @@ void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullRe
 QString BrowseController::probeGalleryPixel(int x, int y) {
     if (!galleryFrame_ || !galleryImageSize_.isValid() || x < 0 || y < 0 ||
         x >= galleryImageSize_.width() || y >= galleryImageSize_.height()) {
+        galleryProbe_.clear();
         return {};
     }
     if (!galleryFullResolution_ && !galleryHasRaster()) {
@@ -2313,9 +2317,16 @@ QString BrowseController::probeGalleryPixel(int x, int y) {
     }
 
     const bool hasPresentationSize = galleryHasPresentationSize();
-    const ComparisonPixelSample sample = hasPresentationSize
-        ? ComparisonPixelProbe::sampleAtLogicalPixel(*galleryFrame_, {x, y}, galleryImageSize_)
-        : ComparisonPixelProbe::sampleAtDisplayPixel(*galleryFrame_, {x, y});
+    ComparisonPixelSample sample;
+    if (galleryFrame_->mappedPixels.tiles) {
+        galleryProbe_.request(galleryFrame_, {x, y}, galleryImageSize_);
+        if (const auto* ready = galleryProbe_.sample()) sample = *ready;
+        else return QCoreApplication::translate("FileOperations", "Loading pixel data…");
+    } else {
+        sample = hasPresentationSize
+            ? ComparisonPixelProbe::sampleAtLogicalPixel(*galleryFrame_, {x, y}, galleryImageSize_)
+            : ComparisonPixelProbe::sampleAtDisplayPixel(*galleryFrame_, {x, y});
+    }
     if (!sample.valid) {
         return {};
     }

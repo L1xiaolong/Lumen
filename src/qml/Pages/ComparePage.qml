@@ -90,6 +90,7 @@ Item {
     }
 
     function initializePixelPlaceholders() {
+        root.controller.clearPixelTexts()
         const placeholders = []
         for (let slot = 0; slot < root.paths.length; ++slot)
             placeholders.push(qsTr("Move over an image"))
@@ -212,6 +213,11 @@ Item {
         function onPixelValueVisibleChanged() {
             if (root.controller.pixelValueVisible && root.pixelValues.length === 0)
                 root.initializePixelPlaceholders()
+        }
+
+        function onPixelTextsChanged(sourceSlot, pixel) {
+            if (root.controller.pixelValueVisible)
+                root.pixelValues = root.controller.pixelTexts(sourceSlot, pixel.x, pixel.y)
         }
     }
 

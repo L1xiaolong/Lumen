@@ -76,6 +76,11 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
 
 CompareController::CompareController(ImageLoader* loader, QObject* parent)
     : QObject(parent), loader_(loader) {
+    for (auto& probe : pixelProbes_) {
+        probe.changed = [this] {
+            if (pixelSourceSlot_ >= 0) emit pixelTextsChanged(pixelSourceSlot_, pixelSourcePoint_);
+        };
+    }
     if (loader_) {
         connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
             if (RawImageDecoder::isRockchipRaw(path)) reloadImage(path);
@@ -154,6 +159,7 @@ QString CompareController::cameraText(int slot) const {
 void CompareController::setPaths(const QStringList& requested) {
     const QStringList bounded = requested.mid(0, 4);
     if (bounded == paths_) return;
+    clearPixelTexts();
     automaticFullLoadTimer_.stop();
     for (const LoadHandle& handle : previewHandles_) handle.cancel();
     for (const LoadHandle& handle : fullHandles_) handle.cancel();
@@ -448,6 +454,8 @@ void CompareController::setPixelValueVisible(bool visible) {
     pixelValueVisible_ = visible;
     if (visible) {
         ensureFullFrames();
+    } else {
+        clearPixelTexts();
     }
     QSettings().setValue(QStringLiteral("compare/pixelValueVisible"), visible);
     emit pixelValueVisibleChanged();
@@ -473,6 +481,7 @@ void CompareController::attachCanvas(QObject* object) {
     auto* canvas = qobject_cast<QmlImageCanvas*>(object);
     if (!canvas) return;
     canvas_ = canvas;
+    canvas_->setSampleRasterOnHover(false);
     // Hovering a RAW/YUV preview promotes it to the full decode so the readout can show exact
     // source samples, exactly like the gallery probe does.
     connect(canvas_, &QmlImageCanvas::pixelProbeFullResolutionRequested, this, [this](int slot) {
@@ -490,26 +499,48 @@ void CompareController::refreshCanvas(int changedSlot, bool resetChangedView) {
     canvas_->setHoldCandidate(holdCandidate_);
 }
 
-QVariantList CompareController::pixelTexts(int sourceSlot, int x, int y) const {
+void CompareController::clearPixelTexts() {
+    pixelSourceSlot_ = -1;
+    for (auto& probe : pixelProbes_) probe.clear();
+}
+
+QVariantList CompareController::pixelTexts(int sourceSlot, int x, int y) {
     const auto source = frame(sourceSlot);
     // The canvas reports hover coordinates in a frame's zoom/pan space, so the source slot is
     // sampled directly and the remaining slots map through the normalized pixel center.
     const QSize sourceSize =
         source ? ComparisonPixelProbe::logicalFrameSize(*source) : QSize{};
     if (!source || sourceSize.isEmpty()) return {};
-    const QPointF normalized = ComparisonPixelProbe::normalizedPixelCenter({x, y}, sourceSize);
+    pixelSourceSlot_ = sourceSlot;
+    pixelSourcePoint_ = {x, y};
+    const QPointF normalized = ComparisonPixelProbe::normalizedPixelCenter(pixelSourcePoint_, sourceSize);
     QVariantList values;
     values.reserve(frames_.size());
     for (int candidateSlot = 0; candidateSlot < frames_.size(); ++candidateSlot) {
         const auto& candidate = frames_.at(candidateSlot);
+        auto& probe = pixelProbes_[size_t(candidateSlot)];
+        if (!candidate || !candidate->mappedPixels.tiles) probe.clear();
         if (!candidate) {
             values.append(QString{});
             continue;
         }
-        const auto sample = candidateSlot == sourceSlot
-                                ? ComparisonPixelProbe::sampleAtLogicalPixel(*candidate, {x, y},
-                                                                             sourceSize)
-                                : ComparisonPixelProbe::sample(*candidate, normalized);
+        ComparisonPixelSample sample;
+        if (candidate->mappedPixels.tiles) {
+            const QSize size = ComparisonPixelProbe::logicalFrameSize(*candidate);
+            const QPoint point = candidateSlot == sourceSlot ? pixelSourcePoint_
+                : QPoint(int(normalized.x() * size.width()), int(normalized.y() * size.height()));
+            probe.request(candidate, point, size);
+            if (const auto* ready = probe.sample()) {
+                sample = *ready;
+            } else {
+                values.append(QCoreApplication::translate("FileOperations", "Loading pixel data…"));
+                continue;
+            }
+        } else {
+            sample = candidateSlot == sourceSlot
+                ? ComparisonPixelProbe::sampleAtLogicalPixel(*candidate, pixelSourcePoint_, sourceSize)
+                : ComparisonPixelProbe::sample(*candidate, normalized);
+        }
         values.append(sample.valid
                           ? QStringLiteral("(%1,%2) %3")
                                 .arg(sample.displayPixel.x())

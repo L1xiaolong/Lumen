@@ -3,11 +3,13 @@
 #include "core/image_types.h"
 #include "core/sync_group.h"
 #include "core/view_state.h"
+#include "qml/raster_viewport.h"
 
 #include <QQuickRhiItem>
 #include <QTimer>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
+#include <array>
 
 namespace mvpview {
 
@@ -49,6 +51,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool pixelInspectionEnabled() const { return pixelInspectionEnabled_; }
     bool viewportTextureEnabled() const { return viewportTextureEnabled_; }
     const QVector<ImageFramePtr>& frames() const { return frames_; }
+    const RasterViewport& rasterViewport(int slot) const { return rasterViewports_[size_t(slot)]; }
 
     void setPresentationMode(int mode);
     void setCompareAmount(qreal amount);
@@ -57,6 +60,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setBackgroundColor(const QColor& color);
     void setSmoothDisplay(bool enabled);
     void setPixelInspectionEnabled(bool enabled);
+    void setSampleRasterOnHover(bool enabled) { sampleRasterOnHover_ = enabled; }
     void setViewportTextureEnabled(bool enabled);
     void setFrames(const QVector<ImageFramePtr>& frames, int changedSlot = -1,
                    bool resetChangedView = false);
@@ -94,6 +98,7 @@ class QmlImageCanvas : public QQuickRhiItem {
 
   protected:
     QQuickRhiItemRenderer* createRenderer() override;
+    void itemChange(ItemChange change, const ItemChangeData& data) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -121,8 +126,11 @@ class QmlImageCanvas : public QQuickRhiItem {
     QColor backgroundColor_{160, 160, 160};
     bool smoothDisplay_ = true;
     bool pixelInspectionEnabled_ = true;
+    bool sampleRasterOnHover_ = true;
     bool viewportTextureEnabled_ = false;
     QTimer hoverProbeTimer_;
+    std::array<RasterViewport, 4> rasterViewports_;
+    RasterPixelProbe rasterProbe_;
     QPointer<QWindow> hoverWindow_;
     // Scene coordinates of the last probed cursor position. Events are published by the window,
     // the item, and the cursor poll, so an exact match suppresses the duplicate reports while a
@@ -138,6 +146,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setViewState(int slot, const ViewState& state, bool notify = true,
                       bool synchronizeViews = true);
     void notifyNavigationChanged();
+    void refreshRasterViewports();
     void handleItemGeometryChanged();
     void attachHoverWindow(QWindow* window);
     void updateHoverPolling();

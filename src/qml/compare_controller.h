@@ -2,12 +2,14 @@
 
 #include "core/image_types.h"
 #include "io/image_loader.h"
+#include "qml/raster_viewport.h"
 #include <QObject>
 #include <QStringList>
 #include <QVector>
 #include <QPointer>
 #include <QTimer>
 #include <QVariantMap>
+#include <array>
 
 namespace mvpview {
 
@@ -74,7 +76,8 @@ class CompareController final : public QObject {
     Q_INVOKABLE void actualPixelsAll();
     Q_INVOKABLE QString rotateClockwise(int slot);
     Q_INVOKABLE QString rotateCounterClockwise(int slot);
-    Q_INVOKABLE QVariantList pixelTexts(int sourceSlot, int x, int y) const;
+    Q_INVOKABLE QVariantList pixelTexts(int sourceSlot, int x, int y);
+    Q_INVOKABLE void clearPixelTexts();
     Q_INVOKABLE void requestHistogram(int slot);
     Q_INVOKABLE QVariantMap histogram(int slot) const;
 
@@ -88,6 +91,7 @@ class CompareController final : public QObject {
     void exifVisibleChanged();
     void histogramVisibleChanged();
     void pixelValueVisibleChanged();
+    void pixelTextsChanged(int sourceSlot, QPoint pixel);
     void thumbnailVisibleChanged();
     void frameChanged(int slot, bool fullResolution);
     void loadFailed(int slot, const QString& error);
@@ -114,6 +118,9 @@ class CompareController final : public QObject {
     QStringList errors_;
     QVector<quint64> generations_;
     QPointer<QmlImageCanvas> canvas_;
+    std::array<RasterPixelProbe, 4> pixelProbes_;
+    int pixelSourceSlot_ = -1;
+    QPoint pixelSourcePoint_;
     int presentationMode_ = 0;
     qreal splitAmount_ = 0.5;
     bool synchronized_ = true;
