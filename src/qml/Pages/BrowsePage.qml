@@ -283,6 +283,7 @@ Rectangle {
     }
     Connections {
         target: root.controller
+        function onGalleryPixelProbeChanged() { galleryWorkspace.refreshPixelProbe() }
         function onGalleryImageChanged() {
             if (root.controller.galleryImageReady && galleryProbeArea.containsMouse) {
                 Qt.callLater(function() {
@@ -867,7 +868,10 @@ Rectangle {
                             const point = mapToItem(galleryFlick, mouse.x, mouse.y)
                             galleryWorkspace.updatePixelProbe(point.x, point.y)
                         }
-                        onExited: galleryWorkspace.pixelProbeText = ""
+                        onExited: {
+                            root.controller.probeGalleryPixel(-1, -1)
+                            galleryWorkspace.pixelProbeText = ""
+                        }
                         onWheel: function (wheel) {
                             if (!root.controller.galleryImageReady)
                                 return;

@@ -3,7 +3,6 @@
 
 #include "core/comparison_pixel_probe.h"
 #include "core/nominal_gpu_bytes.h"
-#include "io/png_preview_decoder.h"
 #include "render/bayer_render_parameters.h"
 #include "render/yuv_render_parameters.h"
 
@@ -41,6 +40,7 @@ bool isIndependentViewAdjustment(Qt::KeyboardModifiers modifiers) {
 
 constexpr int kMaximumImages = 4;
 constexpr qreal kCellSpacing = 1.0;
+constexpr qsizetype kMinimumViewportTextureBytes = 64LL * 1024 * 1024;
 // Hover positions arrive with sub-pixel accuracy while QCursor reports whole pixels, so a small
 // rounding difference is expected. Anything larger means the position does not describe the
 // current pointer.
@@ -197,20 +197,24 @@ class Renderer final : public QQuickRhiItemRenderer {
         std::unique_ptr<QRhiBuffer> bayerUniform;
         std::unique_ptr<QRhiBuffer> sourceUniform;
         std::unique_ptr<QRhiTexture> encoded;
+        std::unique_ptr<QRhiTexture> detail;
         std::unique_ptr<QRhiTexture> y;
         std::unique_ptr<QRhiTexture> u;
         std::unique_ptr<QRhiTexture> v;
         std::unique_ptr<QRhiTexture> raw;
         std::unique_ptr<QRhiShaderResourceBindings> sideBindings;
         QRect encodedSourceRect;
-        QRect rasterRegion;
-        int rasterStep = 1;
+        QRect detailRegion;
+        qint64 detailKey = 0;
         bool gpuYuv = false;
         bool gpuBayer = false;
 
         void resetTextures() {
             sideBindings.reset();
             encoded.reset();
+            detail.reset();
+            detailRegion = {};
+            detailKey = 0;
             y.reset();
             u.reset();
             v.reset();
@@ -233,6 +237,8 @@ class Renderer final : public QQuickRhiItemRenderer {
     QVector<ImageFramePtr> frames_;
     QVector<QImage> displayImages_;
     QVector<ViewState> viewStates_;
+    std::array<RasterDetail, kMaximumImages> details_;
+    std::array<bool, kMaximumImages> detailVisible_{};
     QSize itemSize_;
     QPointer<QmlImageCanvas> canvas_;
     bool notifyImageFrame_ = false;
@@ -282,7 +288,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!gpuLedger_) return;
         PixelStorageFootprint footprint;
         for (const auto& slot : slots_) {
-            for (const auto* texture : {slot.encoded.get(), slot.y.get(), slot.u.get(), slot.v.get(), slot.raw.get()})
+            for (const auto* texture : {slot.encoded.get(), slot.detail.get(), slot.y.get(), slot.u.get(), slot.v.get(), slot.raw.get()})
                 footprint.addResource(texture, textureBytes(texture));
         }
         footprint.addResource(colorTexture(), textureBytes(colorTexture()));
@@ -435,6 +441,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 7, QRhiShaderResourceBinding::FragmentStage, source.bayerUniform.get()),
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage, source.sourceUniform.get()),
+            QRhiShaderResourceBinding::sampledTexture(
+                9, QRhiShaderResourceBinding::FragmentStage,
+                source.detail ? source.detail.get() : source.encoded.get(), sampler_.get()),
         });
         return resourceCreated(bindings->create(), "sideBindings");
     }
@@ -464,6 +473,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                       slots_[1].encoded.get(), sampler_.get()),
             QRhiShaderResourceBinding::uniformBuffer(3, QRhiShaderResourceBinding::FragmentStage,
                                                      compareUniform_.get()),
+            QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
+                slots_[0].detail ? slots_[0].detail.get() : slots_[0].encoded.get(), sampler_.get()),
+            QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
+                slots_[1].detail ? slots_[1].detail.get() : slots_[1].encoded.get(), sampler_.get()),
         });
         if (!resourceCreated(encodedCompareBindings_->create(), "encodedCompareBindings")) return;
 
@@ -512,51 +525,64 @@ class Renderer final : public QQuickRhiItemRenderer {
         resourceCreated(bayerCompareBindings_->create(), "bayerCompareBindings");
     }
 
-    void updateRasterTextures() {
-        if (itemSize_.isEmpty()) return;
-        const double dpr = double(renderTarget()->pixelSize().width()) / itemSize_.width();
-        for (int index = 0; index < frames_.size() && index < kMaximumImages; ++index) {
-            const auto& frame = frames_.at(index);
+    void updateDetailTextures(QRhiCommandBuffer* commandBuffer) {
+        QRhiResourceUpdateBatch* updates = nullptr;
+        bool rebind = false;
+        for (int index = 0; index < kMaximumImages; ++index) {
             auto& slot = slots_[size_t(index)];
-            if (!frame || frame->mappedPixels.isNull()) {
-                slot.rasterRegion = {};
+            const auto& detail = details_[size_t(index)];
+            if (slot.detailKey == detail.image.cacheKey()) continue;
+            slot.detailKey = detail.image.cacheKey();
+            slot.detailRegion = {};
+            if (detail.image.isNull()) {
+                rebind |= bool(slot.detail);
+                slot.detail.reset();
                 continue;
             }
-            // Wipe comparison shares the reference image's normalized viewport.
-            const int reference = presentationMode_ == 0 ? index : 0;
-            const auto cell = comparisonCell(reference, int(frames_.size()), presentationMode_, itemSize_);
-            const auto state = viewStates_.value(reference);
-            const auto referenceSize = logicalSize(frames_.value(reference));
-            const auto& pixels = frame->mappedPixels;
-            const auto normalized = ViewTransform::visibleNormalizedRect(cell.size(), referenceSize, state);
-            const double scale = state.pixelsPerImagePixel * dpr * referenceSize.width() / pixels.width();
-            QRect visible;
-            int step = 1;
-            if (!normalized.isEmpty() && scale * pixels.width() > frame->descriptor.size.width()) {
-                visible = QRectF(normalized.x() * pixels.width(), normalized.y() * pixels.height(),
-                                 normalized.width() * pixels.width(), normalized.height() * pixels.height())
-                              .toAlignedRect().intersected(pixels.rect());
-                while (step < 65536 && scale * step <= 0.5) step *= 2;
+            QImage image = detail.image;
+            const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
+            if (maximum > 0 && (image.width() > maximum || image.height() > maximum))
+                image = image.scaled(maximum, maximum, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            auto upload = encodedTextureUpload(image);
+            if (!rhi_->isTextureFormatSupported(upload.format)) {
+                image.convertTo(QImage::Format_RGBA8888);
+                upload = encodedTextureUpload(image);
             }
-            if (visible.isEmpty() ? slot.rasterRegion.isEmpty()
-                                  : slot.rasterStep == step && slot.rasterRegion.contains(visible) &&
-                                    pixels.rect().contains(slot.rasterRegion)) continue;
-            const int margin = 64 * step;
-            slot.rasterRegion = visible.isEmpty() ? QRect{} :
-                visible.adjusted(-margin, -margin, margin, margin).intersected(pixels.rect());
-            slot.rasterStep = step;
-            slotDirty_[size_t(index)] = resourcesDirty_ = true;
+            const bool replace = !slot.detail || slot.detail->format() != upload.format ||
+                slot.detail->pixelSize() != image.size();
+            if (ensureTexture(slot.detail, upload.format, image.size())) {
+                if (!updates) updates = rhi_->nextResourceUpdateBatch();
+                updates->uploadTexture(slot.detail.get(), QRhiTextureUploadDescription(
+                    QRhiTextureUploadEntry(0, 0, upload.description)));
+                slot.detailRegion = detail.region;
+            }
+            rebind |= replace;
+        }
+        if (updates) commandBuffer->resourceUpdate(updates);
+        if (rebind) {
+            rebuildBindings();
+            accountGpuResources();
         }
     }
 
+    std::array<float, 4> detailTransform(int index) const {
+        const auto& slot = slots_[size_t(index)];
+        if (!detailVisible_[size_t(index)] || slot.detailRegion.isEmpty()) return {};
+        const QRect base = slot.encodedSourceRect.isEmpty()
+            ? QRect(QPoint{}, logicalSize(frames_.value(index))) : slot.encodedSourceRect;
+        if (base.isEmpty()) return {};
+        return {float(slot.detailRegion.x() - base.x()) / base.width(),
+                float(slot.detailRegion.y() - base.y()) / base.height(),
+                float(slot.detailRegion.width()) / base.width(),
+                float(slot.detailRegion.height()) / base.height()};
+    }
+
     void updateViewportTexture() {
-        updateRasterTextures();
         QRect visible;
         int sampleStep = 1;
-        constexpr qsizetype minimumViewportTextureBytes = 64LL * 1024 * 1024;
         const QImage image = displayImages_.value(0);
         if (viewportTextureEnabled_ && presentationMode_ == 0 && frames_.size() == 1 &&
-            image.format() == QImage::Format_RGBA8888 && image.sizeInBytes() > minimumViewportTextureBytes &&
+            image.format() == QImage::Format_RGBA8888 && image.sizeInBytes() > kMinimumViewportTextureBytes &&
             !itemSize_.isEmpty()) {
             const ViewState state = viewStates_.value(0);
             const QSize sourceSize = logicalSize(frames_.value(0));
@@ -620,17 +646,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 encoded.fill(Qt::transparent);
             }
             slot.encodedSourceRect = frame ? frame->decodedRegion : QRect{};
-            if (frame && !slot.rasterRegion.isEmpty()) {
-                const auto region = slot.rasterRegion;
-                const int step = slot.rasterStep;
-                const auto maximum = QSize((region.width() + step - 1) / step,
-                                           (region.height() + step - 1) / step).boundedTo({8192, 8192});
-                auto detail = pngViewport(frame->mappedPixels, region, maximum);
-                if (!detail.isNull()) {
-                    encoded = std::move(detail);
-                    slot.encodedSourceRect = region;
-                }
-            } else if (index == 0 && !viewportSourceRect_.isEmpty()) {
+            if (index == 0 && !viewportSourceRect_.isEmpty()) {
                 QImage region = viewportImage(encoded);
                 if (!region.isNull()) {
                     encoded = std::move(region);
@@ -722,7 +738,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         const double imageHeight = region.height() * state.pixelsPerImagePixel;
         QPointF center = cell.topLeft() + ViewTransform::imageToWidget(
             region.center(), cell.size(), imageSize, state);
-        if (!sourceRect.isEmpty() && !frames_.at(sourceSlot)->mappedPixels.isNull() &&
+        if (detailVisible_[size_t(sourceSlot)] && !slots_[size_t(sourceSlot)].detailRegion.isEmpty() &&
             qFuzzyCompare(state.pixelsPerImagePixel, 1.0)) {
             // Odd dimensions can leave the texture half a texel off the pixel grid.
             const QPointF halfExtent(imageWidth / 2, imageHeight / 2);
@@ -774,7 +790,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                             sizeof(kQuadVertices)));
             if (!resourceCreated(vertices_->create(), "vertices")) return;
             compareUniform_.reset(
-                rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 32));
+                rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
             if (!resourceCreated(compareUniform_->create(), "compareUniform")) return;
             for (auto& slot : slots_) {
                 slot.matrix.reset(
@@ -787,7 +803,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 112));
                 if (!resourceCreated(slot.bayerUniform->create(), "bayerUniform")) return;
                 slot.sourceUniform.reset(
-                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
+                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 32));
                 if (!resourceCreated(slot.sourceUniform->create(), "sourceUniform")) return;
             }
             auto* updates = rhi_->nextResourceUpdateBatch();
@@ -847,6 +863,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         viewStates_.reserve(frames_.size());
         for (int slot = 0; slot < frames_.size(); ++slot)
             viewStates_.append(canvas->effectiveViewState(slot));
+        for (int slot = 0; slot < kMaximumImages; ++slot) {
+            const auto& viewport = canvas->rasterViewport(slot);
+            details_[size_t(slot)] = viewport.detail();
+            detailVisible_[size_t(slot)] = viewport.detailVisible();
+        }
         itemSize_ = QSize(qRound(canvas->width()), qRound(canvas->height()));
     }
 
@@ -866,6 +887,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (resourcesDirty_)
             rebuildResources(commandBuffer);
         if (resourceFailure_) { accountGpuResources(); clearFailedCanvas(); return; }
+        updateDetailTextures(commandBuffer);
+        if (resourceFailure_) { clearFailedCanvas(); return; }
         createPipelines();
         if (resourceFailure_) { clearFailedCanvas(); return; }
 
@@ -890,11 +913,12 @@ class Renderer final : public QQuickRhiItemRenderer {
                         static_cast<quint32>(sizeof(values)), values.data());
                 }
             }
-            const std::array<float, 4> sourceValues{
+            const auto detail = detailTransform(slot);
+            const std::array<float, 8> sourceValues{
                 slots_[static_cast<std::size_t>(slot)].gpuYuv     ? 1.F
                 : slots_[static_cast<std::size_t>(slot)].gpuBayer ? 2.F
                                                                   : 0.F,
-                0.F, 0.F, 0.F};
+                0.F, 0.F, 0.F, detail[0], detail[1], detail[2], detail[3]};
             updates->updateDynamicBuffer(slots_[static_cast<std::size_t>(slot)].sourceUniform.get(),
                                          0, static_cast<quint32>(sizeof(sourceValues)),
                                          sourceValues.data());
@@ -908,11 +932,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         const auto first = textureRect(0);
         const auto second = textureRect(1);
-        const std::array<float, 8> compareValues{
+        const auto detailA = detailTransform(0);
+        const auto detailB = detailTransform(1);
+        const std::array<float, 16> compareValues{
             float(presentationMode_), float((compareAmount_ - first.x()) / first.width()), 0.F, 0.F,
             float(first.width() / second.width()), float(first.height() / second.height()),
-            float((first.x() - second.x()) / second.width()), float((first.y() - second.y()) / second.height())};
-        updates->updateDynamicBuffer(compareUniform_.get(), 0, 32, compareValues.data());
+            float((first.x() - second.x()) / second.width()), float((first.y() - second.y()) / second.height()),
+            detailA[0], detailA[1], detailA[2], detailA[3],
+            detailB[0], detailB[1], detailB[2], detailB[3]};
+        updates->updateDynamicBuffer(compareUniform_.get(), 0, sizeof(compareValues), compareValues.data());
 
         const QSize outputSize = renderTarget()->pixelSize();
         commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0}, updates);
@@ -982,6 +1010,11 @@ QmlImageCanvas::QmlImageCanvas(QQuickItem* parent) : QQuickRhiItem(parent) {
     setAlphaBlending(false);
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
+    for (auto& viewport : rasterViewports_) viewport.changed = [this] { update(); };
+    rasterProbe_.changed = [this] {
+        if (cursorInside_) probeHoverScenePosition(lastHoverScenePosition_, true);
+    };
+    connect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::refreshRasterViewports);
     // Native hover events can be swallowed when a QQuickRhiItem is composited below
     // ordinary Qt Quick overlay items. Polling the cursor while this short-lived canvas
     // exists makes pixel inspection independent of that delivery path on macOS/Windows.
@@ -1005,6 +1038,7 @@ QmlImageCanvas::~QmlImageCanvas() {
     // scene down, which would call back into this already partially destroyed object. Release
     // the hover plumbing here, while every member is still alive.
     disconnect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::attachHoverWindow);
+    disconnect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::refreshRasterViewports);
     disconnect(this, &QQuickItem::visibleChanged, this, &QmlImageCanvas::updateHoverPolling);
     disconnect(this, &QQuickItem::widthChanged, this,
                &QmlImageCanvas::handleItemGeometryChanged);
@@ -1016,6 +1050,12 @@ QmlImageCanvas::~QmlImageCanvas() {
         disconnect(hoverWindow_, &QWindow::visibleChanged, this, &QmlImageCanvas::updateHoverPolling);
         disconnect(hoverWindow_, &QWindow::windowStateChanged, this, &QmlImageCanvas::updateHoverPolling);
     }
+}
+
+void QmlImageCanvas::itemChange(ItemChange change, const ItemChangeData& data) {
+    QQuickRhiItem::itemChange(change, data);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemVisibleHasChanged)
+        refreshRasterViewports();
 }
 
 void QmlImageCanvas::handleItemGeometryChanged() {
@@ -1196,7 +1236,7 @@ void QmlImageCanvas::setSmoothDisplay(bool enabled) {
 void QmlImageCanvas::setViewportTextureEnabled(bool enabled) {
     if (viewportTextureEnabled_ == enabled) return;
     viewportTextureEnabled_ = enabled;
-    update();
+    refreshRasterViewports();
 }
 
 void QmlImageCanvas::setFrames(const QVector<ImageFramePtr>& frames, int changedSlot,
@@ -1291,8 +1331,41 @@ QVariantMap QmlImageCanvas::navigationState(int slot) const {
 }
 
 void QmlImageCanvas::notifyNavigationChanged() {
+    refreshRasterViewports();
     ++navigationRevision_;
     emit navigationRevisionChanged();
+}
+
+void QmlImageCanvas::refreshRasterViewports() {
+    const double dpr = window() && isVisible() ? window()->effectiveDevicePixelRatio() : 0;
+    for (int index = 0; index < kMaximumImages; ++index) {
+        auto& viewport = rasterViewports_[size_t(index)];
+        const auto frame = frameAt(index);
+        viewport.setSource(frame ? frame->mappedPixels : PngRaster{});
+        if (!frame || frame->mappedPixels.isNull()) continue;
+        // Wipe uses A's normalized view for both images. The hold-to-cover
+        // view uses B's navigation state and displays B in both panes.
+        const int reference = presentationMode_ == 0 ? index : 0;
+        const auto cell = cellRect(reference);
+        const auto referenceSize = logicalImageSize(reference);
+        const auto state = effectiveViewState(reference);
+        const auto normalized = ViewTransform::visibleNormalizedRect(cell.size(), referenceSize, state);
+        const auto size = frame->mappedPixels.size();
+        const auto* image = frame->uploadImage.isNull() ? frame->qImage() : &frame->uploadImage;
+        if (viewportTextureEnabled_ && frames_.size() == 1 && presentationMode_ == 0 && image &&
+            image->size() == referenceSize && image->format() == QImage::Format_RGBA8888 &&
+            image->sizeInBytes() > kMinimumViewportTextureBytes) {
+            // This frame already uses a bounded viewport from its decoded QImage.
+            viewport.setView({}, 0, 0);
+            continue;
+        }
+        const QRect visible = QRectF(normalized.x() * size.width(), normalized.y() * size.height(),
+                                    normalized.width() * size.width(), normalized.height() * size.height())
+                                  .toAlignedRect();
+        const double scale = state.pixelsPerImagePixel * dpr * referenceSize.width() / size.width();
+        viewport.setView(visible, scale, frame->descriptor.size.width());
+    }
+    update();
 }
 
 void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
@@ -1391,6 +1464,7 @@ void QmlImageCanvas::emitPixelAt(const QPointF& position) {
     const QSize imageSize = logicalImageSize(sourceSlot);
     const ImageFramePtr frame = frameAt(sourceSlot);
     if (!frame || imageSize.isEmpty()) {
+        rasterProbe_.clear();
         emit pixelHovered(sourceSlot, {}, {}, false);
         return;
     }
@@ -1398,11 +1472,28 @@ void QmlImageCanvas::emitPixelAt(const QPointF& position) {
     const auto pixel = ViewTransform::imagePixelAtWidgetPoint(
         position - cell.topLeft(), cell.size(), imageSize, effectiveViewState(sourceSlot));
     if (!pixel) {
+        rasterProbe_.clear();
         emit pixelHovered(sourceSlot, {}, {}, false);
         return;
     }
-    const ComparisonPixelSample sample =
-        ComparisonPixelProbe::sampleAtLogicalPixel(*frame, *pixel, imageSize);
+    ComparisonPixelSample sample;
+    if (frame->mappedPixels.tiles) {
+        if (!sampleRasterOnHover_) {
+            emit pixelHovered(sourceSlot, *pixel, {}, true);
+            return;
+        }
+        rasterProbe_.request(frame, *pixel, imageSize);
+        if (const auto* ready = rasterProbe_.sample()) sample = *ready;
+        else {
+            // Use the existing loading message without requesting another decode.
+            sample.sourceSamplesPending = true;
+            emit pixelHovered(sourceSlot, *pixel, sample.sourceValueText(), true);
+            return;
+        }
+    } else {
+        rasterProbe_.clear();
+        sample = ComparisonPixelProbe::sampleAtLogicalPixel(*frame, *pixel, imageSize);
+    }
     if (sample.sourceSamplesPending && sourceSlot < probeFullResolutionRequested_.size() &&
         probeFullResolutionRequested_.at(sourceSlot) != frame.get()) {
         probeFullResolutionRequested_[sourceSlot] = frame.get();
@@ -1419,6 +1510,7 @@ void QmlImageCanvas::clearPixelProbe() {
     const bool wasInside = cursorInside_;
     cursorInside_ = false;
     hasLastHoverScenePosition_ = false;
+    rasterProbe_.clear();
     if (wasInside) {
         // Qt publishes a leave to both the window and the item, so clearing stays idempotent.
         emit pixelHovered(-1, {}, {}, false);

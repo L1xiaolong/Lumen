@@ -11,6 +11,7 @@ layout(binding = 2) uniform sampler2D yTexture;
 layout(binding = 3) uniform sampler2D uTexture;
 layout(binding = 4) uniform sampler2D vTexture;
 layout(binding = 5) uniform sampler2D rawTexture;
+layout(binding = 9) uniform sampler2D detailTexture;
 
 layout(std140, binding = 6) uniform YuvParameters {
     vec4 coefficients;
@@ -30,6 +31,7 @@ layout(std140, binding = 7) uniform BayerParameters {
 
 layout(std140, binding = 8) uniform SourceParameters {
     vec4 sourceParameters; // 0 = encoded, 1 = YUV, 2 = Bayer
+    vec4 detailRect;
 };
 
 vec2 orientedUv(vec2 displayUv, float orientation) {
@@ -189,7 +191,10 @@ void main() {
         fragColor = sampleBayer();
         return;
     }
-    vec4 source = texture(encodedTexture, uv);
+    vec2 detailUv = (uv - detailRect.xy) / max(detailRect.zw, vec2(0.000001));
+    bool hasDetail = detailRect.z > 0.0 && all(greaterThanEqual(detailUv, vec2(0.0))) &&
+                     all(lessThanEqual(detailUv, vec2(1.0)));
+    vec4 source = hasDetail ? texture(detailTexture, detailUv) : texture(encodedTexture, uv);
     vec2 cell = floor(gl_FragCoord.xy / 10.0);
     vec3 background = mix(vec3(0.20), vec3(0.28), mod(cell.x + cell.y, 2.0));
     fragColor = vec4(mix(background, source.rgb, source.a), 1.0);

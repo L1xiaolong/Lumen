@@ -5,6 +5,7 @@
 #include "io/image_loader.h"
 #include "io/directory_scanner.h"
 #include "io/directory_snapshot_store.h"
+#include "qml/raster_viewport.h"
 
 #include <QModelIndex>
 #include <QObject>
@@ -274,6 +275,7 @@ class BrowseController final : public QObject {
     void displayModeChanged();
     void gridCellWidthChanged();
     void galleryImageChanged();
+    void galleryPixelProbeChanged();
     void compareRequested(const QStringList& paths);
     void fullScreenRequested(const QStringList& paths, int initialIndex);
     void propertiesRequested(const QString& path);
@@ -395,6 +397,7 @@ class BrowseController final : public QObject {
     std::function<void(ConflictPolicy)> resumeTransfer_;
     QSize galleryImageSize_;
     ImageFramePtr galleryFrame_;
+    RasterPixelProbe galleryProbe_;
     QTimer* galleryUpgradeTimer_ = nullptr;
     void applyHistory(bool redo);
     quint64 clipboardRevision_ = 0;

@@ -4,17 +4,29 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 fragColor;
 layout(binding = 1) uniform sampler2D imageTexture;
 layout(binding = 2) uniform sampler2D comparisonTexture;
+layout(binding = 4) uniform sampler2D imageDetail;
+layout(binding = 5) uniform sampler2D comparisonDetail;
 layout(std140, binding = 3) uniform CompareParameters {
     vec4 compareParams;
     vec4 comparisonTransform;
+    vec4 imageDetailRect;
+    vec4 comparisonDetailRect;
 };
 
+bool inside(vec2 point) {
+    return all(greaterThanEqual(point, vec2(0.0))) && all(lessThanEqual(point, vec2(1.0)));
+}
+
+vec4 sampleImage(sampler2D overview, sampler2D detail, vec4 region, vec2 point) {
+    vec2 detailUv = (point - region.xy) / max(region.zw, vec2(0.000001));
+    return region.z > 0.0 && inside(detailUv) ? texture(detail, detailUv) : texture(overview, point);
+}
+
 void main() {
-    vec4 source = texture(imageTexture, uv);
+    vec4 source = sampleImage(imageTexture, imageDetail, imageDetailRect, uv);
     vec2 comparisonUv = uv * comparisonTransform.xy + comparisonTransform.zw;
-    bool comparisonInside = all(greaterThanEqual(comparisonUv, vec2(0.0))) &&
-                            all(lessThanEqual(comparisonUv, vec2(1.0)));
-    vec4 comparison = comparisonInside ? texture(comparisonTexture, comparisonUv) : vec4(0.0);
+    vec4 comparison = inside(comparisonUv)
+        ? sampleImage(comparisonTexture, comparisonDetail, comparisonDetailRect, comparisonUv) : vec4(0.0);
     int mode = int(compareParams.x + 0.5);
     if (mode == 1) {
         source = uv.x <= compareParams.y ? source : comparison;
