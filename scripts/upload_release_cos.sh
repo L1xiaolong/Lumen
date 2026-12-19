@@ -126,7 +126,8 @@ source, key, content_type = sys.argv[1:]
 bucket = os.environ["COS_BUCKET"]
 region = os.environ["COS_REGION"]
 config = CosConfig(
-    Region=region, Scheme="https", Timeout=60, AutoSwitchDomainOnRetry=True,
+    Region=region, Scheme="https", Timeout=60,
+    Domain=f"{bucket}.cos.{region}.tencentcos.cn",
     SecretId=os.environ["COS_SECRET_ID"].strip(),
     SecretKey=os.environ["COS_SECRET_KEY"].strip(),
     Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
