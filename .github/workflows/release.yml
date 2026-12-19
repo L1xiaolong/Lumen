@@ -384,17 +384,13 @@ jobs:
             test -s release-assets/lumen-appcast.xml
           fi
 
-      - name: Install COSCLI
+      - name: Install Tencent Cloud COS SDK
         if: github.repository == 'L1xiaolong/Lumen'
         run: |
-          curl --fail --silent --show-error --location --retry 3 \
-            https://github.com/tencentyun/coscli/releases/download/v1.0.9/coscli-v1.0.9-linux-amd64 \
-            --output "$RUNNER_TEMP/coscli"
-          printf '%s  %s\n' \
-            a07de5ba2800147a700ed29036b0c76a4229088cee68e1682d0eae19b638a915 \
-            "$RUNNER_TEMP/coscli" | sha256sum --check
-          chmod +x "$RUNNER_TEMP/coscli"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          python3 -m venv "$RUNNER_TEMP/cos-sdk"
+          "$RUNNER_TEMP/cos-sdk/bin/python" -m pip install --disable-pip-version-check \
+            cos-python-sdk-v5==1.9.47
+          echo "$RUNNER_TEMP/cos-sdk/bin" >> "$GITHUB_PATH"
 
       - name: Publish to Tencent Cloud COS
         if: github.repository == 'L1xiaolong/Lumen'

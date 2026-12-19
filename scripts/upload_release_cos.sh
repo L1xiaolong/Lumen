@@ -9,7 +9,7 @@ fi
 
 : "${COS_SECRET_ID:?COS_SECRET_ID is required}"
 : "${COS_SECRET_KEY:?COS_SECRET_KEY is required}"
-command -v coscli >/dev/null || { echo "coscli is required" >&2; exit 1; }
+python3 -c 'import qcloud_cos' || { echo "cos-python-sdk-v5 is required" >&2; exit 1; }
 
 export COS_BUCKET="${COS_BUCKET:-lumen-1328255054}"
 export COS_REGION="${COS_REGION:-ap-guangzhou}"
@@ -28,7 +28,6 @@ trap 'rm -rf -- "$work"' EXIT
 python3 - "$work" "$base" "$tag" "$notes" "$mac_installer" "$windows_installer" "$appcast" <<'PY'
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -75,17 +74,6 @@ release = {
     "assets": assets,
 }
 (work / "release.json").write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-# COSCLI accepts JSON configuration as YAML. Keep credentials out of its arguments.
-config = {"cos": {"base": {
-    "protocol": "https",
-    "secretid": os.environ["COS_SECRET_ID"].strip(),
-    "secretkey": os.environ["COS_SECRET_KEY"].strip(),
-    "sessiontoken": os.environ.get("COS_SESSION_TOKEN", "").strip(),
-    "disableencryption": "true",
-    "disableautofetchbuckettype": "true",
-}, "buckets": [{"name": os.environ["COS_BUCKET"], "alias": "lumen", "region": os.environ["COS_REGION"],
-                 "endpoint": f"cos.{os.environ['COS_REGION']}.myqcloud.com"}]}}
-(work / "cos.yaml").write_text(json.dumps(config), encoding="utf-8")
 PY
 
 promote=false
@@ -123,26 +111,38 @@ PY
 fi
 
 transfer() {
-  local source="$1" key="$2"
-  shift 2
-  case "$source" in
-    /*|cos://*) ;;
-    *) source="$PWD/$source" ;;
-  esac
-  echo "Uploading ${source##*/} to cos://${COS_BUCKET}/${key}"
-  if ! (
-    cd "$work"
-    coscli cp "$source" "cos://lumen/${key}" \
-      "$@" --err-retry-num 2 --disable-log -c "$work/cos.yaml"
-  ); then
-    for report in "$work"/coscli_output/*/error.report; do
-      if [[ -s "$report" ]]; then
-        tail -n 8 "$report" |
-          sed -E 's/(q-(ak|signature)=)[^&[:space:]]+/\1[redacted]/g' >&2
-      fi
-    done
-    return 1
-  fi
+  local source="$1" key="$2" content_type="${3:-}"
+  echo "Transferring ${source##*/} to cos://${COS_BUCKET}/${key}"
+  python3 - "$source" "$key" "$content_type" <<'PY'
+import os
+import sys
+
+from qcloud_cos import CosConfig, CosS3Client
+from qcloud_cos.cos_exception import CosClientError, CosServiceError
+
+source, key, content_type = sys.argv[1:]
+bucket = os.environ["COS_BUCKET"]
+region = os.environ["COS_REGION"]
+config = CosConfig(
+    Region=region, Scheme="https", Timeout=60, AutoSwitchDomainOnRetry=True,
+    SecretId=os.environ["COS_SECRET_ID"].strip(),
+    SecretKey=os.environ["COS_SECRET_KEY"].strip(),
+    Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
+)
+client = CosS3Client(config, retry=2)
+try:
+    if content_type:
+        client.upload_file(Bucket=bucket, Key=key, LocalFilePath=source,
+                           PartSize=64, MAXThread=6, EnableMD5=True,
+                           ContentType=content_type, CacheControl="no-cache")
+    else:
+        client.copy_object(Bucket=bucket, Key=key,
+                           CopySource={"Bucket": bucket, "Region": region, "Key": source})
+except CosServiceError as error:
+    sys.exit(f"COS HTTP {error.get_status_code()}: {error.get_error_code()} ({error.get_request_id()})")
+except CosClientError:
+    sys.exit(f"COS client failed while transferring {key} after retrying the request")
+PY
 }
 
 verify_public_size() {
@@ -158,9 +158,7 @@ verify_public_size() {
 
 upload() {
   local source="$1" key="$2" content_type="$3"
-  # Use a single upload for current installers and reserve multipart for larger files.
-  transfer "$source" "$key" --part-size 64 --thread-num 6 \
-    --meta "Content-Type:${content_type}#Cache-Control:no-cache"
+  transfer "$source" "$key" "$content_type"
   verify_public_size "$key" "$(wc -c < "$source" | tr -d '[:space:]')"
   if [[ "$key" == */release.json ]]; then
     curl --silent --show-error --fail --retry 3 --max-time 30 \
@@ -193,9 +191,9 @@ fi
 upload "$work/release.json" "releases/$tag/release.json" 'application/json; charset=utf-8'
 
 if [[ "$promote" == true ]]; then
-  transfer "cos://lumen/releases/$tag/${mac_installer##*/}" latest/Lumen-latest-arm64.dmg --part-size 64
+  transfer "releases/$tag/${mac_installer##*/}" latest/Lumen-latest-arm64.dmg
   verify_public_size latest/Lumen-latest-arm64.dmg "$mac_size"
-  transfer "cos://lumen/releases/$tag/${windows_installer##*/}" latest/Lumen-Setup-latest.exe --part-size 64
+  transfer "releases/$tag/${windows_installer##*/}" latest/Lumen-Setup-latest.exe
   verify_public_size latest/Lumen-Setup-latest.exe "$windows_size"
   upload "$work/release.json" latest/release.json 'application/json; charset=utf-8'
   echo "Published $tag as the latest stable COS release."
