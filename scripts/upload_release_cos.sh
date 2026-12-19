@@ -130,10 +130,18 @@ config = CosConfig(
     Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
 )
 client = CosS3Client(config, retry=2)
+
+
+def log_upload_progress(consumed, total):
+    if total and (consumed == total or consumed % (4 * 1024 * 1024) == 0):
+        print(f"Uploaded {consumed}/{total} bytes for {key}", flush=True)
+
+
 try:
     if content_type:
         client.upload_file(Bucket=bucket, Key=key, LocalFilePath=source,
-                           PartSize=64, MAXThread=6, EnableMD5=True,
+                           PartSize=1, MAXThread=4, EnableMD5=True,
+                           progress_callback=log_upload_progress,
                            ContentType=content_type, CacheControl="no-cache")
     else:
         client.copy_object(Bucket=bucket, Key=key,
