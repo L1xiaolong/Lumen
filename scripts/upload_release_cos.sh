@@ -118,7 +118,9 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.request import Request, urlopen
 
+import crcmod
 from qcloud_cos import CosConfig, CosS3Client
 from qcloud_cos.cos_exception import CosClientError, CosServiceError
 
@@ -126,13 +128,30 @@ source, key, content_type = sys.argv[1:]
 bucket = os.environ["COS_BUCKET"]
 region = os.environ["COS_REGION"]
 config = CosConfig(
-    Region=region, Scheme="https", Timeout=60,
-    Domain=f"{bucket}.cos.{region}.tencentcos.cn",
+    Region=region, Scheme="https", Timeout=60, AutoSwitchDomainOnRetry=True,
     SecretId=os.environ["COS_SECRET_ID"].strip(),
     SecretKey=os.environ["COS_SECRET_KEY"].strip(),
     Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
 )
 client = CosS3Client(config, retry=2)
+
+
+def has_matching_object(path, size):
+    url = f"https://{bucket}.cos.{region}.myqcloud.com/{key}"
+    request = Request(url, method="HEAD", headers={"Cache-Control": "no-cache"})
+    try:
+        with urlopen(request, timeout=15) as response:
+            headers = response.headers
+    except OSError:
+        return False
+    crc_header = headers.get("x-cos-hash-crc64ecma")
+    if not crc_header or headers.get("Content-Length") != str(size):
+        return False
+    crc = crcmod.Crc(0x142F0E1EBA9EA3693, initCrc=0, xorOut=0xFFFFFFFFFFFFFFFF, rev=True)
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            crc.update(chunk)
+    return str(crc.crcValue) == crc_header
 
 
 def upload_multipart(path, size, headers):
@@ -173,6 +192,9 @@ try:
     if content_type:
         path = Path(source)
         size = path.stat().st_size
+        if has_matching_object(path, size):
+            print(f"Reusing {key} after matching size and CRC64", flush=True)
+            sys.exit(0)
         headers = {"ContentType": content_type, "CacheControl": "no-cache"}
         if size > 1024 * 1024:
             upload_multipart(path, size, headers)
