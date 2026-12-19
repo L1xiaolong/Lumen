@@ -27,6 +27,10 @@ on:
         options:
           - ubuntu-latest
           - macos-15
+      github_only:
+        description: Publish the verified installers on GitHub while COS is unavailable
+        type: boolean
+        default: false
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -392,7 +396,7 @@ jobs:
           fi
 
       - name: Install Tencent Cloud COS SDK
-        if: github.repository == 'L1xiaolong/Lumen'
+        if: github.repository == 'L1xiaolong/Lumen' && !inputs.github_only
         run: |
           python3 -m venv "$RUNNER_TEMP/cos-sdk"
           "$RUNNER_TEMP/cos-sdk/bin/python" -m pip install --disable-pip-version-check \
@@ -400,7 +404,7 @@ jobs:
           echo "$RUNNER_TEMP/cos-sdk/bin" >> "$GITHUB_PATH"
 
       - name: Publish to Tencent Cloud COS
-        if: github.repository == 'L1xiaolong/Lumen'
+        if: github.repository == 'L1xiaolong/Lumen' && !inputs.github_only
         timeout-minutes: 12
         env:
           COS_SECRET_ID: ${{ secrets.COS_SECRET_ID }}
@@ -417,10 +421,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          GITHUB_ONLY: ${{ inputs.github_only || false }}
         run: |
           assets=("release-assets/Lumen-$RELEASE_TAG-macos-arm64.dmg"
                   "release-assets/Lumen-$RELEASE_TAG-windows-x64-setup.exe")
-          if [[ -f release-assets/lumen-appcast.xml ]]; then
+          if [[ "$GITHUB_ONLY" != true && -f release-assets/lumen-appcast.xml ]]; then
             assets+=(release-assets/lumen-appcast.xml)
           fi
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
