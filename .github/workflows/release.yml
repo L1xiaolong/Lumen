@@ -13,10 +13,10 @@ on:
       macos_runner:
         description: macOS arm64 runner image
         type: choice
-        default: macos-26
+        default: macos-15
         options:
-          - macos-26
           - macos-15
+          - macos-26
       artifacts_run_id:
         description: Reuse the installers from a completed Release run after a publishing-only fix
         type: string
@@ -103,7 +103,7 @@ jobs:
     if: inputs.artifacts_run_id == ''
     uses: ./.github/workflows/build.yml
     with:
-      macos_runner: ${{ inputs.macos_runner || 'macos-26' }}
+      macos_runner: ${{ inputs.macos_runner || 'macos-15' }}
 
   package:
     name: Package (${{ matrix.name }})
@@ -115,7 +115,7 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            os: ${{ inputs.macos_runner || 'macos-26' }}
+            os: ${{ inputs.macos_runner || 'macos-15' }}
             asset_suffix: macos-arm64
           - name: Windows x64
             os: windows-latest
