@@ -14,7 +14,6 @@
 namespace mvpview {
 
 class BrowseController;
-class IImageDecoder;
 class ImageLoader;
 
 // Owns the embedded 1-4 file-manager workspace. Each pane keeps an independent
@@ -39,7 +38,7 @@ class BrowseWorkspaceController final : public QObject {
     Q_PROPERTY(int thumbnailRevision READ thumbnailRevision NOTIFY thumbnailRevisionChanged)
 
   public:
-    BrowseWorkspaceController(std::shared_ptr<const IImageDecoder> decoder,
+    BrowseWorkspaceController(ImageLoader* loader,
                               const QString& initialDirectory = {},
                               bool deferInitialDirectory = false, QObject* parent = nullptr);
 

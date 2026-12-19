@@ -22,6 +22,8 @@
 !define APP_EXE "Lumen.exe"
 ; Stable upgrade identity: reuse the existing installation and uninstall entry.
 !define APP_REGISTRY_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MVPImageViewer"
+!define IMAGE_PROG_ID "Lumen.ImageFile"
+!define IMAGE_CAPABILITIES "Software\MvpView\Lumen\Capabilities"
 
 Name "${APP_NAME}"
 OutFile "${OUTPUT_FILE}"
@@ -61,6 +63,7 @@ Var updateStage
 Var updateBackup
 Var updateUnsafeTree
 Var skipDesktopShortcut
+Var skipImageAssociations
 
 LangString InstallOptionsTitle ${LANG_ENGLISH} "Installation Options"
 LangString InstallOptionsTitle ${LANG_SIMPCHINESE} "安装选项"
@@ -68,6 +71,8 @@ LangString InstallOptionsSubtitle ${LANG_ENGLISH} "Choose your preferences befor
 LangString InstallOptionsSubtitle ${LANG_SIMPCHINESE} "请在安装 ${APP_NAME} 前选择所需选项。"
 LangString SkipDesktopShortcut ${LANG_ENGLISH} "Do not create a desktop shortcut"
 LangString SkipDesktopShortcut ${LANG_SIMPCHINESE} "不创建桌面快捷方式"
+LangString SkipImageAssociations ${LANG_ENGLISH} "Do not add Lumen to Open with for images"
+LangString SkipImageAssociations ${LANG_SIMPCHINESE} "不将 Lumen 添加到图片的打开方式"
 
 LangString UpdateRestartFailed ${LANG_ENGLISH} "Lumen could not complete the update. Try opening Lumen from the Start menu."
 LangString UpdateRestartFailed ${LANG_SIMPCHINESE} "Lumen 无法完成更新。请尝试从开始菜单打开 Lumen。"
@@ -76,6 +81,10 @@ LangString UpdateRestoreFailed ${LANG_SIMPCHINESE} "Lumen 无法还原到原安�
 
 Function .onInit
   StrCpy $skipDesktopShortcut ${BST_UNCHECKED}
+  ReadRegDWORD $skipImageAssociations HKCU "${APP_REGISTRY_KEY}" "SkipImageAssociations"
+  StrCmp $skipImageAssociations ${BST_CHECKED} +2
+    StrCpy $skipImageAssociations ${BST_UNCHECKED}
+  ClearErrors
   ${GetParameters} $0
   ${GetOptions} "$0" "/UPDATEPID=" $updatePid
   IfErrors normal_start
@@ -105,12 +114,97 @@ Function ShowInstallOptions
   Pop $0
   ${NSD_SetState} $0 $skipDesktopShortcut
   ${NSD_OnClick} $0 RememberDesktopShortcutOption
+  ${NSD_CreateCheckbox} 0 16u 100% 12u "$(SkipImageAssociations)"
+  Pop $0
+  ${NSD_SetState} $0 $skipImageAssociations
+  ${NSD_OnClick} $0 RememberImageAssociationsOption
   nsDialogs::Show
 FunctionEnd
 
 Function RememberDesktopShortcutOption
   Pop $0
   ${NSD_GetState} $0 $skipDesktopShortcut
+FunctionEnd
+
+Function RememberImageAssociationsOption
+  Pop $0
+  ${NSD_GetState} $0 $skipImageAssociations
+FunctionEnd
+
+!macro ImageExtensions ACTION
+  !insertmacro ${ACTION} ".jpg"
+  !insertmacro ${ACTION} ".jpeg"
+  !insertmacro ${ACTION} ".png"
+  !insertmacro ${ACTION} ".apng"
+  !insertmacro ${ACTION} ".gif"
+  !insertmacro ${ACTION} ".bmp"
+  !insertmacro ${ACTION} ".dib"
+  !insertmacro ${ACTION} ".tiff"
+  !insertmacro ${ACTION} ".tif"
+  !insertmacro ${ACTION} ".mpo"
+  !insertmacro ${ACTION} ".jxl"
+  !insertmacro ${ACTION} ".exr"
+  !insertmacro ${ACTION} ".rkraw"
+  !insertmacro ${ACTION} ".dng"
+  !insertmacro ${ACTION} ".cr2"
+  !insertmacro ${ACTION} ".cr3"
+  !insertmacro ${ACTION} ".crw"
+  !insertmacro ${ACTION} ".nef"
+  !insertmacro ${ACTION} ".nrw"
+  !insertmacro ${ACTION} ".arw"
+  !insertmacro ${ACTION} ".sr2"
+  !insertmacro ${ACTION} ".srf"
+  !insertmacro ${ACTION} ".raf"
+  !insertmacro ${ACTION} ".rw2"
+  !insertmacro ${ACTION} ".orf"
+  !insertmacro ${ACTION} ".pef"
+  !insertmacro ${ACTION} ".srw"
+  !insertmacro ${ACTION} ".x3f"
+  !insertmacro ${ACTION} ".rwl"
+!macroend
+
+!macro RegisterExtension EXT
+  WriteRegStr HKCU "Software\Classes\${EXT}\OpenWithProgids" "${IMAGE_PROG_ID}" ""
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE}\SupportedTypes" "${EXT}" ""
+  WriteRegStr HKCU "${IMAGE_CAPABILITIES}\FileAssociations" "${EXT}" "${IMAGE_PROG_ID}"
+!macroend
+
+!macro UnregisterExtension EXT
+  DeleteRegValue HKCU "Software\Classes\${EXT}\OpenWithProgids" "${IMAGE_PROG_ID}"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}\OpenWithProgids"
+  DeleteRegKey /ifempty HKCU "Software\Classes\${EXT}"
+!macroend
+
+!macro UnregisterImages
+  !insertmacro ImageExtensions UnregisterExtension
+  DeleteRegValue HKCU "Software\RegisteredApplications" "${APP_NAME}"
+  DeleteRegKey HKCU "${IMAGE_CAPABILITIES}"
+  DeleteRegKey /ifempty HKCU "Software\MvpView\Lumen"
+  DeleteRegKey HKCU "Software\Classes\${IMAGE_PROG_ID}"
+  DeleteRegKey HKCU "Software\Classes\Applications\${APP_EXE}"
+!macroend
+
+!macro NotifyAssociationsChanged
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+!macroend
+
+Function UpdateImageAssociations
+  StrCmp $skipImageAssociations ${BST_CHECKED} remove_associations
+  WriteRegStr HKCU "Software\Classes\${IMAGE_PROG_ID}" "" "Lumen Image"
+  WriteRegStr HKCU "Software\Classes\${IMAGE_PROG_ID}\DefaultIcon" "" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegStr HKCU "Software\Classes\${IMAGE_PROG_ID}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" --viewer "%1"'
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE}" "FriendlyAppName" "${APP_NAME}"
+  WriteRegStr HKCU "Software\Classes\Applications\${APP_EXE}\shell\open\command" "" '"$INSTDIR\${APP_EXE}" --viewer "%1"'
+  WriteRegStr HKCU "${IMAGE_CAPABILITIES}" "ApplicationName" "${APP_NAME}"
+  WriteRegStr HKCU "${IMAGE_CAPABILITIES}" "ApplicationDescription" "Full-screen image viewer"
+  WriteRegStr HKCU "${IMAGE_CAPABILITIES}" "ApplicationIcon" '"$INSTDIR\${APP_EXE}",0'
+  WriteRegStr HKCU "Software\RegisteredApplications" "${APP_NAME}" "${IMAGE_CAPABILITIES}"
+  !insertmacro ImageExtensions RegisterExtension
+  Goto done
+remove_associations:
+  !insertmacro UnregisterImages
+done:
+  !insertmacro NotifyAssociationsChanged
 FunctionEnd
 
 Function ExtractApplication
@@ -199,6 +293,7 @@ stage_update:
   IfErrors restore_backup
 
   SetOutPath "$INSTDIR"
+  Call UpdateImageAssociations
   Exec '"$INSTDIR\${APP_EXE}"'
   IfErrors restore_after_launch_failure
   WriteRegStr HKCU "${APP_REGISTRY_KEY}" "DisplayVersion" "${APP_VERSION}"
@@ -269,10 +364,14 @@ normal_install:
   WriteRegStr HKCU "${APP_REGISTRY_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${APP_REGISTRY_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${APP_REGISTRY_KEY}" "NoRepair" 1
+  WriteRegDWORD HKCU "${APP_REGISTRY_KEY}" "SkipImageAssociations" $skipImageAssociations
+  Call UpdateImageAssociations
 install_done:
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro UnregisterImages
+  !insertmacro NotifyAssociationsChanged
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\Lumen\Lumen.lnk"
   Delete "$SMPROGRAMS\Lumen\Uninstall Lumen.lnk"

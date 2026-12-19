@@ -374,9 +374,34 @@ Popup {
                         onToggled: if (root.settingsController) root.settingsController.restoreLastDirectory = checked
                     }
                 }
+                SettingsRow {
+                    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
+                    title: qsTr("Keep Lumen running after closing the standalone viewer")
+                    description: qsTr("Reopen images faster from your file manager. Quit Lumen to end the background session.")
+                    controlWidth: 40
+                    SettingsToggle {
+                        objectName: "settingsKeepViewerRunning"
+                        text: qsTr("Keep Lumen running after closing the standalone viewer")
+                        checked: root.settingsController ? root.settingsController.keepViewerRunning : false
+                        onToggled: if (root.settingsController) root.settingsController.keepViewerRunning = checked
+                    }
+                }
             }
             SettingsHeading { text: qsTr("File operations") }
             SettingGroup {
+                SettingsRow {
+                    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
+                    title: qsTr("Default image viewer")
+                    description: Qt.platform.os === "osx"
+                        ? qsTr("In Finder, choose Get Info for an image, select Lumen under Open with, then click Change All.")
+                        : qsTr("Choose which image types open with Lumen in Windows Settings.")
+                    SettingsButton {
+                        visible: Qt.platform.os === "windows"
+                        text: qsTr("Default apps")
+                        onClicked: Qt.openUrlExternally("ms-settings:defaultapps")
+                    }
+                    controlWidth: Qt.platform.os === "windows" ? 160 : 0
+                }
                 SettingsRow {
                     title: qsTr("Ask before moving files to the Trash")
                     controlWidth: 40

@@ -1,0 +1,381 @@
+#include "qml/standalone_viewer.h"
+
+#include "diagnostics/diagnostics.h"
+#include "io/supported_image_formats.h"
+#include "platform/platform_services.h"
+#include "qml/app_settings.h"
+#include "qml/browse_controller.h"
+#include "qml/launch_intent.h"
+
+#include <QCursor>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQuickWindow>
+#include <QScreen>
+
+#include <algorithm>
+
+namespace mvpview {
+namespace {
+
+constexpr QLatin1StringView viewerWindowResource("qrc:/MvpViewQml/ViewerWindow.qml");
+
+void viewerStartupEvent(const QString& event) {
+    const auto timing = diagnostics::startupContext();
+    diagnostics::event(diagnostics::Level::Info, diagnostics::startup(), event, timing, false);
+    if (qEnvironmentVariableIsSet("LUMEN_STARTUP_TRACE"))
+        qInfo().noquote() << event << timing.value(QStringLiteral("elapsedMs")).toInt() << "ms";
+}
+
+bool sameLocalPath(const QString& left, const QString& right) {
+    if (left.isEmpty() || right.isEmpty()) return false;
+    const QString cleanLeft = QDir::cleanPath(left);
+    const QString cleanRight = QDir::cleanPath(right);
+#ifdef Q_OS_MACOS
+    return cleanLeft.normalized(QString::NormalizationForm_C) ==
+           cleanRight.normalized(QString::NormalizationForm_C);
+#elif defined(Q_OS_WIN)
+    return cleanLeft.compare(cleanRight, Qt::CaseInsensitive) == 0;
+#else
+    return cleanLeft == cleanRight;
+#endif
+}
+
+} // namespace
+
+StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* loader,
+                                   AppSettings& settings)
+    : engine_(engine), loader_(loader), settings_(settings), controller_(loader), properties_(loader),
+      rawParameters_(loader), clipboard_(loader) {
+    siblingRefreshTimer_.setSingleShot(true);
+    connect(&siblingRefreshTimer_, &QTimer::timeout, this, &StandaloneViewer::scanSiblings);
+    connect(&siblingWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& dir) {
+        if (sameLocalPath(dir, scannedDirectory_)) scheduleSiblingScan();
+    });
+    BrowseController::addGlobalHistoryObserver(this, [this] { emit undoStateChanged(); });
+    connect(&settings, &AppSettings::languageChanged,
+            &properties_, &ImagePropertiesController::retranslate);
+    connect(&settings, &AppSettings::colorDisplayChanged, &controller_, &FullScreenController::reload);
+    connect(&controller_, &FullScreenController::closeRequested, this, &StandaloneViewer::close,
+            Qt::QueuedConnection);
+    connect(&controller_, &FullScreenController::filesystemChanged, this,
+            &StandaloneViewer::scheduleSiblingScan);
+    connect(&controller_, &FullScreenController::stateChanged, this, [this] {
+        if (!firstPreviewReady_ && !controller_.loading() && controller_.imageSize().isValid() &&
+            controller_.errorText().isEmpty()) {
+            firstPreviewReady_ = true;
+            viewerStartupEvent(QStringLiteral("viewer.preview_ready"));
+        }
+        if (initialImagePending_) {
+            if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty())
+                startSiblingDiscovery();
+        } else {
+            updateSiblingWatch();
+        }
+    });
+    connect(&scanner_, &DirectoryScanner::scanFinished, this,
+            [this](const QString& directory, const QVector<ImageFileRecord>& files, quint64 generation) {
+        if (!includeSiblings_ || generation != scanGeneration_ || controller_.currentPath().isEmpty() ||
+            !sameLocalPath(directory, scannedDirectory_)) {
+            return;
+        }
+        QStringList paths;
+        paths.reserve(files.size());
+        for (const auto& file : files) paths.append(file.path);
+        controller_.replacePathsKeepingCurrent(std::move(paths));
+    });
+}
+
+StandaloneViewer::~StandaloneViewer() = default;
+
+bool StandaloneViewer::isActive() const {
+    return window_ && window_->isVisible();
+}
+
+bool StandaloneViewer::canUndoOperation() const {
+    return BrowseController::canUndoGlobal();
+}
+
+bool StandaloneViewer::canRedoOperation() const {
+    return BrowseController::canRedoGlobal();
+}
+
+void StandaloneViewer::setPresentationActive(bool active) {
+    presentation_.setActive(active);
+}
+
+void StandaloneViewer::preloadWindow() {
+    if (!window_ && !windowComponent_) {
+        windowComponent_ = std::make_unique<QQmlComponent>(
+            &engine_, QUrl(QString(viewerWindowResource)), QQmlComponent::Asynchronous);
+    }
+}
+
+bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile) {
+    if (paths.isEmpty()) return false;
+    const bool createWindow = !window_;
+    const bool openingWindow = !isActive();
+    if (createWindow && !firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.open"));
+    else if (!createWindow) QMetaObject::invokeMethod(window_.get(), "prepareForImages");
+
+    initialImagePending_ = true;
+    sessionImageDrawn_ = false;
+    siblingRefreshTimer_.stop();
+    scanner_.cancel();
+    scanGeneration_ = 0;
+    scannedDirectory_.clear();
+    const bool includeSiblings = paths.size() == 1;
+    if (includeSiblings_ != includeSiblings) {
+        includeSiblings_ = includeSiblings;
+        emit includeSiblingsChanged();
+    }
+    bool needsInitialSurfaceColor = false;
+#ifdef Q_OS_MACOS
+    auto* targetScreen = QGuiApplication::screenAt(QCursor::pos());
+    if (!targetScreen) targetScreen = QGuiApplication::primaryScreen();
+    needsInitialSurfaceColor = createWindow && settings_.displayColorSpace() == QStringLiteral("auto") &&
+        QGuiApplication::allWindows().isEmpty() &&
+        (!targetScreen || targetScreen != resolvedSurfaceScreen_.data());
+#endif
+    const auto startImage = [&] {
+        controller_.open(paths, 0, openingWindow ? firstFile : QFileInfo{});
+        if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.image_requested"));
+    };
+    if (!needsInitialSurfaceColor) startImage();
+
+    if (!window_) {
+        if (!windowComponent_ || !windowComponent_->isReady())
+            windowComponent_ = std::make_unique<QQmlComponent>(&engine_, QUrl(QString(viewerWindowResource)));
+        auto* object = windowComponent_->createWithInitialProperties({
+            {QStringLiteral("host"), QVariant::fromValue(this)},
+            {QStringLiteral("viewerController"), QVariant::fromValue(&controller_)},
+            {QStringLiteral("viewerProperties"), QVariant::fromValue(&properties_)},
+            {QStringLiteral("viewerRawParameters"), QVariant::fromValue(&rawParameters_)},
+            {QStringLiteral("viewerClipboard"), QVariant::fromValue(&clipboard_)},
+        });
+        window_.reset(qobject_cast<QQuickWindow*>(object));
+        if (!window_) {
+            delete object;
+            controller_.closeSession();
+            qWarning().noquote() << windowComponent_->errorString();
+            windowComponent_.reset();
+            return false;
+        }
+        connect(window_.get(), &QWindow::visibleChanged, this, [this](bool visible) {
+            presentation_.setActive(visible);
+            emit activeChanged();
+            if (visible) return;
+            initialImagePending_ = false;
+            siblingRefreshTimer_.stop();
+            if (!siblingWatcher_.directories().isEmpty())
+                siblingWatcher_.removePaths(siblingWatcher_.directories());
+            scanner_.cancel();
+            scanGeneration_ = 0;
+            scannedDirectory_.clear();
+            controller_.closeSession();
+            emit closed();
+        });
+        emit windowPreparing(window_.get());
+        if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.qml_ready"));
+    }
+
+    if (!window_->isVisible()) {
+#ifdef Q_OS_MACOS
+        if (targetScreen) window_->setScreen(targetScreen);
+#else
+        if (auto* screen = QGuiApplication::screenAt(QCursor::pos())) window_->setScreen(screen);
+#endif
+        presentation_.prepare(window_.get());
+        if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.surface_created"));
+    }
+    if (needsInitialSurfaceColor) {
+        // Cocoa reports the display profile through the native window. Resolve it before
+        // decoding so a first activation on a P3 screen does not invalidate an sRGB preview.
+        settings_.setSurfaceColorSpace(window_->format().colorSpace());
+#ifdef Q_OS_MACOS
+        resolvedSurfaceScreen_ = window_->screen();
+#endif
+        startImage();
+    }
+#ifdef Q_OS_MACOS
+    // AppKit calculates the zoomed rectangle from the current system bar policy.
+    presentation_.setActive(true);
+    window_->showMaximized();
+#else
+    window_->showFullScreen();
+    presentation_.setActive(true);
+#endif
+    window_->raise();
+    window_->requestActivate();
+    if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.window_shown"));
+    return true;
+}
+
+void StandaloneViewer::reportImageDrawn() {
+    if (!firstImageDrawn_) {
+        firstImageDrawn_ = true;
+        viewerStartupEvent(QStringLiteral("viewer.first_image_drawn"));
+        emit firstImageDrawn();
+    }
+    if (!sessionImageDrawn_) {
+        sessionImageDrawn_ = true;
+        emit sessionImageDrawn();
+    }
+    startSiblingDiscovery();
+}
+
+void StandaloneViewer::startSiblingDiscovery() {
+    if (!initialImagePending_) return;
+    initialImagePending_ = false;
+    // Start directory work on the next turn, after the canvas has submitted its first draw.
+    siblingRefreshTimer_.start(0);
+}
+
+void StandaloneViewer::extendSystemSelection(QStringList& selection, const QStringList& additionalPaths) {
+    const auto originalCount = selection.size();
+    for (const auto& path : additionalPaths) {
+        const auto duplicate = std::any_of(selection.cbegin(), selection.cend(),
+            [&path](const QString& current) { return sameLocalPath(path, current); });
+        if (!duplicate) selection.append(path);
+    }
+    if (selection.size() == originalCount) return;
+    if (includeSiblings_) {
+        includeSiblings_ = false;
+        siblingRefreshTimer_.stop();
+        scanner_.cancel();
+        scanGeneration_ = 0;
+        emit includeSiblingsChanged();
+        updateSiblingWatch();
+    }
+    controller_.replacePathsKeepingCurrent(selection);
+}
+
+void StandaloneViewer::updateSiblingWatch() {
+    const QString current = controller_.currentPath();
+    const QString target = includeSiblings_ && window_ && window_->isVisible() && !current.isEmpty()
+        ? QFileInfo(current).absolutePath()
+        : QString{};
+    const QStringList watched = siblingWatcher_.directories();
+    if (target.isEmpty()) {
+        if (!watched.isEmpty()) siblingWatcher_.removePaths(watched);
+        return;
+    }
+    if (watched.size() == 1 && sameLocalPath(watched.constFirst(), target)) return;
+    if (!watched.isEmpty()) siblingWatcher_.removePaths(watched);
+    if (!PlatformServices::isRemoteNetworkPath(target) && QFileInfo(target).isDir())
+        siblingWatcher_.addPath(target);
+}
+
+void StandaloneViewer::scheduleSiblingScan() {
+    if (!includeSiblings_ || !window_ || !window_->isVisible() || controller_.currentPath().isEmpty())
+        return;
+    const QString dir = QFileInfo(controller_.currentPath()).absolutePath();
+    if (PlatformServices::isRemoteNetworkPath(dir)) return;
+    siblingRefreshTimer_.start(150);
+}
+
+void StandaloneViewer::scanSiblings() {
+    if (!isActive() || initialImagePending_) return;
+    updateSiblingWatch();
+    if (!includeSiblings_ || controller_.currentPath().isEmpty()) return;
+    const QString directory = QFileInfo(controller_.currentPath()).absolutePath();
+    if (directory.isEmpty() || PlatformServices::isRemoteNetworkPath(directory)) return;
+    scannedDirectory_ = directory;
+    scanGeneration_ = scanner_.scanAsync(directory, DirectoryScanner::Contents::ImagesOnly);
+}
+
+bool StandaloneViewer::isRelevantPath(const QString& path) const {
+    if (path.isEmpty() || controller_.currentPath().isEmpty()) return false;
+    const QString currentDir = QFileInfo(controller_.currentPath()).absolutePath();
+    if (sameLocalPath(QFileInfo(path).absolutePath(), currentDir)) return true;
+    for (const auto& entry : controller_.paths()) {
+        if (sameLocalPath(entry, path)) return true;
+    }
+    return false;
+}
+
+void StandaloneViewer::reloadIfCurrent(const QString& path) {
+    if (sameLocalPath(controller_.currentPath(), path)) controller_.reload();
+}
+
+void StandaloneViewer::close() {
+    if (!window_) return;
+    if (settings_.keepViewerRunning()) window_->hide();
+    else window_->close();
+}
+
+void StandaloneViewer::releaseForStandby() {
+    if (!window_ || window_->isVisible()) return;
+    properties_.clear();
+    rawParameters_.clear();
+    // Releasing the hidden window drops its Metal swapchain, scene graph, and
+    // IOSurface drawables in standby. Keeping the compiled QQmlComponent avoids
+    // reparsing QML and avoids macOS CAMetalLayer nextDrawable stalls on re-show.
+    window_.reset();
+}
+
+void StandaloneViewer::applyFileMove(const QString& source, const QString& destination) {
+    const bool relevant = isRelevantPath(source) || isRelevantPath(destination);
+    if (!relevant) return;
+    controller_.applyFileMove(source, destination);
+    scheduleSiblingScan();
+}
+
+void StandaloneViewer::applyFileUndo(const QString& previousPath, const QString& restoredPath) {
+    const bool relevant = isRelevantPath(previousPath) || isRelevantPath(restoredPath);
+    if (!relevant) return;
+    controller_.applyFileUndo(previousPath, restoredPath);
+    scheduleSiblingScan();
+}
+
+void StandaloneViewer::undoOperation() { applyHistory(false); }
+void StandaloneViewer::redoOperation() { applyHistory(true); }
+
+void StandaloneViewer::applyHistory(bool redo) {
+    const QPointer<StandaloneViewer> self(this);
+    BrowseController::applyGlobalHistory(redo, loader_, this,
+        [self](const BrowseController::GlobalHistoryResult& result) {
+            if (!self) return;
+            if (result.imageEdit) {
+                for (const auto& path : result.editedPaths) self->reloadIfCurrent(path);
+            } else {
+                bool relevant = false;
+                for (const auto& pair : result.pathChanges) {
+                    if (!self->isRelevantPath(pair.first) && !self->isRelevantPath(pair.second)) continue;
+                    relevant = true;
+                    self->controller_.applyFileUndo(pair.first, pair.second);
+                }
+                if (relevant) self->scheduleSiblingScan();
+            }
+            emit self->undoOperationFinished(result.message, result.failed);
+        });
+}
+
+void StandaloneViewer::openFiles(const QList<QUrl>& urls) {
+    QStringList inputs{QStringLiteral("--viewer")};
+    for (const auto& url : urls)
+        if (url.isLocalFile()) inputs.append(url.toLocalFile());
+    const auto intent = launchIntent(inputs);
+    if (intent.valid) open(intent.paths, intent.firstFile);
+}
+
+QStringList StandaloneViewer::imageFilters() const {
+    QStringList patterns;
+    for (const auto& suffix : supportedImageSuffixes()) patterns.append(QStringLiteral("*.") + suffix);
+    return {tr("Images (%1)").arg(patterns.join(QLatin1Char(' '))), tr("All files (*)")};
+}
+
+void StandaloneViewer::openInWorkspace() {
+    const QString path = controller_.currentPath();
+    if (!path.isEmpty()) emit workspaceRequested(path);
+}
+
+void StandaloneViewer::openCompare() {
+    const auto paths = controller_.paths();
+    if (!includeSiblings_ && paths.size() >= 2 && paths.size() <= 4) emit compareRequested(paths);
+}
+
+} // namespace mvpview

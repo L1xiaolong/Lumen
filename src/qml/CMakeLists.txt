@@ -3,6 +3,12 @@ qt_policy(SET QTP0004 NEW)
 
 qt_add_executable(LumenQml
     main.cpp
+    launch_intent.cpp
+    launch_intent.h
+    standalone_viewer.cpp
+    standalone_viewer.h
+    image_clipboard.cpp
+    image_clipboard.h
     window_chrome_controller.h
     window_chrome_controller.cpp
     app_settings.h
@@ -34,7 +40,8 @@ qt_add_executable(LumenQml
     raw_parameters_controller.cpp
 )
 if(WIN32)
-    target_link_libraries(LumenQml PRIVATE comctl32)
+    target_sources(LumenQml PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h)
+    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32)
 endif()
 
 qt_add_qml_module(LumenQml
@@ -43,6 +50,8 @@ qt_add_qml_module(LumenQml
     SOURCES file_shortcuts.h window_trash_shortcut.h
     QML_FILES
         Main.qml
+        ViewerWindow.qml
+        StandaloneViewerControls.qml
         Mvp/Theme.qml
         Mvp/ShortcutContext.qml
         Mvp/SettingsButton.qml
@@ -242,7 +251,8 @@ mvpview_enable_warnings(LumenQml)
 if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
     find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
     target_sources(LumenQml PRIVATE fullscreen_menu_test.cpp fullscreen_menu_test.h
-        workspace_file_test.cpp workspace_file_test.h)
+        workspace_file_test.cpp workspace_file_test.h
+        standalone_viewer_test.cpp standalone_viewer_test.h)
     target_link_libraries(LumenQml PRIVATE Qt6::Test OpenEXR::OpenEXR)
     if(APPLE)
         target_link_libraries(LumenQml PRIVATE "-framework CoreGraphics")
@@ -264,6 +274,12 @@ if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
             ENVIRONMENT "LUMEN_FULLSCREEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-fullscreen-${mode};LUMEN_FULLSCREEN_TEST_MODE=${mode}"
             RUN_SERIAL TRUE TIMEOUT 60)
     endforeach()
+    foreach(mode IN ITEMS cli file-open hot-open standby)
+        add_test(NAME standalone_viewer_${mode} COMMAND LumenQml)
+        set_tests_properties(standalone_viewer_${mode} PROPERTIES
+            ENVIRONMENT "LUMEN_VIEWER_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-viewer-${mode};LUMEN_VIEWER_TEST_MODE=${mode}"
+            RUN_SERIAL TRUE TIMEOUT 30)
+    endforeach()
 endif()
 
 # The QML executable is the sole production application artifact.
@@ -278,6 +294,18 @@ set_target_properties(LumenQml PROPERTIES
 )
 
 if(APPLE)
+    set(LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY "")
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY
+            "\t<key>LSMinimumSystemVersion</key>\n\t<string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>\n")
+    endif()
+    set(LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY "")
+    if(MACOSX_BUNDLE_COPYRIGHT)
+        set(LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY
+            "\t<key>NSHumanReadableCopyright</key>\n\t<string>${MACOSX_BUNDLE_COPYRIGHT}</string>\n")
+    endif()
+    set_target_properties(LumenQml PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in")
     set(MVPVIEW_SPARKLE_FRAMEWORK "" CACHE PATH "Path to Sparkle.framework for in-app macOS updates")
     if(MVPVIEW_SPARKLE_FRAMEWORK)
         enable_language(OBJCXX)

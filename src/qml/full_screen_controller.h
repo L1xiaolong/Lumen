@@ -72,6 +72,8 @@ class FullScreenController final : public QObject {
     [[nodiscard]] bool panoramaEnabled() const { return panoramaEnabled_; }
 
     Q_INVOKABLE void open(const QStringList& paths, int initialIndex);
+    void open(const QStringList& paths, int initialIndex, const QFileInfo& firstFile);
+    void replacePathsKeepingCurrent(QStringList paths);
     Q_INVOKABLE void closeSession();
     Q_INVOKABLE void attachCanvas(QObject* canvas);
     Q_INVOKABLE void attachPanorama(QObject* canvas);
@@ -101,15 +103,16 @@ class FullScreenController final : public QObject {
     void imageExportFinished(const QString& summary, const QStringList& errors);
 
   private:
-    void showIndex(int index);
+    void showIndex(int index, const QFileInfo& firstFile = {});
     void removeIndex(int index);
     void clearSequence();
     void discoverSequence(const ImageFrame& frame);
     void loadFlatFrame(std::optional<int> index);
-    void applyPanoramaProbe(const QString& path, const PanoramaInfo& info);
-    void startFlatPreview(const QString& path, quint64 generation);
+    void applyPanoramaProbe(const QString& path, const PanoramaInfo& info, const QFileInfo& firstFile = {});
+    void startFlatPreview(const QString& path, quint64 generation, const QFileInfo& firstFile = {});
     void cancelImageRequests();
-    void requestPreview(const QString& path, quint64 generation, QSize size, bool quick);
+    void requestPreview(const QString& path, quint64 generation, QSize size, bool quick,
+                        const QFileInfo& firstFile = {});
     void scheduleFullFrame(const QString& path, quint64 generation);
     void updateZoomDetail(const ViewState& state, bool force = false);
     void requestDetailRegion(const QRect& region);

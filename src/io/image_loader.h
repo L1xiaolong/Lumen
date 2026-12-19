@@ -5,6 +5,7 @@
 #include "io/image_decoder.h"
 
 #include <QObject>
+#include <QFileInfo>
 #include <QHash>
 #include <QMutex>
 #include <QReadWriteLock>
@@ -68,6 +69,8 @@ class ImageLoader final : public QObject {
                        int priority = 0);
     LoadHandle request(quint64 requestId, DecodeRequest request, Callback callback,
                        RequestOptions options);
+    LoadHandle requestFirstPreview(quint64 requestId, DecodeRequest request, Callback callback,
+                                   RequestOptions options, const QFileInfo& inspectedFile);
     void prefetchAdjacentImages(const QStringList& paths, int index, const QSize& previewSize);
     void prefetchAdjacentRawFrames(const QString& path, const RawImageParameters& current,
                                    const QSize& previewSize);
@@ -108,6 +111,9 @@ class ImageLoader final : public QObject {
     void invalidatePaths(const QStringList& paths);
     // Releases large preview/full-resolution frames while retaining inexpensive thumbnails.
     void clearTransientCaches();
+    void preserveViewerPreviews(bool enabled) { preserveViewerPreviews_ = enabled; }
+    void setViewerStandby(bool idle);
+    [[nodiscard]] bool viewerStandby() const { return viewerStandby_; }
 
     [[nodiscard]] static QString cacheKey(const DecodeRequest& request,
                                           const QString& decoderIdentity = {});
@@ -167,6 +173,7 @@ class ImageLoader final : public QObject {
     [[nodiscard]] static qsizetype estimatedFullTextureCost(const ImageFrame& preview);
 
     void dispatch();
+    void startQueuedRequests();
     quint64 stripeSchedule_ = 0;
     void scheduleDispatch();
     void reclaimInactiveResources();
@@ -181,6 +188,8 @@ class ImageLoader final : public QObject {
     QTimer dispatchTimer_;
     QTimer dispatchWake_;
     QTimer resourceMaintenanceTimer_;
+    bool preserveViewerPreviews_ = false;
+    bool viewerStandby_ = false;
     std::shared_ptr<std::atomic_bool> retirementPending_ = std::make_shared<std::atomic_bool>(false);
     struct CacheRetirementState {
         std::atomic_int owners{0};

@@ -31,10 +31,12 @@ class DirectoryScanner final : public QObject {
     Q_OBJECT
 
   public:
+    enum class Contents { WorkspaceEntries, ImagesOnly };
+
     explicit DirectoryScanner(QObject* parent = nullptr);
     ~DirectoryScanner() override;
 
-    quint64 scanAsync(const QString& directory);
+    quint64 scanAsync(const QString& directory, Contents contents = Contents::WorkspaceEntries);
     void cancel();
     void setBatchBackpressure(bool enabled) { batchBackpressure_ = enabled; }
     void acknowledgeBatch(quint64 generation);
@@ -52,7 +54,7 @@ class DirectoryScanner final : public QObject {
   private:
     using CancelFlag = std::shared_ptr<std::atomic_bool>;
     [[nodiscard]] static QVector<ImageFileRecord>
-    scanBatched(const QString& directory, const CancelFlag& cancelled,
+    scanBatched(const QString& directory, Contents contents, const CancelFlag& cancelled,
                 const std::function<void(QVector<ImageFileRecord>)>& publishBatch);
 
     quint64 generation_ = 0;

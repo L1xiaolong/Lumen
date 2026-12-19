@@ -125,9 +125,9 @@ QString folderDisplayName(const QString& path) {
 } // namespace
 
 BrowseWorkspaceController::BrowseWorkspaceController(
-    std::shared_ptr<const IImageDecoder> decoder, const QString& initialDirectory,
+    ImageLoader* loader, const QString& initialDirectory,
     bool deferInitialDirectory, QObject* parent)
-    : QObject(parent), loader_(new ImageLoader(std::move(decoder), this)),
+    : QObject(parent), loader_(loader),
       projectWatcher_(new QFileSystemWatcher(this)),
       projectWatchTimer_(new QTimer(this)),
       undoRemoveTimer_(new QTimer(this)) {

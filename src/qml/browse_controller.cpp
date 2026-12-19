@@ -62,6 +62,11 @@
 namespace mvpview {
 namespace {
 // GUI-thread-only history and admission shared by all browser panes and views.
+struct GlobalHistoryObserver {
+    QPointer<QObject> context;
+    std::function<void()> notify;
+};
+QVector<GlobalHistoryObserver> globalHistoryObservers;
 QSet<BrowseController*> transformObservers;
 QStringList imageOperationPaths;
 QStringList activeFileDragPaths;
@@ -136,6 +141,14 @@ QString resizeImage(const QString& path, const QSize& size, const std::optional<
 
 void notifyTransformAvailability() {
     for (auto* browser : std::as_const(transformObservers)) emit browser->selectionChanged();
+    for (auto it = globalHistoryObservers.begin(); it != globalHistoryObservers.end();) {
+        if (!it->context) {
+            it = globalHistoryObservers.erase(it);
+        } else {
+            it->notify();
+            ++it;
+        }
+    }
 }
 
 void recordUndoOperation(UndoKind kind, UndoItems items) {
@@ -334,7 +347,7 @@ std::shared_ptr<const NetworkFolderAccess> defaultNetworkFolderAccess() {
 BrowseController::BrowseController(ImageLoader* sharedLoader,
                                    const QString& initialDirectory, bool startEmpty,
                                    QObject* parent)
-    : QObject(parent), loader_(sharedLoader) {
+    : QObject(parent), loader_(sharedLoader), imageClipboard_(sharedLoader) {
     Q_ASSERT(loader_);
     initialize(initialDirectory, startEmpty);
 }
@@ -567,7 +580,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
         refreshTimer_->stop();
         rescanCurrentDirectory();
     });
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] { ++clipboardRevision_; });
+    connect(&imageClipboard_, &ImageClipboard::clipboardMessage, this, &BrowseController::clipboardMessage);
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this,
             &BrowseController::clipboardStateChanged);
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this] {
@@ -674,11 +687,24 @@ bool BrowseController::canRestoreSelected() const {
 }
 
 bool BrowseController::canRedoOperation() const {
-    return !hasPendingFileOperations() && !redoHistory.empty();
+    return canRedoGlobal();
 }
 
 bool BrowseController::canUndoOperation() const {
+    return canUndoGlobal();
+}
+
+bool BrowseController::canRedoGlobal() {
+    return !hasPendingFileOperations() && !redoHistory.empty();
+}
+
+bool BrowseController::canUndoGlobal() {
     return !hasPendingFileOperations() && !undoHistory.empty();
+}
+
+void BrowseController::addGlobalHistoryObserver(QObject* context, std::function<void()> callback) {
+    if (!context || !callback) return;
+    globalHistoryObservers.append({QPointer<QObject>(context), std::move(callback)});
 }
 
 QSize BrowseController::selectedImageSize() const {
@@ -1549,35 +1575,11 @@ void BrowseController::duplicateSelected() {
 }
 
 void BrowseController::copyNames(const QStringList& paths, bool absolute) {
-    QStringList text;
-    for (const auto& path : paths) {
-        if (path.isEmpty()) continue;
-        const QFileInfo info(path);
-        text.append(absolute ? QDir::toNativeSeparators(info.absoluteFilePath()) : info.fileName());
-    }
-    if (text.isEmpty()) return;
-    QGuiApplication::clipboard()->setText(text.join('\n'));
-    emit clipboardMessage(absolute ? tr("Copied %1 path(s)").arg(text.size()) : tr("Copied %1 name(s)").arg(text.size()));
+    imageClipboard_.copyNames(paths, absolute);
 }
 
 void BrowseController::copyImage(const QString& path, int frame) {
-    if (path.isEmpty() || !QFileInfo(path).isFile()) return;
-    clipboardHandle_.cancel();
-    const auto revision = ++clipboardRevision_;
-    DecodeRequest request{path, DecodePurpose::Full, {}, loader_->rawParameters(path), frame};
-    request.requireDisplayImage = true;
-    const QPointer<BrowseController> self(this);
-    emit clipboardMessage(tr("Preparing image…"));
-    clipboardHandle_ = loader_->request(revision, std::move(request), [self](quint64 id, const DecodeResult& result) {
-        if (!self || id != self->clipboardRevision_) return;
-        const auto* image = result.frame ? result.frame->qImage() : nullptr;
-        if (!image || image->isNull()) {
-            emit self->clipboardMessage(result.error.isEmpty() ? tr("Could not copy image.") : result.error);
-            return;
-        }
-        QGuiApplication::clipboard()->setImage(*image);
-        emit self->clipboardMessage(tr("Image copied"));
-    }, RequestOptions{LoadCategory::Interactive, 0, QStringLiteral("clipboard")});
+    imageClipboard_.copyImage(path, frame);
 }
 
 QVariantMap BrowseController::previewRename(const QStringList& paths, const QVariantMap& options) const {
@@ -2004,11 +2006,10 @@ void BrowseController::applyHistory(bool redo) {
                 failed.append(std::move(item));
             }
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, id = operation.id, kind = operation.kind, name, redo, raw,
+        auto* app = QCoreApplication::instance();
+        QMetaObject::invokeMethod(app, [self, id = operation.id, kind = operation.kind, name, redo, raw,
                                         failed = std::move(failed), restored = std::move(restored),
                                         errors = std::move(errors)]() mutable {
-            if (!self) return;
             auto& history = redo ? redoHistory : undoHistory;
             auto& opposite = redo ? undoHistory : redoHistory;
             const auto entry = std::find_if(history.begin(), history.end(), [id](const auto& item) { return item.id == id; });
@@ -2017,16 +2018,17 @@ void BrowseController::applyHistory(bool redo) {
                 if (failed.isEmpty()) history.erase(entry);
                 else entry->items = std::move(failed);
             }
-            self->finishImageOperation();
+            if (self) self->finishImageOperation();
+            else imageOperationPaths.clear();
             if (kind == UndoKind::ImageEdit) {
                 QStringList restoredPaths;
                 for (auto& item : restored) {
-                    self->loader_->setRawParameters(item.path, item.loadedRaw);
+                    if (self) self->loader_->setRawParameters(item.path, item.loadedRaw);
                     item.loadedRaw = raw.value(item.path);
                     restoredPaths.append(item.path);
                 }
-                if (!restoredPaths.isEmpty()) self->refreshTransformedPaths(restoredPaths);
-            } else if (!restored.isEmpty()) {
+                if (self && !restoredPaths.isEmpty()) self->refreshTransformedPaths(restoredPaths);
+            } else if (!restored.isEmpty() && self) {
                 QStringList affected;
                 QSet<QString> directories;
                 QVector<QPair<QString, QString>> changes;
@@ -2073,11 +2075,137 @@ void BrowseController::applyHistory(bool redo) {
                                          : tr("Undid %1 for %n item(s)", nullptr, count).arg(name);
             const QString message = errors.isEmpty() ? summary
                 : tr("%1 · %2 failed · %3").arg(summary).arg(errors.size()).arg(errors.first());
-            self->setStatusText(message);
+            if (self) self->setStatusText(message);
             notifyTransformAvailability();
-            emit self->undoOperationFinished(message, !errors.isEmpty());
+            if (self) emit self->undoOperationFinished(message, !errors.isEmpty());
         }, Qt::QueuedConnection);
     });
+}
+
+bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObject* receiver,
+                                          std::function<void(const GlobalHistoryResult&)> callback) {
+    if (!loader || (redo ? !canRedoGlobal() : !canUndoGlobal())) return false;
+    const auto operation = (redo ? redoHistory : undoHistory).back();
+    QStringList paths;
+    for (const auto& item : operation.items) {
+        if (!item.path.isEmpty()) paths.append(item.path);
+        if (!item.originalPath.isEmpty() && item.originalPath != item.path) paths.append(item.originalPath);
+        for (const auto& pair : item.renames) paths << pair.first << pair.second;
+    }
+    QHash<QString, std::optional<RawImageParameters>> raw;
+    if (operation.kind == UndoKind::ImageEdit) raw = loadedRawParameters(loader, paths);
+    const QString name = undoOperationName(operation.kind);
+    imageOperationPaths = std::move(paths);
+    notifyTransformAvailability();
+    const QPointer<ImageLoader> safeLoader(loader);
+    const QPointer<QObject> safeReceiver(receiver);
+    QThreadPool::globalInstance()->start([operation, name, redo, raw, safeLoader, safeReceiver,
+                                          callback = std::move(callback)]() mutable {
+        UndoItems failed;
+        UndoItems restored;
+        QStringList errors;
+        bool parentFailed = false;
+        for (auto item : operation.items) {
+            if (parentFailed) {
+                failed.append(std::move(item));
+                continue;
+            }
+            QString error;
+            try { error = item.reverse(); }
+            catch (const std::exception&) {
+                error = QCoreApplication::translate("BrowseController", "The operation could not be undone.");
+            }
+            if (error.isEmpty()) restored.append(std::move(item));
+            else {
+                parentFailed = redo && operation.kind == UndoKind::Move && item.originalPath.isEmpty();
+                const QString path = item.path.isEmpty() ? item.originalPath : item.path;
+                errors.append(QStringLiteral("%1: %2").arg(QFileInfo(path).fileName(), error));
+                failed.append(std::move(item));
+            }
+        }
+        auto* app = QCoreApplication::instance();
+        QMetaObject::invokeMethod(app, [id = operation.id, kind = operation.kind, name, redo, raw,
+                                        safeLoader, safeReceiver, callback = std::move(callback),
+                                        failed = std::move(failed), restored = std::move(restored),
+                                        errors = std::move(errors)]() mutable {
+            auto& history = redo ? redoHistory : undoHistory;
+            auto& opposite = redo ? undoHistory : redoHistory;
+            const auto entry = std::find_if(history.begin(), history.end(),
+                                            [id](const auto& item) { return item.id == id; });
+            const bool current = entry != history.end() && entry == std::prev(history.end());
+            if (entry != history.end()) {
+                if (failed.isEmpty()) history.erase(entry);
+                else entry->items = std::move(failed);
+            }
+            imageOperationPaths.clear();
+            GlobalHistoryResult result;
+            result.failed = !errors.isEmpty();
+            result.imageEdit = kind == UndoKind::ImageEdit;
+            if (result.imageEdit) {
+                for (auto& item : restored) {
+                    if (safeLoader) safeLoader->setRawParameters(item.path, item.loadedRaw);
+                    item.loadedRaw = raw.value(item.path);
+                    result.editedPaths.append(item.path);
+                }
+                if (safeLoader && !result.editedPaths.isEmpty())
+                    safeLoader->invalidatePaths(result.editedPaths);
+                for (auto* pane : std::as_const(transformObservers)) {
+                    if (!result.editedPaths.isEmpty())
+                        pane->refreshTransformedPaths(result.editedPaths);
+                }
+            } else if (!restored.isEmpty()) {
+                QStringList affected;
+                QSet<QString> directories;
+                QVector<QPair<QString, QString>> changes;
+                for (const auto& item : restored) {
+                    if (item.directory) {
+                        const auto& before = redo ? item.originalPath : item.path;
+                        const auto& after = redo ? item.path : item.originalPath;
+                        if (!before.isEmpty() && after.isEmpty() && !QFileInfo(before).isDir()) {
+                            for (auto* pane : std::as_const(transformObservers))
+                                emit pane->folderRelocated(before, {});
+                        }
+                    }
+                    if (item.renames.isEmpty()) changes.append({item.path, item.originalPath});
+                    else changes += item.renames;
+                }
+                for (const auto& pair : changes) {
+                    for (const auto& path : {pair.first, pair.second}) {
+                        if (path.isEmpty()) continue;
+                        affected.append(path);
+                        directories.insert(QFileInfo(path).absolutePath());
+                    }
+                    const auto& before = redo ? pair.second : pair.first;
+                    const auto& after = redo ? pair.first : pair.second;
+                    result.pathChanges.append({before, after});
+                }
+                if (safeLoader) safeLoader->invalidatePaths(affected);
+                for (auto* pane : std::as_const(transformObservers)) {
+                    if (directories.contains(pane->currentDirectory_))
+                        pane->rescanCurrentDirectory();
+                }
+            }
+            int count = 0;
+            for (const auto& item : restored) {
+                if (kind == UndoKind::Move && item.originalPath.isEmpty() && restored.size() > 1) continue;
+                count += item.renames.isEmpty() ? 1 : static_cast<int>(item.renames.size());
+            }
+            if (current && count) {
+                std::reverse(restored.begin(), restored.end());
+                opposite.push_back({++undoSerial, kind, std::move(restored)});
+                if (opposite.size() > maximumUndoSteps) opposite.pop_front();
+            }
+            const QString summary = redo
+                ? QCoreApplication::translate("BrowseController", "Redid %1 for %n item(s)", nullptr, count).arg(name)
+                : QCoreApplication::translate("BrowseController", "Undid %1 for %n item(s)", nullptr, count).arg(name);
+            result.message = errors.isEmpty() ? summary
+                : QCoreApplication::translate("BrowseController", "%1 · %2 failed · %3")
+                      .arg(summary).arg(errors.size()).arg(errors.first());
+            notifyTransformAvailability();
+            if (safeReceiver && callback) callback(result);
+        }, Qt::QueuedConnection);
+    });
+    return true;
 }
 
 void BrowseController::openImageExportPicker(const QStringList& sources, QWindow* parentWindow) {

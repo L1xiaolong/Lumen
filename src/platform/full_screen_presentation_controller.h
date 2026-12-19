@@ -24,7 +24,6 @@ private:
     QPointer<QWindow> window_;
 #ifdef Q_OS_MACOS
     bool active_ = false;
-    unsigned long previousOptions_ = 0;
 #endif
 };
 

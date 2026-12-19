@@ -1,5 +1,6 @@
 #pragma once
 
+#include "qml/image_clipboard.h"
 #include "core/image_types.h"
 #include "browser/thumbnail_filter_proxy_model.h"
 #include "io/image_loader.h"
@@ -144,6 +145,18 @@ class BrowseController final : public QObject {
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
     [[nodiscard]] static bool hasPendingFileOperations();
+    [[nodiscard]] static bool canUndoGlobal();
+    [[nodiscard]] static bool canRedoGlobal();
+    static void addGlobalHistoryObserver(QObject* context, std::function<void()> callback);
+    struct GlobalHistoryResult {
+        QString message;
+        bool failed = false;
+        bool imageEdit = false;
+        QStringList editedPaths;
+        QVector<QPair<QString, QString>> pathChanges;
+    };
+    static bool applyGlobalHistory(bool redo, ImageLoader* loader, QObject* receiver,
+                                   std::function<void(const GlobalHistoryResult&)> callback);
     static QString applyImageEdit(const QString& path, const std::optional<RawImageParameters>& loadedRaw,
                                   const std::function<QString()>& work);
     static bool renameFileWithUndo(const QString& source, const QString& destination, QString& error);
@@ -400,8 +413,7 @@ class BrowseController final : public QObject {
     RasterPixelProbe galleryProbe_;
     QTimer* galleryUpgradeTimer_ = nullptr;
     void applyHistory(bool redo);
-    quint64 clipboardRevision_ = 0;
-    LoadHandle clipboardHandle_;
+    ImageClipboard imageClipboard_;
     LoadHandle galleryPreviewHandle_;
     LoadHandle galleryFullHandle_;
     bool galleryFullRequested_ = false;

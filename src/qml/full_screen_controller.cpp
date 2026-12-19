@@ -87,6 +87,10 @@ QString FullScreenController::positionText() const {
 }
 
 void FullScreenController::open(const QStringList& requestedPaths, int initialIndex) {
+    open(requestedPaths, initialIndex, {});
+}
+
+void FullScreenController::open(const QStringList& requestedPaths, int initialIndex, const QFileInfo& firstFile) {
     trashedIndices_.clear();
     paths_ = requestedPaths;
     if (!paths_.isEmpty()) {
@@ -101,7 +105,45 @@ void FullScreenController::open(const QStringList& requestedPaths, int initialIn
         emit closeRequested();
         return;
     }
-    showIndex(std::clamp(initialIndex, 0, static_cast<int>(paths_.size()) - 1));
+    showIndex(std::clamp(initialIndex, 0, static_cast<int>(paths_.size()) - 1), firstFile);
+}
+
+void FullScreenController::replacePathsKeepingCurrent(QStringList paths) {
+    const QString current = currentPath();
+    if (current.isEmpty()) return;
+    qsizetype index = paths.indexOf(current);
+#ifdef Q_OS_MACOS
+    if (index < 0) {
+        const auto normalized = current.normalized(QString::NormalizationForm_C);
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            if (paths.at(i).normalized(QString::NormalizationForm_C) != normalized) continue;
+            index = i;
+            paths[i] = current;
+            break;
+        }
+    }
+#elif defined(Q_OS_WIN)
+    if (index < 0) {
+        const QString cleanCurrent = QDir::cleanPath(current);
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            if (QDir::cleanPath(paths.at(i)).compare(cleanCurrent, Qt::CaseInsensitive) != 0)
+                continue;
+            index = i;
+            paths[i] = current;
+            break;
+        }
+    }
+#endif
+    if (index < 0) {
+        index = paths.size();
+        paths.append(current);
+    }
+    if (paths_ == paths && currentIndex_ == static_cast<int>(index)) return;
+    paths_ = std::move(paths);
+    currentIndex_ = static_cast<int>(index);
+    if (frame_ && !panoramaEnabled_)
+        loader_->prefetchAdjacentImages(paths_, currentIndex_, frame_->descriptor.size);
+    emit stateChanged();
 }
 
 void FullScreenController::closeSession() {
@@ -188,7 +230,8 @@ void FullScreenController::setPanoramaEnabled(bool enabled) {
     applyPanoramaProbe(currentPath(), panoramaInfo_);
 }
 
-void FullScreenController::applyPanoramaProbe(const QString& path, const PanoramaInfo& info) {
+void FullScreenController::applyPanoramaProbe(const QString& path, const PanoramaInfo& info,
+                                              const QFileInfo& firstFile) {
     panoramaInfo_ = info;
     const auto* preference = panoramaOverrides_.object(panoramaKey_);
     panoramaEnabled_ = info.canPreview && (preference ? *preference : info.autoPreview);
@@ -202,7 +245,7 @@ void FullScreenController::applyPanoramaProbe(const QString& path, const Panoram
     refreshCanvas(true);
     if (panorama_) panorama_->open(panoramaEnabled_ ? path : QString{}, panoramaInfo_);
     emit stateChanged();
-    if (!panoramaEnabled_) startFlatPreview(path, generation_);
+    if (!panoramaEnabled_) startFlatPreview(path, generation_, firstFile);
 }
 
 void FullScreenController::showPrevious() {
@@ -410,7 +453,7 @@ QString FullScreenController::revealCurrent() {
     return QCoreApplication::translate("FileOperations", "Could not open the system file manager. Open it manually and locate the file.");
 }
 
-void FullScreenController::showIndex(int index) {
+void FullScreenController::showIndex(int index, const QFileInfo& firstFile) {
     if (index < 0 || index >= paths_.size()) return;
     // Navigation stays out of the crash breadcrumbs: paging through a large folder would flush
     // every other operator out of the fixed-size ring.
@@ -432,13 +475,13 @@ void FullScreenController::showIndex(int index) {
     const quint64 generation = ++generation_;
     const QString path = currentPath();
     if (!isPanoramaJpeg(path)) {
-        applyPanoramaProbe(path, {});
+        applyPanoramaProbe(path, {}, firstFile);
         return;
     }
 
     panoramaKey_ = panoramaCacheDirectory(path);
     if (const auto* info = panoramaProbes_.object(panoramaKey_)) {
-        applyPanoramaProbe(path, *info);
+        applyPanoramaProbe(path, *info, firstFile);
         return;
     }
 
@@ -447,20 +490,32 @@ void FullScreenController::showIndex(int index) {
     if (panorama_) panorama_->open({}, {});
     refreshCanvas(true);
     emit stateChanged();
+    const bool launching = !firstFile.filePath().isEmpty();
     const QPointer<FullScreenController> self(this);
     auto* application = QCoreApplication::instance();
-    QThreadPool::globalInstance()->start([self, application, path, generation] {
+    QThreadPool::globalInstance()->start([self, application, path, generation, launching] {
         const auto info = probePanorama(path);
-        QMetaObject::invokeMethod(application, [self, path, generation, info] {
+        QMetaObject::invokeMethod(application, [self, path, generation, info, launching] {
             if (!self || self->generation_ != generation) return;
             if (!self->panoramaKey_.isEmpty())
                 self->panoramaProbes_.insert(self->panoramaKey_, new PanoramaInfo(info));
+            if (launching && !info.autoPreview) {
+                // The flat preview is already in flight. Only publish panorama availability.
+                self->panoramaInfo_ = info;
+                if (info.canPreview) emit self->stateChanged();
+                return;
+            }
+            if (launching) {
+                self->cancelImageRequests();
+                ++self->generation_;
+            }
             self->applyPanoramaProbe(path, info);
         }, Qt::QueuedConnection);
     }, 25);
+    if (launching) startFlatPreview(path, generation, firstFile);
 }
 
-void FullScreenController::startFlatPreview(const QString& path, quint64 generation) {
+void FullScreenController::startFlatPreview(const QString& path, quint64 generation, const QFileInfo& firstFile) {
     const auto rawParameters = rawFrameParameters_ ? rawFrameParameters_ : loader_->rawParameters(path);
     const qreal dpr = canvas_ && canvas_->window() ? canvas_->window()->devicePixelRatio() : 1.0;
     QSize previewSize = canvas_ ? QSize(qRound(canvas_->width() * dpr),
@@ -472,14 +527,15 @@ void FullScreenController::startFlatPreview(const QString& path, quint64 generat
     }
     const bool quick = QFileInfo(path).suffix().compare(QStringLiteral("yuv"), Qt::CaseInsensitive) == 0 &&
         !loader_->isCached({path, DecodePurpose::Preview, previewSize, rawFrameParameters_, frameIndex_});
-    requestPreview(path, generation, previewSize, quick);
+    requestPreview(path, generation, previewSize, quick, firstFile);
 }
 
-void FullScreenController::requestPreview(const QString& path, quint64 generation, QSize size, bool quick) {
+void FullScreenController::requestPreview(const QString& path, quint64 generation, QSize size, bool quick,
+                                          const QFileInfo& firstFile) {
     const QPointer<FullScreenController> self(this);
-    previewHandle_ = loader_->request(generation,
-                     {path, DecodePurpose::Preview, quick ? QSize(512, 512) : size, rawFrameParameters_, frameIndex_},
-                     [self, generation, path, size, quick](quint64 id, const DecodeResult& result) {
+    DecodeRequest request{path, DecodePurpose::Preview, quick ? QSize(512, 512) : size,
+                          rawFrameParameters_, frameIndex_};
+    auto completed = [self, generation, path, size, quick](quint64 id, const DecodeResult& result) {
         if (!self || id != generation || self->generation_ != generation ||
             self->currentPath() != path || self->fullRequested_) return;
         if (!result.frame) {
@@ -507,7 +563,11 @@ void FullScreenController::requestPreview(const QString& path, quint64 generatio
             self->loader_->prefetchAdjacentImages(self->paths_, self->currentIndex_,
                                                  self->frame_->descriptor.size);
         }
-    }, RequestOptions{LoadCategory::Interactive, quick ? 30 : 20, QStringLiteral("fullscreen-preview")});
+    };
+    const RequestOptions options{LoadCategory::Interactive, quick ? 30 : 20, QStringLiteral("fullscreen-preview")};
+    previewHandle_ = firstFile.filePath().isEmpty()
+        ? loader_->request(generation, std::move(request), std::move(completed), options)
+        : loader_->requestFirstPreview(generation, std::move(request), std::move(completed), options, firstFile);
 }
 
 void FullScreenController::scheduleFullFrame(const QString& path, quint64 generation) {

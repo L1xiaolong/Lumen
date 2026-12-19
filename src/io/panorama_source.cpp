@@ -390,6 +390,7 @@ PanoramaInfo probePanorama(const QString& path) {
     JpegReader reader;
     if (!reader.open(path)) return info;
     info.size = reader.size();
+    if (!reader.rgbSupported() || !hasPanoramaDimensions(info.size)) return info;
     const auto metadata = readHeaderMetadata(path);
     const auto& tags = metadata.tags;
     const auto projection = tags.value(QStringLiteral("ProjectionType"));
@@ -402,7 +403,7 @@ PanoramaInfo probePanorama(const QString& path) {
         matchesDimension(tags, QStringLiteral("CroppedAreaTopPixels"), 0);
     const bool previewEnabled = tags.value(QStringLiteral("UsePanoramaViewer")).toLower() != QStringLiteral("false") &&
         tags.value(QStringLiteral("UsePanoramaViewer")) != QStringLiteral("0");
-    info.canPreview = reader.rgbSupported() && metadata.orientation == 1 && hasPanoramaDimensions(info.size) &&
+    info.canPreview = metadata.orientation == 1 &&
         (projection.isEmpty() || equirectangular) && boundsMatch;
     info.autoPreview = info.canPreview && equirectangular && previewEnabled;
     if (!info.canPreview) return info;

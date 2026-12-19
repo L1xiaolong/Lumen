@@ -61,6 +61,11 @@ Item {
         exportDialog.open()
     }
 
+    function dismissIfIdle() {
+        if (!running && !selecting)
+            exportDialog.close()
+    }
+
     Connections {
         target: root.targetController
         function onImageExportPickerFinished(destination, format, overwrite, error) {

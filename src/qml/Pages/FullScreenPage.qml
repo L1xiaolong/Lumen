@@ -29,7 +29,9 @@ Item {
     property bool fileInformationVisible: true
     property bool thumbnailVisible: false
     property bool pixelValueVisible: false
-    readonly property var imageCanvas: canvasLoader.item
+    property bool usesExternalCanvas: false
+    property var externalCanvas: null
+    readonly property var imageCanvas: usesExternalCanvas ? externalCanvas : canvasLoader.item
     readonly property var panoramaCanvas: panoramaLoader.item
     readonly property bool panoramaActive: root.controller.panoramaEnabled
     readonly property int frameIndex: root.controller.frameIndex
@@ -43,6 +45,12 @@ Item {
     property Item messageParent: root
     property var undoController: null
     property var workspaceController: null
+    property var clipboardController: undoController
+    property bool standaloneMode: false
+    property bool canCompareSelection: false
+    signal openFilePickerRequested()
+    signal openInWorkspaceRequested()
+    signal compareRequested()
     OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
     TransferStatus { id: transferStatus; workspace: root.workspaceController }
     property bool loadingMessageVisible: false
@@ -97,16 +105,31 @@ Item {
         }
     }
 
-    function open(paths, initialIndex) {
+    function resetForOpen() {
+        fullScreenContextMenu.dismiss()
         propertiesDialog.close()
+        if (standaloneMode) {
+            renameDialog.close()
+            trashDialog.close()
+            frameExportDialog.dismissIfIdle()
+            if (rawDialogLoader.item) rawDialogLoader.item.close()
+        }
         pixelText = qsTr("Move over the image")
         hasPixelReadout = false
         inspectedPath = ""
         fileInformationVisible = true
         thumbnailVisible = false
         pixelValueVisible = false
+    }
+
+    function open(paths, initialIndex) {
+        resetForOpen()
         controller.open(paths, initialIndex)
         forceActiveFocus()
+    }
+
+    function showContextMenuAt(position) {
+        fullScreenContextMenu.popup(position.x, position.y)
     }
 
     function showPropertiesDialog() {
@@ -131,16 +154,21 @@ Item {
     }
 
     Shortcut {
-        enabled: root.imageShortcutsEnabled && !!root.undoController && !!root.controller.currentPath
+        enabled: root.imageShortcutsEnabled && !root.standaloneMode && !!root.undoController && !!root.controller.currentPath
         sequence: "M"
         onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], true, false)
     }
     Shortcut {
-        enabled: root.imageShortcutsEnabled && !!root.undoController && !!root.controller.currentPath
+        enabled: root.imageShortcutsEnabled && !root.standaloneMode && !!root.undoController && !!root.controller.currentPath
         sequence: "C"
         onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
     }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.standaloneMode
+        sequences: [StandardKey.Open]
+        onActivated: root.openFilePickerRequested()
+    }
     WindowTrashShortcut {
         // Popups do not always take keyboard focus, so intercept Escape at the window and close
         // the menu while keeping the viewer open. The exit shortcut above stays disabled.
@@ -163,21 +191,24 @@ Item {
 
     Connections {
         target: root.undoController
-        function onClipboardMessage(message) { onTransferFinished(message, false) }
+        ignoreUnknownSignals: true
         function onTransferFinished(summary, failed) {
-            if (!root.visible) return
-            undoNotice.text = summary
-            undoNotice.color = failed ? "#FFFFFF" : Theme.inspectionText
-            undoNotice.isError = failed
-            undoNoticeTimer.restart()
+            root.showFileOperationNotice(summary, failed)
         }
         function onUndoOperationFinished(message, failed) {
-            if (!root.visible) return
-            undoNotice.text = message
-            undoNotice.color = failed ? "#FFFFFF" : Theme.inspectionText
-            undoNotice.isError = failed
-            undoNoticeTimer.restart()
+            root.showFileOperationNotice(message, failed)
         }
+    }
+    Connections {
+        target: root.clipboardController
+        function onClipboardMessage(message) { root.showFileOperationNotice(message, false) }
+    }
+    function showFileOperationNotice(message, failed) {
+        if (!visible) return
+        undoNotice.text = message
+        undoNotice.color = failed ? "#FFFFFF" : Theme.inspectionText
+        undoNotice.isError = failed
+        undoNoticeTimer.restart()
     }
     Label {
         id: undoNotice
@@ -242,12 +273,12 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled && root.controller.panoramaAvailable; sequence: "V";
         onActivated: root.controller.setPanoramaEnabled(!root.panoramaActive) }
 
-    Rectangle { anchors.fill: parent; color: Theme.canvasBackground }
+    Rectangle { anchors.fill: parent; visible: !root.usesExternalCanvas; color: Theme.canvasBackground }
 
     Loader {
         id: canvasLoader
         anchors.fill: parent
-        active: root.visible && !root.panoramaActive
+        active: root.visible && !root.usesExternalCanvas && !root.panoramaActive
         source: Qt.resolvedUrl("../Mvp/ProductionFullScreenCanvas.qml")
         onLoaded: if (item) {
             item.controller = root.controller
@@ -270,7 +301,7 @@ Item {
         target: root.panoramaCanvas
         ignoreUnknownSignals: true
         function onImageFrameRendered() { root.imageFrameReady() }
-        function onContextMenuRequested(position) { fullScreenContextMenu.popup(position.x, position.y) }
+        function onContextMenuRequested(position) { root.showContextMenuAt(position) }
         // Double-click on the canvas exits, gated exactly like the Escape shortcut.
         function onCloseRequested() {
             if (root.imageShortcutsEnabled)
@@ -349,7 +380,7 @@ Item {
             root.pixelText = "(" + pixel.x + "," + pixel.y + ") " + valueText
         }
         function onContextMenuRequested(position) {
-            fullScreenContextMenu.popup(position.x, position.y)
+            root.showContextMenuAt(position)
         }
         function onImageFrameRendered() { root.imageFrameReady() }
         // Double-click on the canvas exits, gated exactly like the Escape shortcut.
@@ -537,12 +568,31 @@ Item {
                 root.forceActiveFocus()
         })
         AppMenuItem {
+            visible: root.standaloneMode
+            text: qsTr("Open images…")
+            onTriggered: root.openFilePickerRequested()
+        }
+        AppMenuItem {
+            visible: root.standaloneMode
+            enabled: !!root.controller.currentPath
+            text: qsTr("Open in Lumen workspace")
+            onTriggered: root.openInWorkspaceRequested()
+        }
+        AppMenuItem {
+            visible: root.standaloneMode && root.canCompareSelection
+            text: qsTr("Compare opened images")
+            onTriggered: root.compareRequested()
+        }
+        AppMenuSeparator { visible: root.standaloneMode }
+        AppMenuItem {
+            visible: !root.standaloneMode
             text: qsTranslate("ItemContextMenu", "Move to…")
             shortcutText: "M"
             enabled: !!root.undoController && !!root.controller.currentPath
             onTriggered: organizeDialog.begin(root.undoController, [root.controller.currentPath], true, false)
         }
         AppMenuItem {
+            visible: !root.standaloneMode
             text: qsTranslate("ItemContextMenu", "Copy to…")
             shortcutText: "C"
             enabled: !!root.undoController && !!root.controller.currentPath
@@ -555,15 +605,15 @@ Item {
             AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
             AppMenuItem {
                 text: qsTranslate("ItemContextMenu", "Copy image")
-                onTriggered: root.undoController.copyImage(root.controller.currentPath, root.controller.frameIndex)
+                onTriggered: root.clipboardController.copyImage(root.controller.currentPath, root.controller.frameIndex)
             }
             AppMenuItem {
                 text: qsTranslate("ItemContextMenu", "Copy path")
-                onTriggered: root.undoController.copyNames([root.controller.currentPath], true)
+                onTriggered: root.clipboardController.copyNames([root.controller.currentPath], true)
             }
             AppMenuItem {
                 text: qsTranslate("ItemContextMenu", "Copy filename")
-                onTriggered: root.undoController.copyNames([root.controller.currentPath], false)
+                onTriggered: root.clipboardController.copyNames([root.controller.currentPath], false)
             }
         }
         AppMenuItem {

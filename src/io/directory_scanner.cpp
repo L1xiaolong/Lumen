@@ -50,7 +50,7 @@ void DirectoryScanner::acknowledgeBatch(quint64 generation) {
     if (generation == generation_ && batchCredits_) batchCredits_->release();
 }
 
-quint64 DirectoryScanner::scanAsync(const QString& directory) {
+quint64 DirectoryScanner::scanAsync(const QString& directory, Contents contents) {
     cancel();
     const quint64 generation = ++generation_;
     const CancelFlag cancelled = std::make_shared<std::atomic_bool>(false);
@@ -59,10 +59,10 @@ quint64 DirectoryScanner::scanAsync(const QString& directory) {
     batchCredits_ = credits;
     const QPointer<DirectoryScanner> self(this);
     pool_.start(
-        [self, directory, generation, cancelled, credits] {
-            auto files = scanBatched(
-                directory, cancelled,
-                [self, directory, generation, cancelled, credits](QVector<ImageFileRecord> batch) {
+        [self, directory, contents, generation, cancelled, credits] {
+            std::function<void(QVector<ImageFileRecord>)> publishBatch;
+            if (contents == Contents::WorkspaceEntries) {
+                publishBatch = [self, directory, generation, cancelled, credits](QVector<ImageFileRecord> batch) {
                     if (!self || cancelled->load(std::memory_order_relaxed)) return;
                     if (credits) {
                         while (!credits->tryAcquire(1, 25))
@@ -77,15 +77,17 @@ quint64 DirectoryScanner::scanAsync(const QString& directory) {
                             }
                         },
                         Qt::QueuedConnection);
-                });
+                };
+            }
+            auto files = scanBatched(directory, contents, cancelled, publishBatch);
             if (cancelled->load(std::memory_order_relaxed)) return;
             if (!self) {
                 return;
             }
             QMetaObject::invokeMethod(
                 self,
-                [self, directory, files = std::move(files), generation] {
-                    if (self) {
+                [self, directory, files = std::move(files), generation, cancelled] {
+                    if (self && !cancelled->load(std::memory_order_relaxed)) {
                         emit self->scanFinished(directory, files, generation);
                     }
                 },
@@ -96,11 +98,11 @@ quint64 DirectoryScanner::scanAsync(const QString& directory) {
 }
 
 QVector<ImageFileRecord> DirectoryScanner::scan(const QString& directory) {
-    return scanBatched(directory, {}, {});
+    return scanBatched(directory, Contents::WorkspaceEntries, {}, {});
 }
 
 QVector<ImageFileRecord> DirectoryScanner::scanBatched(
-    const QString& directory, const CancelFlag& cancelled,
+    const QString& directory, Contents contents, const CancelFlag& cancelled,
     const std::function<void(QVector<ImageFileRecord>)>& publishBatch) {
     QVector<ImageFileRecord> result;
     QVector<ImageFileRecord> batch;
@@ -112,9 +114,9 @@ QVector<ImageFileRecord> DirectoryScanner::scanBatched(
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     QHash<QString, QCollatorSortKey> typeKeys;
+    const auto entries = contents == Contents::ImagesOnly ? QDir::Files : QDir::AllEntries;
     QDirIterator iterator(directory,
-                          QDir::AllEntries | QDir::Readable | QDir::NoDotAndDotDot |
-                              QDir::NoSymLinks,
+                          entries | QDir::Readable | QDir::NoDotAndDotDot | QDir::NoSymLinks,
                           QDirIterator::NoIteratorFlags);
     while (iterator.hasNext()) {
         if (cancelled && cancelled->load(std::memory_order_relaxed)) return {};
@@ -123,12 +125,19 @@ QVector<ImageFileRecord> DirectoryScanner::scanBatched(
         if (!info.isDir() && (!info.isFile() || !hasSupportedImageSuffix(info.fileName()))) {
             continue;
         }
-        ImageFileRecord record{info.absoluteFilePath(), info.fileName(),
-                               info.isDir() ? 0 : info.size(), info.lastModified(), info.isDir(),
-                               {}};
-        record.fileType = info.isDir() ? QStringLiteral("folder")
-                                       : info.suffix().toCaseFolded();
-        prepareSortKeys(record, collator, typeKeys);
+        ImageFileRecord record{};
+        record.path = info.absoluteFilePath();
+        record.fileName = info.fileName();
+        if (contents == Contents::WorkspaceEntries) {
+            record.isDirectory = info.isDir();
+            record.fileSize = record.isDirectory ? 0 : info.size();
+            record.modifiedAt = info.lastModified();
+            record.fileType = record.isDirectory ? QStringLiteral("folder")
+                                                 : info.suffix().toCaseFolded();
+            prepareSortKeys(record, collator, typeKeys);
+        } else {
+            record.nameSortKey = collator.sortKey(record.fileName);
+        }
         result.push_back(record);
         if (publishBatch) {
             batch.push_back(std::move(record));

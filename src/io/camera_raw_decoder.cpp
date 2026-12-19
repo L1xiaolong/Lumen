@@ -81,6 +81,14 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
         if (hasExifTransform) {
             *hasExifTransform = reader.autoTransform() && reader.transformation() != QImageIOHandler::TransformationNone;
         }
+        if (request.purpose == DecodePurpose::Preview && !request.maximumSize.isEmpty()) {
+            // Decode the embedded JPEG at preview scale before allocating pixels for ICC
+            // conversion. A square bound leaves room for the sensor's orientation transform.
+            const int edge = std::max(request.maximumSize.width(), request.maximumSize.height());
+            const auto source = reader.size();
+            if (source.width() > edge || source.height() > edge)
+                reader.setScaledSize(source.scaled(QSize(edge, edge), Qt::KeepAspectRatio));
+        }
         QImage image = reader.read();
         if (request.isCancelled()) {
             if (error) *error = QStringLiteral("Cancelled");

@@ -123,17 +123,6 @@ ApplicationWindow {
     property real viewerActivationStamp: 0
     signal quitApplicationRequested()
 
-    Binding {
-        target: Theme
-        property: "darkMode"
-        value: appSettings.darkTheme
-    }
-    Binding {
-        target: Theme
-        property: "canvasBackgroundMode"
-        value: appSettings.canvasBackground
-    }
-
     function screenAtWindowCenter() {
         const centerX = x + width / 2
         const centerY = y + height / 2
@@ -274,6 +263,19 @@ ApplicationWindow {
         }
 
         close.accepted = true
+        if (!forceApplicationClose && !applicationExitPending &&
+                typeof standaloneViewer !== "undefined" && standaloneViewer.active) {
+            compareController.closeSession()
+            fullScreenController.closeSession()
+            pendingFullScreenPaths = []
+            fullScreenTransitioning = false
+            if (imageViewer)
+                imageViewer.hide()
+            showingCompare = false
+            showingFullScreen = false
+            applicationExitPending = true
+            return
+        }
         beginApplicationExit()
     }
     onVisibilityChanged: {
@@ -326,7 +328,6 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        appSettings.startAutomaticUpdateCheck()
         if (appSettings.updateState === "error" && appSettings.latestVersion.length > 0)
             Qt.callLater(updateDialog.open)
         if (initialFullScreenPaths.length > 0)

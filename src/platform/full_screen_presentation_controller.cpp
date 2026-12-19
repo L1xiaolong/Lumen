@@ -10,6 +10,13 @@
 
 namespace mvpview {
 
+#ifdef Q_OS_MACOS
+namespace {
+int activePresentations = 0;
+NSApplicationPresentationOptions previousOptions = NSApplicationPresentationDefault;
+}
+#endif
+
 FullScreenPresentationController::~FullScreenPresentationController() { setActive(false); }
 
 void FullScreenPresentationController::prepare(QWindow* window) {
@@ -28,15 +35,16 @@ void FullScreenPresentationController::setActive(bool active) {
     if (active_ == active || QGuiApplication::platformName() != QStringLiteral("cocoa")) return;
     active_ = active;
     if (!active_) {
-        NSApp.presentationOptions = previousOptions_;
+        if (--activePresentations == 0) NSApp.presentationOptions = previousOptions;
         return;
     }
+    if (activePresentations++ != 0) return;
 
     // Qt owns the viewer window and its input. The app-level presentation options only hide
     // the system bars while the borderless viewer is open in the current Space.
-    previousOptions_ = NSApp.presentationOptions;
+    previousOptions = NSApp.presentationOptions;
     NSApp.presentationOptions =
-        (previousOptions_ & ~(NSApplicationPresentationAutoHideDock |
+        (previousOptions & ~(NSApplicationPresentationAutoHideDock |
                               NSApplicationPresentationAutoHideMenuBar)) |
         NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar;
 #elif defined(Q_OS_WIN)

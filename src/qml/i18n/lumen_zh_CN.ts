@@ -1989,6 +1989,18 @@ Choose another folder or drop images here</source>
 <context>
     <name>FullScreenPage</name>
     <message>
+        <source>Open images…</source>
+        <translation>打开图片…</translation>
+    </message>
+    <message>
+        <source>Open in Lumen workspace</source>
+        <translation>在 Lumen 工作区中打开</translation>
+    </message>
+    <message>
+        <source>Compare opened images</source>
+        <translation>对比已打开的图片</translation>
+    </message>
+    <message>
         <source>Up</source>
         <translation>↑</translation>
     </message>
@@ -4178,6 +4190,22 @@ Choose another folder or drop images here</source>
 <context>
     <name>SettingsCard</name>
     <message>
+        <source>Default image viewer</source>
+        <translation>默认图片浏览器</translation>
+    </message>
+    <message>
+        <source>In Finder, choose Get Info for an image, select Lumen under Open with, then click Change All.</source>
+        <translation>在 Finder 中对图片选择「显示简介」，在「打开方式」中选择 Lumen，再点「全部更改」。</translation>
+    </message>
+    <message>
+        <source>Choose which image types open with Lumen in Windows Settings.</source>
+        <translation>在 Windows 设置中选择要用 Lumen 打开的图片类型。</translation>
+    </message>
+    <message>
+        <source>Default apps</source>
+        <translation>默认应用</translation>
+    </message>
+    <message>
         <source>Browse; no selection</source>
         <translation>浏览，未选中项目时</translation>
     </message>
@@ -4982,6 +5010,14 @@ Choose another folder or drop images here</source>
         <location filename="../Mvp/SettingsCard.qml" line="394"/>
         <source>Restore the last opened folder</source>
         <translation>恢复上次打开的文件夹</translation>
+    </message>
+    <message>
+        <source>Keep Lumen running after closing the standalone viewer</source>
+        <translation>关闭独立看图窗口后在后台运行 Lumen</translation>
+    </message>
+    <message>
+        <source>Reopen images faster from your file manager. Quit Lumen to end the background session.</source>
+        <translation>加快从文件管理器打开图片的速度。选择「退出 Lumen」可结束后台运行。</translation>
     </message>
     <message>
         <location filename="../Mvp/SettingsCard.qml" line="165"/>
@@ -6272,6 +6308,17 @@ Returned to the previous folder.</source>
     <message>
         <source>Open a different folder in the other pane.</source>
         <translation>请在另一窗格打开不同的文件夹。</translation>
+    </message>
+</context>
+<context>
+    <name>mvpview::StandaloneViewer</name>
+    <message>
+        <source>Images (%1)</source>
+        <translation>图片（%1）</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>所有文件（*）</translation>
     </message>
 </context>
 </TS>

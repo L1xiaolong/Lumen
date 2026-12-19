@@ -241,7 +241,10 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::array<bool, kMaximumImages> detailVisible_{};
     QSize itemSize_;
     QPointer<QmlImageCanvas> canvas_;
+    QQuickWindow* startupTraceWindow_ = nullptr;
+    bool startupSubmissionTracked_ = false;
     bool notifyImageFrame_ = false;
+    bool renderedImages_ = false;
     int presentationMode_ = 0;
     int referenceSourceSlot_ = 0;
     qreal compareAmount_ = 0.5;
@@ -253,6 +256,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool samplerDirty_ = true;
     bool resourcesDirty_ = true;
     bool resourceFailure_ = false;
+    int preparedSlotCount_ = 0;
     std::array<bool, kMaximumImages> slotDirty_{true, true, true, true};
     std::unique_ptr<QRhiBuffer> vertices_;
     std::unique_ptr<QRhiBuffer> compareUniform_;
@@ -262,7 +266,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiShaderResourceBindings> encodedCompareBindings_;
     std::unique_ptr<QRhiShaderResourceBindings> yuvCompareBindings_;
     std::unique_ptr<QRhiShaderResourceBindings> bayerCompareBindings_;
-    std::array<std::unique_ptr<QRhiGraphicsPipeline>, kMaximumImages> sidePipelines_;
+    std::unique_ptr<QRhiGraphicsPipeline> sidePipeline_;
     std::unique_ptr<QRhiGraphicsPipeline> encodedComparePipeline_;
     std::unique_ptr<QRhiGraphicsPipeline> yuvComparePipeline_;
     std::unique_ptr<QRhiGraphicsPipeline> bayerComparePipeline_;
@@ -301,14 +305,15 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
 
     void resetPipelines() {
-        for (auto& pipeline : sidePipelines_)
-            pipeline.reset();
+        sidePipeline_.reset();
         encodedComparePipeline_.reset();
         yuvComparePipeline_.reset();
         bayerComparePipeline_.reset();
     }
 
     void resetAll() {
+        renderedImages_ = false;
+        preparedSlotCount_ = 0;
         resetPipelines();
         coverBindings_.reset();
         encodedCompareBindings_.reset();
@@ -332,6 +337,22 @@ class Renderer final : public QQuickRhiItemRenderer {
         return false;
     }
 
+    bool prepareSlotBuffers() {
+        const int count = std::min(kMaximumImages, static_cast<int>(frames_.size()));
+        for (; preparedSlotCount_ < count; ++preparedSlotCount_) {
+            auto& slot = slots_[static_cast<std::size_t>(preparedSlotCount_)];
+            const auto createUniform = [this](auto& buffer, quint32 size, const char* name) {
+                buffer.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, size));
+                return resourceCreated(buffer->create(), name);
+            };
+            if (!createUniform(slot.matrix, 64, "matrix") ||
+                !createUniform(slot.yuvUniform, 112, "yuvUniform") ||
+                !createUniform(slot.bayerUniform, 112, "bayerUniform") ||
+                !createUniform(slot.sourceUniform, 32, "sourceUniform")) return false;
+        }
+        return true;
+    }
+
     void rebuildSampler() {
         resetPipelines();
         coverBindings_.reset();
@@ -346,7 +367,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                         QRhiSampler::ClampToEdge));
         if (!resourceCreated(sampler_->create(), "sampler")) return;
         samplerDirty_ = false;
-        if (slots_[0].encoded)
+        if (slots_[0].encoded && !resourcesDirty_)
             rebuildBindings();
     }
 
@@ -452,7 +473,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         // Pipelines retain the binding object used to create their layout. Keep that
         // object alive across asynchronous texture changes and recreate its native
         // bindings in place; replacing it leaves existing pipelines with stale state.
-        for (auto& slot : slots_) {
+        const auto sideCount = std::max<qsizetype>(frames_.size(), 1);
+        for (std::size_t index = 0; index < slots_.size(); ++index) {
+            auto& slot = slots_[index];
+            if (index >= static_cast<std::size_t>(sideCount) && !slot.sideBindings) continue;
             if (!bindSideResources(slot.sideBindings, slot, slot.matrix.get())) return;
         }
         // Both panes can draw B's textures in the same pass, with a matrix for each pane.
@@ -462,6 +486,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             coverBindings_.reset();
         }
 
+        if (frames_.size() != 2 && !encodedCompareBindings_) return;
         if (!encodedCompareBindings_)
             encodedCompareBindings_.reset(rhi_->newShaderResourceBindings());
         encodedCompareBindings_->setBindings({
@@ -628,7 +653,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     void rebuildResources(QRhiCommandBuffer* commandBuffer) {
         auto* updates = rhi_->nextResourceUpdateBatch();
         const bool compositeRequested = presentationMode_ != 0 && frames_.size() == 2;
-        for (int index = 0; index < kMaximumImages; ++index) {
+        for (int index = 0; index < preparedSlotCount_; ++index) {
             if (!slotDirty_[static_cast<std::size_t>(index)]) continue;
             SlotResources& slot = slots_[static_cast<std::size_t>(index)];
             const ImageFramePtr frame = frames_.value(index);
@@ -687,39 +712,44 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
 
     void createPipelines() {
-        if (sidePipelines_[0])
-            return;
+        // All side-by-side slots share a binding layout, including single-image viewing.
+        auto* pipeline = &sidePipeline_;
+        auto* bindings = slots_[0].sideBindings.get();
+        auto fragment = QStringLiteral(":/shaders/qml_side.frag.qsb");
+        if (presentationMode_ != 0 && frames_.size() == 2) {
+            if (slots_[0].gpuYuv && slots_[1].gpuYuv) {
+                pipeline = &yuvComparePipeline_;
+                bindings = yuvCompareBindings_.get();
+                fragment = QStringLiteral(":/shaders/yuv_compare.frag.qsb");
+            } else if (slots_[0].gpuBayer && slots_[1].gpuBayer) {
+                pipeline = &bayerComparePipeline_;
+                bindings = bayerCompareBindings_.get();
+                fragment = QStringLiteral(":/shaders/bayer_compare.frag.qsb");
+            } else {
+                pipeline = &encodedComparePipeline_;
+                bindings = encodedCompareBindings_.get();
+                fragment = QStringLiteral(":/shaders/image.frag.qsb");
+            }
+        }
+        if (*pipeline) return;
+
         QRhiVertexInputLayout layout;
         layout.setBindings({{4 * sizeof(float)}});
         layout.setAttributes({
             {0, 0, QRhiVertexInputAttribute::Float2, 0},
             {0, 1, QRhiVertexInputAttribute::Float2, 2 * sizeof(float)},
         });
-        const auto create = [this, &layout](std::unique_ptr<QRhiGraphicsPipeline>& target,
-                                            const QString& fragment,
-                                            QRhiShaderResourceBindings* bindings) {
-            target.reset(rhi_->newGraphicsPipeline());
-            target->setShaderStages({
-                {QRhiShaderStage::Vertex, loadShader(QStringLiteral(":/shaders/image.vert.qsb"))},
-                {QRhiShaderStage::Fragment, loadShader(fragment)},
-            });
-            target->setVertexInputLayout(layout);
-            target->setShaderResourceBindings(bindings);
-            target->setFlags(QRhiGraphicsPipeline::UsesScissor);
-            target->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
-            resourceCreated(target->create(), "pipeline");
-        };
-        for (int slot = 0; slot < kMaximumImages; ++slot) {
-            const auto index = static_cast<std::size_t>(slot);
-            create(sidePipelines_[index], QStringLiteral(":/shaders/qml_side.frag.qsb"),
-                   slots_[index].sideBindings.get());
-        }
-        create(encodedComparePipeline_, QStringLiteral(":/shaders/image.frag.qsb"),
-               encodedCompareBindings_.get());
-        create(yuvComparePipeline_, QStringLiteral(":/shaders/yuv_compare.frag.qsb"),
-               yuvCompareBindings_.get());
-        create(bayerComparePipeline_, QStringLiteral(":/shaders/bayer_compare.frag.qsb"),
-               bayerCompareBindings_.get());
+        auto* target = rhi_->newGraphicsPipeline();
+        pipeline->reset(target);
+        target->setShaderStages({
+            {QRhiShaderStage::Vertex, loadShader(QStringLiteral(":/shaders/image.vert.qsb"))},
+            {QRhiShaderStage::Fragment, loadShader(fragment)},
+        });
+        target->setVertexInputLayout(layout);
+        target->setShaderResourceBindings(bindings);
+        target->setFlags(QRhiGraphicsPipeline::UsesScissor);
+        target->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
+        resourceCreated(target->create(), "pipeline");
     }
 
     QMatrix4x4 matrixFor(int slot, int sourceSlot) const {
@@ -792,38 +822,19 @@ class Renderer final : public QQuickRhiItemRenderer {
             compareUniform_.reset(
                 rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
             if (!resourceCreated(compareUniform_->create(), "compareUniform")) return;
-            for (auto& slot : slots_) {
-                slot.matrix.reset(
-                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
-                if (!resourceCreated(slot.matrix->create(), "matrix")) return;
-                slot.yuvUniform.reset(
-                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 112));
-                if (!resourceCreated(slot.yuvUniform->create(), "yuvUniform")) return;
-                slot.bayerUniform.reset(
-                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 112));
-                if (!resourceCreated(slot.bayerUniform->create(), "bayerUniform")) return;
-                slot.sourceUniform.reset(
-                    rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 32));
-                if (!resourceCreated(slot.sourceUniform->create(), "sourceUniform")) return;
-            }
             auto* updates = rhi_->nextResourceUpdateBatch();
             updates->uploadStaticBuffer(vertices_.get(), kQuadVertices.data());
             commandBuffer->resourceUpdate(updates);
         }
-        if (samplerDirty_ || !sampler_)
-            rebuildSampler();
-        if (resourceFailure_) return;
-        updateViewportTexture();
-        if (resourcesDirty_ || !slots_[0].encoded)
-            rebuildResources(commandBuffer);
-        if (resourceFailure_) return;
-        createPipelines();
-        accountGpuResources();
+        if (renderedImages_) accountGpuResources();
     }
 
     void synchronize(QQuickRhiItem* item) override {
         auto* canvas = static_cast<QmlImageCanvas*>(item);
         canvas_ = canvas;
+        if (!startupSubmissionTracked_ && qEnvironmentVariableIsSet("LUMEN_STARTUP_TRACE") &&
+            canvas->window() && canvas->window()->objectName() == QStringLiteral("standaloneViewerWindow"))
+            startupTraceWindow_ = canvas->window();
         const QVector<ImageFramePtr> incoming = canvas->frames();
         const QSize incomingSize(qRound(canvas->width()), qRound(canvas->height()));
         notifyImageFrame_ = notifyImageFrame_ || frames_ != incoming || itemSize_ != incomingSize;
@@ -878,7 +889,13 @@ class Renderer final : public QQuickRhiItemRenderer {
             commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0});
             commandBuffer->endPass();
         };
-        if (resourceFailure_) { clearFailedCanvas(); return; }
+        if (resourceFailure_ ||
+            (!renderedImages_ && std::none_of(frames_.cbegin(), frames_.cend(),
+                                             [](const auto& frame) { return bool(frame); })) ||
+            !prepareSlotBuffers()) {
+            clearFailedCanvas();
+            return;
+        }
         updateViewportTexture();
         const bool resourcesChanged = resourcesDirty_;
         if (samplerDirty_ || !sampler_)
@@ -895,7 +912,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (resourcesChanged) accountGpuResources();
 
         auto* updates = rhi_->nextResourceUpdateBatch();
-        for (int slot = 0; slot < kMaximumImages; ++slot) {
+        for (int slot = 0; slot < std::min(kMaximumImages, static_cast<int>(frames_.size())); ++slot) {
             const QMatrix4x4 matrix = matrixFor(slot, slot == 0 ? referenceSourceSlot_ : slot);
             updates->updateDynamicBuffer(slots_[static_cast<std::size_t>(slot)].matrix.get(), 0, 64,
                                          matrix.constData());
@@ -970,7 +987,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (!frames_.at(slot))
                     continue;
                 const auto index = static_cast<std::size_t>(slot);
-                QRhiGraphicsPipeline* pipeline = sidePipelines_[index].get();
+                QRhiGraphicsPipeline* pipeline = sidePipeline_.get();
                 QRhiShaderResourceBindings* bindings = slot == 0 && referenceSourceSlot_ == 1
                     ? coverBindings_.get() : slots_[index].sideBindings.get();
                 commandBuffer->setGraphicsPipeline(pipeline);
@@ -987,8 +1004,19 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
         }
         commandBuffer->endPass();
+        renderedImages_ = true;
         if (notifyImageFrame_ && canvas_ && frames_.value(0) && !itemSize_.isEmpty()) {
             notifyImageFrame_ = false;
+            if (startupTraceWindow_ && !startupSubmissionTracked_) {
+                startupSubmissionTracked_ = true;
+                qInfo() << "viewer.render_thread_draw" << diagnostics::startupElapsedMs() << "ms";
+                QObject::connect(startupTraceWindow_, &QQuickWindow::frameSwapped, startupTraceWindow_, [] {
+                    const auto timing = diagnostics::startupContext();
+                    diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
+                                       QStringLiteral("viewer.first_image_submitted"), timing, false);
+                    qInfo() << "viewer.first_image_submitted" << timing.value(QStringLiteral("elapsedMs")).toInt() << "ms";
+                }, Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
+            }
             // A decode callback only supplies CPU data. Reveal the viewer after its texture
             // upload and draw commands exist; the following scene-graph frame removes the cover.
             const auto canvas = canvas_;

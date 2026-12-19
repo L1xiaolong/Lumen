@@ -147,6 +147,26 @@ LoadHandle ImageLoader::request(quint64 requestId, DecodeRequest request, Callba
     return requestImpl(requestId, std::move(request), std::move(callback), priorityFor(options), options.viewportManaged);
 }
 
+LoadHandle ImageLoader::requestFirstPreview(quint64 requestId, DecodeRequest request, Callback callback,
+                                           RequestOptions options, const QFileInfo& inspectedFile) {
+    std::optional<FileSnapshot> snapshot;
+    // Launch routing already inspected this file. Reuse its stat information, while
+    // leaving headerless RAW preset discovery on the ordinary worker path.
+    if (inspectedFile.filePath() == request.path && !RawPresetStore::isHeaderlessImage(request.path)) {
+        snapshot = FileSnapshot{
+            .absolutePath = inspectedFile.absoluteFilePath(),
+            .size = inspectedFile.size(),
+            .modifiedMs = inspectedFile.lastModified().toMSecsSinceEpoch(),
+            .browsable = DirectoryScanner::isBrowsableEntry(inspectedFile) && inspectedFile.isFile(),
+            .inferredRawParameters = std::nullopt,
+        };
+    }
+    const auto handle = requestImpl(requestId, std::move(request), std::move(callback),
+                                    priorityFor(options), options.viewportManaged, std::move(snapshot));
+    if (handle) startQueuedRequests();
+    return handle;
+}
+
 LoadHandle ImageLoader::requestAnalysis(AnalysisWork work, std::function<void(QVariantMap)> callback) {
     if (inFlight_.size() >= 512) { callback({}); return {}; }
     auto state = std::make_shared<LoadHandle::State>();
@@ -659,7 +679,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                             frameKey = keyPrefix + QLatin1Char('|') + result.frame->rawParameters->cacheKey() +
                                 QLatin1Char('|') + decoderIdentity;
                         }
-                        if (!metadataOnly) {
+                        if (!metadataOnly && (!self->viewerStandby_ || purpose == DecodePurpose::Preview)) {
                             // Encoded previews are already served from a larger preview or
                             // full frame in requestImpl(). Retaining every progressive size
                             // wastes pixels without providing another cache hit. RAW keeps
@@ -682,6 +702,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                         // Only discard fallbacks after global budget enforcement: a
                         // frame can fit its individual cache but exceed the total budget.
                         if (!metadataOnly && !result.frame->rawParameters && result.frame->qImage() &&
+                            !(self->preserveViewerPreviews_ && purpose == DecodePurpose::Full) &&
                             self->cacheFor(purpose).contains(frameKey)) {
                             const QString suffix = frameKey.mid(keyPrefix.size());
                             for (const auto& prefix : obsoletePreviewPrefixes)
@@ -731,12 +752,18 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                             break;
                         }
                     }
-                }, serialized]() mutable {
+                }, serialized, purpose = request.purpose, key, generation]() mutable {
                     if (!self) return;
                     if (serialized) --self->serializedRunning_;
                     else --self->parallelRunning_;
-                    self->completions_.push_back(std::move(completion));
-                    self->scheduleDispatch();
+                    const auto job = self->inFlight_.constFind(key);
+                    if (purpose == DecodePurpose::Preview && job != self->inFlight_.cend() &&
+                        job->generation == generation && job->priority >= 100) {
+                        completion();
+                    } else {
+                        self->completions_.push_back(std::move(completion));
+                    }
+                    if (self) self->scheduleDispatch();
                 },
                 Qt::QueuedConnection);
         };
@@ -815,6 +842,13 @@ void ImageLoader::dispatch() {
         completion();
         if (!alive) return;
     }
+    startQueuedRequests();
+    if (!completions_.empty() && !dispatchWake_.isActive())
+        dispatchWake_.start(std::max(1, 16 - int(completionClock_.elapsed())));
+    if (inFlight_.isEmpty() && completions_.empty()) dispatchTimer_.stop();
+}
+
+void ImageLoader::startQueuedRequests() {
     // Keep QThreadPool's own queue empty: queued jobs remain mutable and cancellable here.
     const bool resourcePressure = residentResourceBytes() > memoryBudget_ * 3 / 4;
     if (resourcePressure) {
@@ -874,9 +908,6 @@ void ImageLoader::dispatch() {
         if (best->serialized) { ++serializedRunning_; serializedPool_.start(std::move(best->work)); }
         else { ++parallelRunning_; pool_.start(std::move(best->work)); }
     }
-    if (!completions_.empty() && !dispatchWake_.isActive())
-        dispatchWake_.start(std::max(1, 16 - int(completionClock_.elapsed())));
-    if (inFlight_.isEmpty() && completions_.empty()) dispatchTimer_.stop();
 }
 
 void ImageLoader::scheduleJpegStripes(const QString& path, QSize size) {
@@ -1002,6 +1033,32 @@ void ImageLoader::clearTransientCaches() {
     fullCache_.clear();
 }
 
+void ImageLoader::setViewerStandby(bool idle) {
+    Q_ASSERT(thread() == QThread::currentThread());
+    if (viewerStandby_ == idle) return;
+    viewerStandby_ = idle;
+    if (!idle) {
+        sourceCache_->setBudget(std::min<qsizetype>(96LL * 1024 * 1024, memoryBudget_ / 4));
+        previewCache_.setMaximumCost(std::min(kDefaultMemoryBudget, memoryBudget_));
+        resourceMaintenanceTimer_.start();
+        return;
+    }
+
+    resourceMaintenanceTimer_.stop();
+    ++stripeSchedule_;
+    for (const auto& handle : imagePrefetchHandles_) handle.cancel();
+    for (const auto& handle : rawPrefetchHandles_) handle.cancel();
+    imagePrefetchHandles_.clear();
+    rawPrefetchHandles_.clear();
+    sourceCache_->setBudget(0);
+    fullCache_.clear();
+    thumbnailCache_.clear();
+    fileSnapshots_.clear();
+    // Keep a few recently decoded previews so the next open can bypass decoding.
+    constexpr qsizetype previewBudget = 32LL * 1024 * 1024;
+    previewCache_.setMaximumCost(std::min(previewBudget, memoryBudget_));
+}
+
 void ImageLoader::setRawParameters(const QString& path, const std::optional<RawImageParameters>& parameters) {
     const QString normalized = QFileInfo(path).absoluteFilePath();
     {
@@ -1122,7 +1179,8 @@ void ImageLoader::setMemoryBudget(qsizetype bytes) {
     // The per-worker admission limits must follow a reduced loader budget too.
     decodeWorkingBudget_->setMaximumBytes(memoryBudget_ / 2);
     resultBufferBudget_->setMaximumBytes(memoryBudget_ / 4);
-    sourceCache_->setBudget(std::min<qsizetype>(96LL * 1024 * 1024, memoryBudget_ / 4));
+    if (!viewerStandby_)
+        sourceCache_->setBudget(std::min<qsizetype>(96LL * 1024 * 1024, memoryBudget_ / 4));
     automaticFullLoadBudget_ =
         std::min<qsizetype>(256LL * 1024LL * 1024LL, memoryBudget_);
     enforceMemoryBudget(DecodePurpose::Full);

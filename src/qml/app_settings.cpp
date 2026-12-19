@@ -66,6 +66,7 @@ bool hasUpdateMirror() {
 constexpr auto kLanguageKey = "general/language";
 constexpr auto kThemeKey = "appearance/theme";
 constexpr auto kRestoreLastDirectoryKey = "general/restoreLastDirectory";
+constexpr auto kKeepViewerRunningKey = "viewer/keepRunning";
 constexpr auto kConfirmTrashKey = "general/confirmTrash";
 constexpr auto kAutomaticUpdateChecksKey = "updates/automaticChecks";
 constexpr auto kApplyEmbeddedColorProfilesKey = "color/applyEmbeddedProfiles";
@@ -265,6 +266,7 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
         theme_ = normalizedTheme(qEnvironmentVariable("MVPVIEW_THEME_OVERRIDE"));
     }
     restoreLastDirectory_ = settings.value(QLatin1String(kRestoreLastDirectoryKey), true).toBool();
+    keepViewerRunning_ = settings.value(QLatin1String(kKeepViewerRunningKey), false).toBool();
     confirmTrash_ = settings.value(QLatin1String(kConfirmTrashKey), true).toBool();
     automaticUpdateChecks_ =
         settings.value(QLatin1String(kAutomaticUpdateChecksKey), true).toBool();
@@ -373,6 +375,8 @@ bool AppSettings::darkTheme() const {
 }
 
 bool AppSettings::restoreLastDirectory() const { return restoreLastDirectory_; }
+
+bool AppSettings::keepViewerRunning() const { return keepViewerRunning_; }
 
 bool AppSettings::confirmTrash() const { return confirmTrash_; }
 
@@ -487,6 +491,14 @@ void AppSettings::setRestoreLastDirectory(bool restore) {
     restoreLastDirectory_ = restore;
     QSettings().setValue(QLatin1String(kRestoreLastDirectoryKey), restore);
     emit restoreLastDirectoryChanged();
+}
+
+void AppSettings::setKeepViewerRunning(bool enabled) {
+    if (keepViewerRunning_ == enabled)
+        return;
+    keepViewerRunning_ = enabled;
+    QSettings().setValue(QLatin1String(kKeepViewerRunningKey), enabled);
+    emit keepViewerRunningChanged();
 }
 
 void AppSettings::setConfirmTrash(bool confirm) {
@@ -1109,6 +1121,7 @@ void AppSettings::restoreDefaults() {
     setLanguage(QStringLiteral("system"));
     setTheme(QStringLiteral("system"));
     setRestoreLastDirectory(true);
+    setKeepViewerRunning(false);
     setConfirmTrash(true);
     setAutomaticUpdateChecks(true);
     if (!ignoredUpdateVersion_.isEmpty()) {

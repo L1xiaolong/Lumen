@@ -36,6 +36,8 @@ class AppSettings final : public QObject {
     Q_PROPERTY(bool darkTheme READ darkTheme NOTIFY themeChanged)
     Q_PROPERTY(bool restoreLastDirectory READ restoreLastDirectory WRITE setRestoreLastDirectory
                    NOTIFY restoreLastDirectoryChanged)
+    Q_PROPERTY(bool keepViewerRunning READ keepViewerRunning WRITE setKeepViewerRunning
+                   NOTIFY keepViewerRunningChanged)
     Q_PROPERTY(bool confirmTrash READ confirmTrash WRITE setConfirmTrash NOTIFY confirmTrashChanged)
     Q_PROPERTY(bool automaticUpdateChecks READ automaticUpdateChecks WRITE setAutomaticUpdateChecks
                    NOTIFY automaticUpdateChecksChanged)
@@ -81,6 +83,7 @@ class AppSettings final : public QObject {
     [[nodiscard]] QString theme() const;
     [[nodiscard]] bool darkTheme() const;
     [[nodiscard]] bool restoreLastDirectory() const;
+    [[nodiscard]] bool keepViewerRunning() const;
     [[nodiscard]] bool confirmTrash() const;
     [[nodiscard]] bool automaticUpdateChecks() const;
     [[nodiscard]] bool applyEmbeddedColorProfiles() const;
@@ -121,6 +124,7 @@ class AppSettings final : public QObject {
     void setLanguage(const QString& language);
     void setTheme(const QString& theme);
     void setRestoreLastDirectory(bool restore);
+    void setKeepViewerRunning(bool enabled);
     void setConfirmTrash(bool confirm);
     void setAutomaticUpdateChecks(bool enabled);
     void setApplyEmbeddedColorProfiles(bool enabled);
@@ -162,6 +166,7 @@ class AppSettings final : public QObject {
     void languageChanged();
     void themeChanged();
     void restoreLastDirectoryChanged();
+    void keepViewerRunningChanged();
     void confirmTrashChanged();
     void automaticUpdateChecksChanged();
     void updateStateChanged();
@@ -200,6 +205,7 @@ class AppSettings final : public QObject {
     QString language_;
     QString theme_;
     bool restoreLastDirectory_ = true;
+    bool keepViewerRunning_ = false;
     bool confirmTrash_ = true;
     bool automaticUpdateChecks_ = true;
     bool startupUpdateCheckScheduled_ = false;

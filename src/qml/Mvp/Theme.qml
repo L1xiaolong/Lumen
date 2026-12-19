@@ -2,8 +2,9 @@ pragma Singleton
 import QtQuick
 
 QtObject {
-    property bool darkMode: false
-    property string canvasBackgroundMode: "dark"
+    property bool darkMode: typeof appSettings !== "undefined" && appSettings.darkTheme
+    property string canvasBackgroundMode: typeof appSettings !== "undefined"
+        ? appSettings.canvasBackground : "dark"
 
     // Neutral Zinc-inspired flat surfaces (Linear / Notion / Codex layered aesthetic).
     readonly property color shellSurface: darkMode ? "#101012" : "#F5F5F7"
