@@ -20,6 +20,13 @@ on:
       artifacts_run_id:
         description: Reuse the installers from a completed Release run after a publishing-only fix
         type: string
+      publish_runner:
+        description: Runner for distributing already-built installers
+        type: choice
+        default: ubuntu-latest
+        options:
+          - ubuntu-latest
+          - macos-15
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -358,7 +365,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.validate.result == 'success' &&
       (needs.package.result == 'success' || (inputs.artifacts_run_id != '' && needs.package.result == 'skipped'))
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.publish_runner || 'ubuntu-latest' }}
     concurrency:
       group: release-distribution
       queue: max
