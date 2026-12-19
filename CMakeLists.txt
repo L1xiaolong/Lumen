@@ -8,6 +8,8 @@ option(MVPVIEW_ENABLE_CRASHPAD "Enable macOS Crashpad crash capture when the pin
 option(MVPVIEW_ENABLE_UI_TESTS "Build and register native window interaction tests" OFF)
 set(MVPVIEW_GITHUB_REPOSITORY "L1xiaolong/Lumen" CACHE STRING
     "GitHub owner/repository used for project links and fork updates")
+set(MVPVIEW_UPDATE_MIRROR_HOST "" CACHE STRING
+    "Optional HTTPS host serving /latest/release.json and mirrored installers")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

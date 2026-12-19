@@ -30,6 +30,7 @@ Options:
 
 Environment:
   MVPVIEW_GITHUB_REPOSITORY  GitHub owner/repository embedded in update links.
+  MVPVIEW_UPDATE_MIRROR_HOST Optional HTTPS mirror host for update metadata/installers.
   MVPVIEW_SPARKLE_FRAMEWORK  Sparkle.framework in the official Sparkle distribution.
   MVPVIEW_SPARKLE_PUBLIC_KEY EdDSA public key for signed in-app updates.
 
@@ -195,6 +196,7 @@ if [[ -n "$qt_prefix" ]]; then
         -DMVPVIEW_ENABLE_CRASHPAD="$enable_crashpad" \
         -DMVPVIEW_SPARKLE_FRAMEWORK="$sparkle_framework" \
         -DMVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY:-}" \
+        -DMVPVIEW_UPDATE_MIRROR_HOST="${MVPVIEW_UPDATE_MIRROR_HOST:-}" \
         -DCMAKE_PREFIX_PATH="$qt_prefix;$brew_prefix" \
         -DQt6_DIR="$qt_prefix/lib/cmake/Qt6" \
         "${image_format_args[@]}"
@@ -207,6 +209,7 @@ else
         -DMVPVIEW_ENABLE_CRASHPAD="$enable_crashpad" \
         -DMVPVIEW_SPARKLE_FRAMEWORK="$sparkle_framework" \
         -DMVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY:-}" \
+        -DMVPVIEW_UPDATE_MIRROR_HOST="${MVPVIEW_UPDATE_MIRROR_HOST:-}" \
         "${image_format_args[@]}"
     echo "Building preset: $preset (-j $jobs)"
     cmake --build --preset "$preset" -j "$jobs"

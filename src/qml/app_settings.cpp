@@ -43,12 +43,26 @@
 #ifndef MVPVIEW_GITHUB_REPOSITORY
 #define MVPVIEW_GITHUB_REPOSITORY ""
 #endif
+#ifndef MVPVIEW_UPDATE_MIRROR_HOST
+#define MVPVIEW_UPDATE_MIRROR_HOST ""
+#endif
 
 namespace mvpview {
 namespace {
 constexpr auto kDefaultRepositorySlug = "L1xiaolong/Lumen";
-constexpr auto kCosHost = "lumen-1328255054.cos.ap-guangzhou.myqcloud.com";
 constexpr auto kDownloadPage = "https://lumen-image-viewer.pages.dev/#download";
+
+QString updateMirrorHost() {
+    const QString configured = QString::fromUtf8(MVPVIEW_UPDATE_MIRROR_HOST).trimmed();
+    if (configured.isEmpty() || configured.contains(QLatin1Char('/')) ||
+        configured.contains(QLatin1Char(':')))
+        return {};
+    return configured;
+}
+
+bool hasUpdateMirror() {
+    return !updateMirrorHost().isEmpty();
+}
 constexpr auto kLanguageKey = "general/language";
 constexpr auto kThemeKey = "appearance/theme";
 constexpr auto kRestoreLastDirectoryKey = "general/restoreLastDirectory";
@@ -99,7 +113,7 @@ QString platformInstallerSuffix() {
 QUrl cosUrl(const QString& path) {
     QUrl url;
     url.setScheme(QStringLiteral("https"));
-    url.setHost(QLatin1String(kCosHost));
+    url.setHost(updateMirrorHost());
     url.setPath(path);
     return url;
 }
@@ -227,7 +241,8 @@ QUrl AppSettings::repositoryUrl(const QString& suffix) {
 }
 
 QUrl AppSettings::latestReleaseApiUrl() {
-    if (repositorySlug().compare(QLatin1String(kDefaultRepositorySlug), Qt::CaseInsensitive) == 0)
+    if (hasUpdateMirror() &&
+        repositorySlug().compare(QLatin1String(kDefaultRepositorySlug), Qt::CaseInsensitive) == 0)
         return cosUrl(QStringLiteral("/latest/release.json"));
     return QUrl(
         QStringLiteral("https://api.github.com/repos/%1/releases/latest").arg(repositorySlug()));
@@ -733,7 +748,8 @@ void AppSettings::checkForUpdates(bool showDetails) {
         return;
     }
     QNetworkRequest request{endpoint};
-    const bool fromCos = endpoint.host() == QLatin1String(kCosHost);
+    const bool fromCos = hasUpdateMirror() &&
+                         endpoint.host().compare(updateMirrorHost(), Qt::CaseInsensitive) == 0;
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Lumen/%1").arg(applicationVersion()));
     request.setRawHeader("Accept", fromCos ? "application/json" : "application/vnd.github+json");
@@ -906,8 +922,10 @@ void AppSettings::beginInstallerDownload() {
     QNetworkRequest request{installerUrl_};
     request.setHeader(QNetworkRequest::UserAgentHeader,
                       QStringLiteral("Lumen/%1").arg(applicationVersion()));
+    const bool fromMirror = hasUpdateMirror() &&
+                            installerUrl_.host().compare(updateMirrorHost(), Qt::CaseInsensitive) == 0;
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         installerUrl_.host() == QLatin1String(kCosHost)
+                         fromMirror
                              ? QNetworkRequest::SameOriginRedirectPolicy
                              : QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(60'000);

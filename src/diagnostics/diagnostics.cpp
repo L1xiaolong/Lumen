@@ -159,18 +159,25 @@ Level parseLevel(const QString& name) {
 QString operationId() { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
 QString redact(QString text) {
     // Most structured values are UUIDs, file hashes and enum labels. Avoid the regex engine
-    // on these hot-path values while retaining identical filtering for paths/URLs/secrets.
+    // on these hot-path values while retaining identical filtering for paths/URLs/emails/secrets.
     if (!text.contains(QLatin1Char('/')) && !text.contains(QLatin1Char('\\'))
-        && !text.contains(QLatin1Char(':')) && !text.contains(QLatin1Char('='))) return text.left(4096);
+        && !text.contains(QLatin1Char(':')) && !text.contains(QLatin1Char('='))
+        && !text.contains(QLatin1Char('@')) && !text.contains(QLatin1Char(' '))) return text.left(4096);
     // Unstructured external diagnostics are best-effort sanitized; structured events never use paths.
     static const QRegularExpression url(QStringLiteral(R"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+)"));
+    static const QRegularExpression email(QStringLiteral(R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)"));
+    static const QRegularExpression bearer(QStringLiteral(R"((?i)\bbearer\s+[A-Za-z0-9._~+/=-]+)"));
+    static const QRegularExpression secret(QStringLiteral(R"((?i)\b(token|authorization|password|passwd|secret|api[_-]?key|access[_-]?key|cookie)\s*[:=]\s*\S+)"));
     static const QRegularExpression win(QStringLiteral(R"((?:[a-zA-Z]:[\\/]|\\\\)[^\r\n"'<>]+)"));
+    static const QRegularExpression quotedUnixPath(QStringLiteral(R"((?<=["'])/(?:[^"'<>\r\n]+)(?=["']))"));
     static const QRegularExpression unixPath(QStringLiteral(R"((?<!\w)/(?:[^\s"'<>]+))"));
-    static const QRegularExpression secret(QStringLiteral(R"((?i)(token|authorization|password|secret)\s*[:=]\s*\S+)"));
     text.replace(url, QStringLiteral("<url>"));
-    text.replace(win, QStringLiteral("<path>"));
-    text.replace(unixPath, QStringLiteral("<path>"));
+    text.replace(email, QStringLiteral("<email>"));
+    text.replace(bearer, QStringLiteral("<secret>"));
     text.replace(secret, QStringLiteral("<secret>"));
+    text.replace(win, QStringLiteral("<path>"));
+    text.replace(quotedUnixPath, QStringLiteral("<path>"));
+    text.replace(unixPath, QStringLiteral("<path>"));
     return text.left(4096);
 }
 // Structured contexts must not leak paths, URLs, credentials or image data, even when a caller

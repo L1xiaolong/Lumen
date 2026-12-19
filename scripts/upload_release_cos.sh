@@ -7,12 +7,18 @@ if (( $# < 3 || $# > 4 )); then
   exit 2
 fi
 
-: "${COS_SECRET_ID:?COS_SECRET_ID is required}"
-: "${COS_SECRET_KEY:?COS_SECRET_KEY is required}"
-python3 -c 'import qcloud_cos' || { echo "cos-python-sdk-v5 is required" >&2; exit 1; }
+if [[ -n "${LUMEN_COSCLI_CONFIG:-}" ]]; then
+  : "${LUMEN_COSCLI_ALIAS:?LUMEN_COSCLI_ALIAS is required}"
+  command -v coscli >/dev/null
+else
+  : "${COS_SECRET_ID:?COS_SECRET_ID is required}"
+  : "${COS_SECRET_KEY:?COS_SECRET_KEY is required}"
+fi
+python3 -c 'import qcloud_cos, crcmod' || { echo "cos-python-sdk-v5 is required" >&2; exit 1; }
 
-export COS_BUCKET="${COS_BUCKET:-lumen-1328255054}"
-export COS_REGION="${COS_REGION:-ap-guangzhou}"
+: "${COS_BUCKET:?COS_BUCKET is required}"
+: "${COS_REGION:?COS_REGION is required}"
+export COS_BUCKET COS_REGION
 base="https://${COS_BUCKET}.cos.${COS_REGION}.myqcloud.com"
 tag="$1"
 mac_installer="$2"
@@ -28,6 +34,7 @@ trap 'rm -rf -- "$work"' EXIT
 python3 - "$work" "$base" "$tag" "$notes" "$mac_installer" "$windows_installer" "$appcast" <<'PY'
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -67,7 +74,7 @@ if appcast:
 
 release = {
     "tag_name": tag,
-    "html_url": "https://lumen-image-viewer.pages.dev/#download",
+    "html_url": os.environ.get("DOWNLOAD_PAGE_URL", "https://lumen-image-viewer.pages.dev/#download"),
     "body": Path(notes).read_text(encoding="utf-8"),
     "draft": False,
     "prerelease": not bool(re.fullmatch(r"v\d+\.\d+\.\d+", tag)),
@@ -113,8 +120,9 @@ fi
 transfer() {
   local source="$1" key="$2" content_type="${3:-}"
   echo "Transferring ${source##*/} to cos://${COS_BUCKET}/${key}"
-  python3 - "$source" "$key" "$content_type" <<'PY'
+  python3 - "$source" "$key" "$content_type" "$work" <<'PY'
 import os
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -124,16 +132,9 @@ import crcmod
 from qcloud_cos import CosConfig, CosS3Client
 from qcloud_cos.cos_exception import CosClientError, CosServiceError
 
-source, key, content_type = sys.argv[1:]
+source, key, content_type, work = sys.argv[1:]
 bucket = os.environ["COS_BUCKET"]
 region = os.environ["COS_REGION"]
-config = CosConfig(
-    Region=region, Scheme="https", Timeout=60, AutoSwitchDomainOnRetry=True,
-    SecretId=os.environ["COS_SECRET_ID"].strip(),
-    SecretKey=os.environ["COS_SECRET_KEY"].strip(),
-    Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
-)
-client = CosS3Client(config, retry=2)
 
 
 def has_matching_object(path, size):
@@ -188,13 +189,34 @@ def upload_multipart(path, size, headers):
         raise
 
 
+if content_type:
+    path = Path(source).resolve()
+    size = path.stat().st_size
+    if has_matching_object(path, size):
+        print(f"Reusing {key} after matching size and CRC64", flush=True)
+        sys.exit(0)
+
+if coscli_config := os.environ.get("LUMEN_COSCLI_CONFIG"):
+    target = f"cos://{os.environ['LUMEN_COSCLI_ALIAS']}"
+    command = ["coscli", "cp", "--config-path", coscli_config, "--init-skip",
+               "--disable-log", "--check-point=false", "--fail-output=false", "--process-log=false",
+               "--err-retry-num", "2"]
+    if content_type:
+        command += [str(path), f"{target}/{key}", "--part-size", "1", "--thread-num", "4",
+                    "--meta", f"Content-Type:{content_type}#Cache-Control:no-cache"]
+    else:
+        command += [f"{target}/{source}", f"{target}/{key}", "--part-size", "64"]
+    sys.exit(subprocess.call(command, cwd=work))
+
+config = CosConfig(
+    Region=region, Scheme="https", Timeout=60, AutoSwitchDomainOnRetry=True,
+    SecretId=os.environ["COS_SECRET_ID"].strip(),
+    SecretKey=os.environ["COS_SECRET_KEY"].strip(),
+    Token=os.environ.get("COS_SESSION_TOKEN", "").strip() or None,
+)
+client = CosS3Client(config, retry=2)
 try:
     if content_type:
-        path = Path(source)
-        size = path.stat().st_size
-        if has_matching_object(path, size):
-            print(f"Reusing {key} after matching size and CRC64", flush=True)
-            sys.exit(0)
         headers = {"ContentType": content_type, "CacheControl": "no-cache"}
         if size > 1024 * 1024:
             upload_multipart(path, size, headers)

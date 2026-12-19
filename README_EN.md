@@ -12,7 +12,8 @@
   <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
   <a href="#building-from-source"><img src="https://img.shields.io/badge/Qt-6.9%2B-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.9+"></a>
   <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Source-MIT-6366F1" alt="Source: MIT License"></a>
+  <a href="THIRD_PARTY_NOTICES.md"><img src="https://img.shields.io/badge/Binaries-GPL--2.0%2B%20(Exiv2)-4B5563" alt="Bundled Binaries: GPL-2.0-or-later (Exiv2)"></a>
   <a href="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml"><img src="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml/badge.svg?label=CI%20%26%20Release" alt="CI &amp; Release status"></a>
 </p>
 
@@ -295,9 +296,17 @@ The script also supports `-Toolchain msvc` (Visual Studio 2022 x64) with a match
 
 ---
 
+## Privacy & Network
+
+- **Local-first, no telemetry**: Lumen includes no analytics, tracking, or advertising SDKs. Image browsing, decoding, histograms, and diagnostic logs stay local; macOS Crashpad stores reports locally only with network uploads disabled.
+- **Automatic update checks**: By default, Lumen sends an HTTPS request to the configured update endpoint after startup to check for new releases (standard HTTP headers include your IP address and `User-Agent: Lumen/<version>`). Turn this off under **Settings → General → Automatically check for updates** for fully offline use.
+- **Diagnostic exports**: Exported diagnostic ZIP archives exclude crash dumps (`.dmp`) by default, and the UI warns before opting in that dumps may contain file paths and memory fragments.
+
+---
+
 ## Distribution and Licensing
 
-**Original code and assets are licensed under MIT. Complete installers bundling third-party dependencies must also comply with those dependencies' licenses.**
+**Original source code and assets are licensed under MIT. Complete installers bundling Exiv2 (GPL-2.0-or-later) must be distributed under GPL-2.0-or-later-compatible terms.**
 
-- **Project code & original assets**: Licensed under the [MIT License](LICENSE). All 20×20 UI SVG icons are project-authored artwork.
-- **Third-party components**: Qt, LibRaw, Exiv2, libjpeg-turbo, libpng, libtiff, giflib, libjxl, OpenEXR, LittleCMS, miniz, Sparkle, and optional libdeflate, zstd, and Crashpad retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). In particular, [Exiv2 is licensed under GPL-2.0-or-later](https://exiv2.org/download.html), so distributing a complete application linked against it requires complying with the applicable GPL licensing and source-delivery requirements.
+- **Project source & original assets**: Licensed under the [MIT License](LICENSE). All 20×20 UI SVG icons are project-authored artwork.
+- **Prebuilt installers & third-party components**: Qt, LibRaw, Exiv2, libjpeg-turbo, libpng, libtiff, giflib, libjxl, OpenEXR, LittleCMS, miniz, libdeflate (including `third_party/deflate_stream`), Sparkle, and optional zstd and Crashpad retain their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). In particular, [Exiv2 is licensed under GPL-2.0-or-later](https://exiv2.org/download.html), so distributing a complete application linked against it requires complying with the applicable GPL licensing and source-delivery requirements.

@@ -12,7 +12,8 @@
   <a href="https://lumen-image-viewer.pages.dev/#download"><img src="https://img.shields.io/badge/Windows-x64-0078D4" alt="Windows x64"></a>
   <a href="#源码构建"><img src="https://img.shields.io/badge/Qt-6.9%2B-41CD52?logo=qt&amp;logoColor=white" alt="Qt 6.9+"></a>
   <a href="CMakeLists.txt"><img src="https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&amp;logoColor=white" alt="C++20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Source-MIT-6366F1" alt="源码许可证：MIT"></a>
+  <a href="THIRD_PARTY_NOTICES.md"><img src="https://img.shields.io/badge/Binaries-GPL--2.0%2B%20(Exiv2)-4B5563" alt="完整安装包（含 Exiv2）：GPL-2.0-or-later"></a>
   <a href="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml"><img src="https://github.com/L1xiaolong/Lumen/actions/workflows/release.yml/badge.svg?label=CI%20%26%20Release" alt="CI &amp; Release status"></a>
 </p>
 
@@ -295,9 +296,17 @@ cmake --build --preset windows-msys2-release --parallel
 
 ---
 
+## 隐私与联网说明
+
+- **本地优先，无遥测**：Lumen 不集成任何统计、埋点或广告 SDK。图像浏览、解码、直方图与诊断日志均在本地完成；macOS Crashpad 仅在本地记录崩溃信息，不启用网络上传。
+- **自动检查更新**：应用默认在启动后向配置的更新源发起 HTTPS 请求以检查新版本（请求会按常规 HTTP 协议携带访问 IP 与 `User-Agent: Lumen/<version>`）。如需完全离线使用，可在「设置 → 通用 → 自动检查更新」中关闭。
+- **诊断导出**：导出诊断 ZIP 时默认不包含崩溃转储（`.dmp`），并会在界面提示转储文件可能包含本地路径与内存片段。
+
+---
+
 ## 分发与许可证
 
-**原创代码与资源采用 MIT 许可证；包含第三方依赖的完整安装包须同时遵守所链接组件的许可证。**
+**自研源码与原创资源采用 MIT 许可证；绑定 Exiv2（GPL-2.0-or-later）的官方完整安装包须按 GPL-2.0-or-later 兼容条款分发。**
 
-- **项目代码与原创资源**：采用 [MIT 许可证](LICENSE)。界面 20×20 SVG 图标均为本项目原创绘制。
-- **第三方组件**：Qt、LibRaw、Exiv2、libjpeg-turbo、libpng、libtiff、giflib、libjxl、OpenEXR、LittleCMS、miniz、Sparkle 及可选 libdeflate、zstd、Crashpad 等保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。其中 [Exiv2 采用 GPL-2.0-or-later](https://exiv2.org/download.html)，分发链接该库的完整应用时需满足相应 GPL 许可与源码交付要求。
+- **项目源码与原创资源**：采用 [MIT 许可证](LICENSE)。界面 20×20 SVG 图标均为本项目原创绘制。
+- **预编译安装包与第三方组件**：Qt、LibRaw、Exiv2、libjpeg-turbo、libpng、libtiff、giflib、libjxl、OpenEXR、LittleCMS、miniz、libdeflate（含 `third_party/deflate_stream`）、Sparkle 及可选 zstd、Crashpad 等保留各自许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。其中 [Exiv2 采用 GPL-2.0-or-later](https://exiv2.org/download.html)，分发链接该库的完整应用时需满足相应 GPL 许可与源码交付要求。

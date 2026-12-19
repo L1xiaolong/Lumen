@@ -120,7 +120,7 @@ Rectangle {
             }
         }
         // Project-relative display: if inside an opened Project, slice from that Project root
-        // so "/Users/li/code/Lumen/test_images" displays crisply as "test_images" (full path on hover/click).
+        // so "/path/to/photos/test_images" displays crisply as "test_images" (full path on hover/click).
         const projects = projectList || []
         const normCurrent = normalizeForCompare(path)
         let bestMatchIndex = -1

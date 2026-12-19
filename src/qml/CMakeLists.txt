@@ -219,6 +219,7 @@ target_include_directories(LumenQml PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(LumenQml PRIVATE
     MVPVIEW_PROJECT_VERSION="${PROJECT_VERSION}"
     MVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY}"
+    MVPVIEW_UPDATE_MIRROR_HOST="${MVPVIEW_UPDATE_MIRROR_HOST}"
 )
 target_link_libraries(LumenQml PRIVATE
     mvpview_browser_backend

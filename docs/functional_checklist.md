@@ -7,7 +7,7 @@
 
 ## 0. 自动化测试基线（改完代码先跑）
 
-仓库 [tests/CMakeLists.txt](file:///Users/li/code/Lumen/tests/CMakeLists.txt) 已内置以下自动化测试，构建后可直接用 `ctest --output-on-failure` 运行：
+本地测试目录 `tests/`（若存在；被 `.gitignore` 忽略，不包含在公开仓库中）中的 `tests/CMakeLists.txt` 定义了以下自动化测试，构建后可用 `ctest --output-on-failure` 运行：
 
 - [ ] `panorama_source`（360° 全景源与瓦片解析；发版前可加跑 `panorama_source_32k`）
 - [ ] `exr_histogram`（OpenEXR 浮点直方图计算）
@@ -28,7 +28,7 @@
 - [ ] **搜索与筛选**：`⌘F` / `Ctrl+F` 搜索过滤生效，格式筛选切换与清空正常。
 - [ ] **全屏看图**：双击进入全屏，左右切图、滚轮缩放、拖拽平移、`F` 适应、`1` 1:1 正常，双击或 `Esc` 退出并定位到最后浏览的图片。
 - [ ] **多图对比**：选 2 张图按 `C` 进入对比，同步缩放/平移、拉帘模式、按住 `B` 预览、HUD 开关均正常，`Esc` 正常返回。
-- [ ] **专业格式**：打开 `test_images/` 中至少一张相机 RAW（`.CR3`/`.DNG`）、`.exr`/`.jxl`、无头 `.raw`/`.yuv` 与全景 JPEG，均能正确解码且无崩溃。
+- [ ] **专业格式**：打开本地测试目录 `test_images/`（未随仓库分发）中至少一张相机 RAW（`.CR3`/`.DNG`）、`.exr`/`.jxl`、无头 `.raw`/`.yuv` 与全景 JPEG，均能正确解码且无崩溃。
 - [ ] **编辑与撤销**：执行一次重命名或旋转，按 `⌘Z` / `Ctrl+Z` 撤销、再按 `⇧⌘Z` / `Ctrl+Y` 重做，磁盘文件与界面同步刷新。
 - [ ] **设置即时生效**：切换亮/暗主题与中/英文界面，所有区域（含 C++ 状态栏与属性字段）立即刷新。
 
@@ -36,7 +36,7 @@
 
 ## 2. 启动、命令行与窗口生命周期
 
-对应代码：[main.cpp](file:///Users/li/code/Lumen/src/qml/main.cpp)、[Main.qml](file:///Users/li/code/Lumen/src/qml/Main.qml)、[window_chrome_controller.h](file:///Users/li/code/Lumen/src/qml/window_chrome_controller.h)
+对应代码：[main.cpp](../src/qml/main.cpp)、[Main.qml](../src/qml/Main.qml)、[window_chrome_controller.h](../src/qml/window_chrome_controller.h)
 
 - [ ] **无参启动**：开启「恢复上次目录」时进入上次目录并恢复滚动偏移；关闭时进入用户主目录。
 - [ ] **命令行参数**：
@@ -55,7 +55,7 @@
 
 ## 3. 侧栏项目树与路径导航
 
-对应代码：[FolderNavigator.qml](file:///Users/li/code/Lumen/src/qml/Mvp/FolderNavigator.qml)、[PaneHeader.qml](file:///Users/li/code/Lumen/src/qml/Mvp/PaneHeader.qml)
+对应代码：[FolderNavigator.qml](../src/qml/Mvp/FolderNavigator.qml)、[PaneHeader.qml](../src/qml/Mvp/PaneHeader.qml)
 
 - [ ] **侧栏显隐与调宽**：点击按钮或按 `⌥⌘S`（macOS）/ `Ctrl+B`（Win）折叠/展开侧栏；拖拽分割条调节宽度，双击分割条恢复默认宽度。
 - [ ] **快捷操作区**：顶部品牌菜单（关于 / 快捷键 / 检查更新 / 设置 / 日志诊断 / GitHub）、打开文件夹、添加分屏（显示当前分屏数徽章）、新建文件夹按钮均正常。
@@ -77,7 +77,7 @@
 
 ## 4. 浏览视图（网格 / 列表 / 画廊）、筛选与排序
 
-对应代码：[BrowsePage.qml](file:///Users/li/code/Lumen/src/qml/Pages/BrowsePage.qml)、[BrowserPane.qml](file:///Users/li/code/Lumen/src/qml/Mvp/BrowserPane.qml)、[SortMenu.qml](file:///Users/li/code/Lumen/src/qml/Mvp/SortMenu.qml)
+对应代码：[BrowsePage.qml](../src/qml/Pages/BrowsePage.qml)、[BrowserPane.qml](../src/qml/Mvp/BrowserPane.qml)、[SortMenu.qml](../src/qml/Mvp/SortMenu.qml)
 
 ### 4.1 网格视图（Grid）
 - [ ] 顶部子文件夹条正常显示：左键进入、`⌥/Alt+点击` 分屏打开、`⌘/Ctrl+点击` 多选、右键弹出文件夹菜单、支持拖放文件进子文件夹、滚轮横向滚动。
@@ -107,7 +107,7 @@
 
 ## 5. 多窗格工作区（1–4 分屏）与对比暂存栏
 
-对应代码：[browse_workspace_controller.h](file:///Users/li/code/Lumen/src/qml/browse_workspace_controller.h)、[CompareStagingDock.qml](file:///Users/li/code/Lumen/src/qml/Mvp/CompareStagingDock.qml)
+对应代码：[browse_workspace_controller.h](../src/qml/browse_workspace_controller.h)、[CompareStagingDock.qml](../src/qml/Mvp/CompareStagingDock.qml)
 
 - [ ] **1–4 分屏切换**：添加/关闭窗格在 1 窗格、2 左右分屏、3 三列分屏、4（2×2 网格）间切换正常；3–4 分屏时网格/画廊按规则受限（2 分屏禁用画廊，3–4 分屏仅列表）。
 - [ ] **分割条复位**：拖拽窗格分割条正常调整比例，双击分割条恢复等宽/等高。
@@ -124,7 +124,7 @@
 
 ## 6. 图像解码与专业格式支持
 
-对应代码：[supported_image_formats.cpp](file:///Users/li/code/Lumen/src/io/supported_image_formats.cpp)、[camera_raw_decoder.cpp](file:///Users/li/code/Lumen/src/io/camera_raw_decoder.cpp)、[jxl_exr_decoder.cpp](file:///Users/li/code/Lumen/src/io/jxl_exr_decoder.cpp)、[raw_image_decoder.cpp](file:///Users/li/code/Lumen/src/io/raw_image_decoder.cpp)
+对应代码：[supported_image_formats.cpp](../src/io/supported_image_formats.cpp)、[camera_raw_decoder.cpp](../src/io/camera_raw_decoder.cpp)、[jxl_exr_decoder.cpp](../src/io/jxl_exr_decoder.cpp)、[raw_image_decoder.cpp](../src/io/raw_image_decoder.cpp)
 
 - [ ] **常见格式**：JPEG（含超大分辨率渐进/局部解码、EXIF 方向、Gain Map 元数据）、PNG（含透明通道与 16-bit）、BMP/DIB、GIF。
 - [ ] **多帧序列**：GIF、APNG、MPO 及多帧无头 RAW/YUV，能正确识别总帧数并在全屏逐帧切换。
@@ -140,7 +140,7 @@
 
 ## 7. 全屏看图与多帧浏览
 
-对应代码：[FullScreenPage.qml](file:///Users/li/code/Lumen/src/qml/Pages/FullScreenPage.qml)、[full_screen_controller.h](file:///Users/li/code/Lumen/src/qml/full_screen_controller.h)
+对应代码：[FullScreenPage.qml](../src/qml/Pages/FullScreenPage.qml)、[full_screen_controller.h](../src/qml/full_screen_controller.h)
 
 - [ ] **进入与退出**：
   - [ ] 普通/最大化主窗口下进入全屏，启用无边框全屏呈现窗口且主窗口正确隐藏（不卡顿）；退出后主窗口恢复原有普通/最大化状态，且选中并滚动定位到最后查看的图片。
@@ -165,7 +165,7 @@
 
 ## 8. 360° 全景预览（Panorama）
 
-对应代码：[ProductionPanoramaCanvas.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ProductionPanoramaCanvas.qml)、[panorama_canvas.h](file:///Users/li/code/Lumen/src/qml/panorama_canvas.h)
+对应代码：[ProductionPanoramaCanvas.qml](../src/qml/Mvp/ProductionPanoramaCanvas.qml)、[panorama_canvas.h](../src/qml/panorama_canvas.h)
 
 - [ ] **自动识别与切换**：带 GPano 等距柱状 JPEG 在缩略图显示 `360` 徽章；全屏按 `V` 或右键「以 360° 查看 / 切换到平面视图」自由切换（非全景图无此入口）。
 - [ ] **视角与缩放控制**：
@@ -181,7 +181,7 @@
 
 ## 9. 多图同步对比工作台（ComparePage）
 
-对应代码：[ComparePage.qml](file:///Users/li/code/Lumen/src/qml/Pages/ComparePage.qml)、[compare_controller.h](file:///Users/li/code/Lumen/src/qml/compare_controller.h)、[qml_image_canvas.cpp](file:///Users/li/code/Lumen/src/qml/qml_image_canvas.cpp)
+对应代码：[ComparePage.qml](../src/qml/Pages/ComparePage.qml)、[compare_controller.h](../src/qml/compare_controller.h)、[qml_image_canvas.cpp](../src/qml/qml_image_canvas.cpp)
 
 - [ ] **多图布局**：2 图左右分栏、3 图三列、4 图 2×2 网格均正确铺满，点击某图槽位短暂高亮对应槽位焦点边框。
 - [ ] **对比模式（2 图专属）**：
@@ -202,7 +202,7 @@
 
 ## 10. 检视器：图像属性、直方图与报告导出
 
-对应代码：[ImagePropertiesContent.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ImagePropertiesContent.qml)、[PropertiesHistogram.qml](file:///Users/li/code/Lumen/src/qml/Mvp/PropertiesHistogram.qml)、[properties_export.h](file:///Users/li/code/Lumen/src/qml/properties_export.h)
+对应代码：[ImagePropertiesContent.qml](../src/qml/Mvp/ImagePropertiesContent.qml)、[PropertiesHistogram.qml](../src/qml/Mvp/PropertiesHistogram.qml)、[properties_export.h](../src/qml/properties_export.h)
 
 - [ ] **面板交互**：浏览页通过工具栏图标、右键「属性」或快捷键（macOS `⌘I` / Win `Alt+Enter`）开关右侧检视器；拖拽左边缘调宽（320–480px）；窗口较窄时自动转为浮层覆盖模式；全屏页为可拖拽独立弹窗。
 - [ ] **概览 Tab（Overview）**：
@@ -221,7 +221,7 @@
 
 ## 11. RAW / YUV 显影参数与预设
 
-对应代码：[RawParametersContent.qml](file:///Users/li/code/Lumen/src/qml/Mvp/RawParametersContent.qml)、[raw_parameters_controller.h](file:///Users/li/code/Lumen/src/qml/raw_parameters_controller.h)
+对应代码：[RawParametersContent.qml](../src/qml/Mvp/RawParametersContent.qml)、[raw_parameters_controller.h](../src/qml/raw_parameters_controller.h)
 
 - [ ] **入口与状态**：选中 `.raw`/`.yuv`/`.rkraw` 时检视器「RAW / YUV」标签亮起指示点，右键或工具栏可直接打开；全屏遇到未配置参数的无头 RAW/YUV 时可点击提示卡片按钮直接配置。
 - [ ] **参数联动显隐**：
@@ -236,7 +236,7 @@
 
 ## 12. 文件操作、原地编辑、导出与 20 步撤销
 
-对应代码：[ItemContextMenu.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ItemContextMenu.qml)、[BatchRenameDialog.qml](file:///Users/li/code/Lumen/src/qml/Mvp/BatchRenameDialog.qml)、[OrganizeDialog.qml](file:///Users/li/code/Lumen/src/qml/Mvp/OrganizeDialog.qml)、[ImageResizeDialog.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ImageResizeDialog.qml)、[ImageExportDialog.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ImageExportDialog.qml)、[TransferStatus.qml](file:///Users/li/code/Lumen/src/qml/Mvp/TransferStatus.qml)
+对应代码：[ItemContextMenu.qml](../src/qml/Mvp/ItemContextMenu.qml)、[BatchRenameDialog.qml](../src/qml/Mvp/BatchRenameDialog.qml)、[OrganizeDialog.qml](../src/qml/Mvp/OrganizeDialog.qml)、[ImageResizeDialog.qml](../src/qml/Mvp/ImageResizeDialog.qml)、[ImageExportDialog.qml](../src/qml/Mvp/ImageExportDialog.qml)、[TransferStatus.qml](../src/qml/Mvp/TransferStatus.qml)
 
 - [ ] **剪贴板与复制**：
   - [ ] 复制（`⌘C`/`Ctrl+C`）、剪切（Win `Ctrl+X`）、粘贴（`⌘V`/`Ctrl+V`）、macOS 移动粘贴（`⌥⌘V`）、副本（`⌘D`/`Ctrl+D`）。
@@ -265,7 +265,7 @@
 
 ## 13. 设置、色彩管理、快捷键、诊断与更新
 
-对应代码：[SettingsCard.qml](file:///Users/li/code/Lumen/src/qml/Mvp/SettingsCard.qml)、[DiagnosticsPage.qml](file:///Users/li/code/Lumen/src/qml/Mvp/DiagnosticsPage.qml)、[UpdateDialog.qml](file:///Users/li/code/Lumen/src/qml/Mvp/UpdateDialog.qml)、[ApplicationNotices.qml](file:///Users/li/code/Lumen/src/qml/Mvp/ApplicationNotices.qml)
+对应代码：[SettingsCard.qml](../src/qml/Mvp/SettingsCard.qml)、[DiagnosticsPage.qml](../src/qml/Mvp/DiagnosticsPage.qml)、[UpdateDialog.qml](../src/qml/Mvp/UpdateDialog.qml)、[ApplicationNotices.qml](../src/qml/Mvp/ApplicationNotices.qml)
 
 - [ ] **常规（General）**：
   - [ ] 界面语言切换（跟随系统 / 简体中文 / English）立即生效且重启保留。
