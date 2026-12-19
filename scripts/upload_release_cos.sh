@@ -116,6 +116,8 @@ transfer() {
   python3 - "$source" "$key" "$content_type" <<'PY'
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from qcloud_cos import CosConfig, CosS3Client
 from qcloud_cos.cos_exception import CosClientError, CosServiceError
@@ -132,17 +134,49 @@ config = CosConfig(
 client = CosS3Client(config, retry=2)
 
 
-def log_upload_progress(consumed, total):
-    if total and (consumed == total or consumed % (4 * 1024 * 1024) == 0):
-        print(f"Uploaded {consumed}/{total} bytes for {key}", flush=True)
+def upload_multipart(path, size, headers):
+    # Use a new upload so credentials scoped to release objects do not need bucket-wide listing.
+    part_size = max(1024 * 1024, (size + 9999) // 10000)
+    print(f"Initiating multipart upload for {key}", flush=True)
+    upload_id = client.create_multipart_upload(Bucket=bucket, Key=key, **headers)["UploadId"]
+
+    def upload_part(number):
+        with path.open("rb") as stream:
+            stream.seek((number - 1) * part_size)
+            data = stream.read(part_size)
+        result = client.upload_part(Bucket=bucket, Key=key, UploadId=upload_id,
+                                    PartNumber=number, Body=data, EnableMD5=True)
+        return {"PartNumber": number, "ETag": result["ETag"]}
+
+    try:
+        count = (size + part_size - 1) // part_size
+        print(f"Uploading {count} parts for {key}", flush=True)
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            parts = []
+            for part in executor.map(upload_part, range(1, count + 1)):
+                parts.append(part)
+                if len(parts) % 4 == 0 or len(parts) == count:
+                    print(f"Uploaded {len(parts)}/{count} parts for {key}", flush=True)
+        print(f"Completing multipart upload for {key}", flush=True)
+        client.complete_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id,
+                                         MultipartUpload={"Part": parts})
+    except Exception:
+        try:
+            client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)
+        except (CosClientError, CosServiceError):
+            print(f"Could not abort the incomplete multipart upload for {key}", file=sys.stderr)
+        raise
 
 
 try:
     if content_type:
-        client.upload_file(Bucket=bucket, Key=key, LocalFilePath=source,
-                           PartSize=1, MAXThread=4, EnableMD5=True,
-                           progress_callback=log_upload_progress,
-                           ContentType=content_type, CacheControl="no-cache")
+        path = Path(source)
+        size = path.stat().st_size
+        headers = {"ContentType": content_type, "CacheControl": "no-cache"}
+        if size > 1024 * 1024:
+            upload_multipart(path, size, headers)
+        else:
+            client.put_object(Bucket=bucket, Key=key, Body=path.read_bytes(), EnableMD5=True, **headers)
     else:
         client.copy_object(Bucket=bucket, Key=key,
                            CopySource={"Bucket": bucket, "Region": region, "Key": source})
