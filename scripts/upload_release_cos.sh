@@ -158,7 +158,8 @@ verify_public_size() {
 
 upload() {
   local source="$1" key="$2" content_type="$3"
-  transfer "$source" "$key" --part-size 8 --thread-num 6 \
+  # Use a single upload for current installers and reserve multipart for larger files.
+  transfer "$source" "$key" --part-size 64 --thread-num 6 \
     --meta "Content-Type:${content_type}#Cache-Control:no-cache"
   verify_public_size "$key" "$(wc -c < "$source" | tr -d '[:space:]')"
   if [[ "$key" == */release.json ]]; then
