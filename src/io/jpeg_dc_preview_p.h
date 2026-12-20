@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <jpeglib.h>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -284,10 +285,15 @@ bool parallelPreview(QImage& result, const Component* tables, const uchar* data,
                         cols*rows, std::min(units, (8 << 20)/stride), cancelled);
         } catch (const std::bad_alloc&) {}
     };
-    {
-        std::vector<std::jthread> workers;
+    try {
+        std::vector<std::thread> workers;
+        const auto joinWorkers = qScopeGuard([&] {
+            for (auto& worker : workers) worker.join();
+        });
         for (int i = 1; i < count; ++i) workers.emplace_back(read, i);
         read(0);
+    } catch (const std::system_error&) {
+        return false;
     }
     qint64 offset = 0;
     size_t total = 0;

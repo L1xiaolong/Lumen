@@ -2,6 +2,7 @@
 
 #include "../../third_party/deflate_stream/stream.h"
 #include <QFile>
+#include <QScopeGuard>
 #include <QtEndian>
 #include <libdeflate.h>
 #include <algorithm>
@@ -193,7 +194,10 @@ bool run(size_t count, Function task) {
         } catch (const std::bad_alloc&) { ok = false; }
     };
     try {
-        std::vector<std::jthread> threads;
+        std::vector<std::thread> threads;
+        const auto joinThreads = qScopeGuard([&] {
+            for (auto& thread : threads) thread.join();
+        });
         const auto concurrency = std::min<size_t>({count, 20, std::thread::hardware_concurrency()});
         for (size_t i = 1; i < concurrency; ++i) threads.emplace_back(job);
         job();
