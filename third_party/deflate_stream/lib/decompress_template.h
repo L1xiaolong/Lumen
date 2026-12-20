@@ -57,7 +57,8 @@ FUNCNAME(struct libdeflate_decompressor * restrict d,
 	/* Lumen: keep the bit buffer intact across input and output windows. */
     struct lumen_stream *stream = d->stream;
     u8 *input = (u8 *)in;
-    const u8 *in_end = in_next + stream->read(stream->context, input, in_nbytes);
+    struct lumen_range *range = d->range;
+    const u8 *in_end = in_next + (stream ? stream->read(stream->context, input, in_nbytes) : in_nbytes);
     bool eof = in_end < input + in_nbytes;
     (void)actual_in_nbytes_ret;
     (void)actual_out_nbytes_ret;
@@ -78,6 +79,7 @@ FUNCNAME(struct libdeflate_decompressor * restrict d,
 /* Lumen: leave room for even the largest uncompressed block. The decoder
      * may rewind a few prefetched bytes. Preserve these and the 32 KiB LZ window. */
 #define SLIDE_WINDOWS() do {                                                        \
+    if (!stream) break;                                                             \
     if (!eof && in_end - in_next < 65552) {                                         \
         const size_t keep = 16 + (size_t)(in_end - in_next);                        \
         memmove(input, in_next - 16, keep);                                         \
@@ -96,6 +98,13 @@ FUNCNAME(struct libdeflate_decompressor * restrict d,
         out_next = (u8 *)out + 32768;                                               \
     }                                                                               \
 } while (0)
+    if (range) {
+        out_next += range->history_size;
+        if (range->start_bit) {
+            bitbuf = *in_next++ >> range->start_bit;
+            bitsleft = 8 - range->start_bit;
+        }
+    }
 next_block:
     SLIDE_WINDOWS();
 	/* Starting to read the next block */
@@ -772,6 +781,17 @@ generic_loop:
 
 block_done:
 	/* Finished decoding a block */
+    if (range) {
+        const size_t buffered = (u8)bitsleft;
+        SAFETY_CHECK(overread_count <= (buffered >> 3));
+        const size_t consumed = (size_t)(in_next - input) * 8 - (buffered - overread_count * 8);
+        range->end_bit = consumed;
+        if (is_final_block || consumed >= range->stop_bit) {
+            range->written = (size_t)(out_next - (u8 *)out) - range->history_size;
+            range->final_block = is_final_block;
+            return LIBDEFLATE_SUCCESS;
+        }
+    }
 
 	if (!is_final_block)
 		goto next_block;

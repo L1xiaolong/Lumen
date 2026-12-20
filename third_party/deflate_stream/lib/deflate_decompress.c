@@ -642,6 +642,7 @@ static const u32 offset_decode_results[] = {
 #include "../stream.h"
 struct libdeflate_decompressor {
     struct lumen_stream *stream;
+    struct lumen_range *range;
 
 	/*
 	 * The arrays aren't all needed at the same time.  'precode_lens' and
@@ -1095,6 +1096,24 @@ typedef enum libdeflate_result (*decompress_func_t)
 #endif
 
 #include <stdlib.h>
+static decompress_func_t lumen_decoder(void)
+{
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+    if (__builtin_cpu_supports("bmi2")) return deflate_decompress_bmi2;
+#endif
+    return deflate_decompress_default;
+}
+
+int lumen_inflate_range(struct lumen_range *range, const unsigned char *input,
+                        size_t size, unsigned char *output, size_t capacity)
+{
+    if (range->start_bit > 7 || size < 8 || size > SIZE_MAX / 8 ||
+        range->history_size > 32768 || capacity <= range->history_size) return 0;
+    struct libdeflate_decompressor d = {0};
+    d.range = range;
+    return lumen_decoder()(&d, input, size, output, capacity, NULL, NULL) == LIBDEFLATE_SUCCESS;
+}
+
 int lumen_inflate(struct lumen_stream *stream)
 {
     const size_t cap = LUMEN_INFLATE_WINDOW;
@@ -1102,10 +1121,7 @@ int lumen_inflate(struct lumen_stream *stream)
     unsigned char *buffer = malloc(cap);
     if (!buffer) return 0;
     d.stream = stream;
-    decompress_func_t decode = deflate_decompress_default;
-#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-    if (__builtin_cpu_supports("bmi2")) decode = deflate_decompress_bmi2;
-#endif
+    decompress_func_t decode = lumen_decoder();
     enum libdeflate_result status = decode(&d, buffer, cap, stream->output, cap, NULL, NULL);
     free(buffer);
     return status == LIBDEFLATE_SUCCESS;

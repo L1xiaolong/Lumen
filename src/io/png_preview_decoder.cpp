@@ -354,6 +354,47 @@ QImage pngViewport(const PngRaster& pixels, QRect region, QSize maximum) {
     return image;
 }
 
+QImage quickPngPreview([[maybe_unused]] const DecodeRequest& request,
+                       [[maybe_unused]] std::vector<QByteArray>* retireAfterPaint) {
+#ifdef LUMEN_FAST_INDEXED_PNG
+    if (request.isCancelled()) return {};
+    QFile file(request.path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    PngReadState state;
+    auto* png = state.png;
+    auto* info = state.info;
+    if (!png || !info || setjmp(png_jmpbuf(png))) return {};
+    png_set_read_fn(png, &file, readFromFile);
+    png_read_info(png, info);
+    const auto type = png_get_color_type(png, info);
+    if (png_get_bit_depth(png, info) != 8 || png_get_interlace_type(png, info) != PNG_INTERLACE_NONE ||
+        (type != PNG_COLOR_TYPE_RGB && type != PNG_COLOR_TYPE_RGBA) || png_get_valid(png, info, PNG_INFO_tRNS))
+        return {};
+    const QSize source(int(png_get_image_width(png, info)), int(png_get_image_height(png, info)));
+    // Large RGB and RGBA rasters store an RGBA overview after the native
+    // rows. Read that suffix directly without mapping the full raster.
+    if (source.width() > 4096 || source.height() > 4096) {
+        const auto root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        if (!root.isEmpty() && source.width() <= 32768 && source.height() <= 32768) {
+            QFile cached(root + "/png-rasters-v1/" + pngCacheKey(QFileInfo(file)) + ".pixels");
+            const auto size = boundedSize(source, {4096, 4096});
+            const qint64 offset = qint64(source.width()) * source.height() * 4;
+            const qint64 bytes = qint64(size.width()) * size.height() * 4;
+            if (cached.open(QIODevice::ReadOnly) && cached.size() == offset + bytes && cached.seek(offset) &&
+                request.prepareAllocation(bytes)) {
+                QImage image(size, QImage::Format_RGBA8888);
+                if (!image.isNull() && cached.read(reinterpret_cast<char*>(image.bits()), bytes) == bytes)
+                    return sampleRaster(image, image.rect(), boundedSize(source, {1024, 1024}));
+            }
+        }
+    }
+    return streamPngOverview(request, file, source, boundedSize(source, {1024, 1024}),
+                             type == PNG_COLOR_TYPE_RGB ? 3 : 4, retireAfterPaint);
+#else
+    return {};
+#endif
+}
+
 QImage readPngPreview(const DecodeRequest& request, QSize source, QSize output,
                       PngRaster& mappedPixels, bool& transient) {
     // Include native and expanded libpng scanlines, codec state and output conversion.

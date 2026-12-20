@@ -94,8 +94,11 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
         if (!workspace || !QTest::qWaitFor([&] { return workspace->property("browseReadyForRestore").toBool(); }, 4000))
             return fail("workspace did not open for the hot-launch test");
         const auto contentIsSettled = [&] {
-            return QSettings().value(QStringLiteral("browser/lastDirectory")).toString() ==
-                   QFileInfo(initial).absolutePath();
+            // lastDirectory is written before the asynchronous scan discovers images.
+            const QSettings settings;
+            const auto directory = QFileInfo(initial).absolutePath();
+            return settings.value(QStringLiteral("browser/lastDirectory")).toString() == directory &&
+                   settings.value(QStringLiteral("browser/recentFolders")).toStringList().value(0) == directory;
         };
         if (!QTest::qWaitFor(contentIsSettled, 3000)) return fail("workspace directory did not restore");
     } else if (workspace) {
@@ -155,6 +158,28 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
         if (controller->paths().size() != 3 || controller->currentPath() != initial)
             return fail("filtered-out current image was not retained");
         controller->replacePathsKeepingCurrent(fixtures);
+#ifdef Q_OS_WIN
+        const QString external = QFileInfo(initial).dir().filePath(QStringLiteral("图片 11.png"));
+        if (!QFile::rename(initial, external)) return fail("external rename failed");
+        const bool followed = QTest::qWaitFor([&] {
+            return controller->currentPath() == external && controller->currentIndex() == 2 &&
+                   !controller->paths().contains(initial);
+        }, 3000);
+        if (!QFile::rename(external, initial) || !followed || !QTest::qWaitFor([&] {
+                return controller->currentPath() == initial && controller->paths() == fixtures;
+            }, 3000)) return fail("directory refresh did not follow an external rename");
+#endif
+        const QString dotted = QFileInfo(initial).dir().filePath(QStringLiteral(".explicit.png"));
+        if (!QFile::copy(initial, dotted)) return fail("could not make dot-prefixed fixture");
+        viewer.openFiles({QUrl::fromLocalFile(dotted)});
+        const bool loaded = QTest::qWaitFor([&] {
+            return controller->currentPath() == dotted && !controller->loading() &&
+                   controller->errorText().isEmpty() && controller->imageSize() == QSize(320, 200);
+        }, 3000);
+        viewer.openFiles({QUrl::fromLocalFile(initial)});
+        if (!QFile::remove(dotted) || !loaded || !QTest::qWaitFor([&] {
+                return controller->currentPath() == initial && controller->paths() == fixtures;
+            }, 3000)) return fail("explicit dot-prefixed image or sibling restoration failed");
         const QString renamed = QDir(QFileInfo(initial).absolutePath()).filePath(QStringLiteral("图片 2_renamed.png"));
         if (!controller->renameCurrentTo(QFileInfo(renamed).fileName()).isEmpty() ||
             controller->currentPath() != renamed || !viewer.canUndoOperation())

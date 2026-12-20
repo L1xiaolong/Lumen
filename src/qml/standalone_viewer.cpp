@@ -17,6 +17,10 @@
 #include <QScreen>
 
 #include <algorithm>
+#include <utility>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace mvpview {
 namespace {
@@ -46,6 +50,29 @@ bool sameLocalPath(const QString& left, const QString& right) {
 
 } // namespace
 
+#ifdef Q_OS_WIN
+// Follow just the displayed file. Opening every sibling for its ID would make
+// a large directory scan expensive. Sharing delete lets Explorer rename it.
+struct StandaloneViewer::WatchedFile {
+    QString path;
+    HANDLE handle;
+    explicit WatchedFile(const QString& file)
+        : path(file), handle(CreateFileW(QDir::toNativeSeparators(file).toStdWString().c_str(),
+            FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
+    ~WatchedFile() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+    QString finalPath() const {
+        if (handle == INVALID_HANDLE_VALUE) return {};
+        std::wstring name(32768, L'\0');
+        const auto length = GetFinalPathNameByHandleW(handle, name.data(), DWORD(name.size()), 0);
+        if (!length || length >= name.size()) return {};
+        auto result = QDir::fromNativeSeparators(QString::fromWCharArray(name.data(), int(length)));
+        if (result.startsWith(QStringLiteral("//?/"))) result.remove(0, 4);
+        return result;
+    }
+};
+#endif
+
 StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* loader,
                                    AppSettings& settings)
     : engine_(engine), loader_(loader), settings_(settings), controller_(loader), properties_(loader),
@@ -70,8 +97,10 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
             viewerStartupEvent(QStringLiteral("viewer.preview_ready"));
         }
         if (initialImagePending_) {
-            if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty())
+            if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty()) {
+                emit startupPreviewCancelled();
                 startSiblingDiscovery();
+            }
         } else {
             updateSiblingWatch();
         }
@@ -85,7 +114,31 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
         QStringList paths;
         paths.reserve(files.size());
         for (const auto& file : files) paths.append(file.path);
+        const QString current = controller_.currentPath();
+        if (!paths.contains(current)) {
+            int next = controller_.currentIndex();
+            bool replaceCurrent = !QFileInfo(current).isFile();
+#ifdef Q_OS_WIN
+            if (watchedFile_ && sameLocalPath(watchedFile_->path, current)) {
+                const auto renamed = watchedFile_->finalPath();
+                for (int i = 0; i < paths.size(); ++i) {
+                    if (sameLocalPath(paths.at(i), renamed) && (replaceCurrent || sameLocalPath(current, renamed))) {
+                        next = i;
+                        replaceCurrent = true;
+                        break;
+                    }
+                }
+            }
+#endif
+            // open clamps the old ordinal to the nearest remaining image and
+            // closes an empty session. Never append a vanished file to the list.
+            if (replaceCurrent) {
+                controller_.open(paths, next);
+                return;
+            }
+        }
         controller_.replacePathsKeepingCurrent(std::move(paths));
+        queueInitialNavigation(std::exchange(initialNavigation_, 0));
     });
 }
 
@@ -117,11 +170,11 @@ void StandaloneViewer::preloadWindow() {
 bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile) {
     if (paths.isEmpty()) return false;
     const bool createWindow = !window_;
-    const bool openingWindow = !isActive();
     if (createWindow && !firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.open"));
     else if (!createWindow) QMetaObject::invokeMethod(window_.get(), "prepareForImages");
 
     initialImagePending_ = true;
+    initialNavigation_ = 0;
     sessionImageDrawn_ = false;
     siblingRefreshTimer_.stop();
     scanner_.cancel();
@@ -141,7 +194,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         (!targetScreen || targetScreen != resolvedSurfaceScreen_.data());
 #endif
     const auto startImage = [&] {
-        controller_.open(paths, 0, openingWindow ? firstFile : QFileInfo{});
+        controller_.open(paths, 0, firstFile);
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.image_requested"));
     };
     if (!needsInitialSurfaceColor) startImage();
@@ -214,6 +267,19 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     return true;
 }
 
+void StandaloneViewer::queueInitialNavigation(int steps) {
+    if (!steps || controller_.panoramaEnabled()) return;
+    if (includeSiblings_ && initialImagePending_) {
+        initialNavigation_ = std::clamp(steps, -32, 32);
+        return;
+    }
+    for (int i = 0; i < 32 && steps; ++i) {
+        if (steps > 0 && controller_.canGoNext()) { controller_.showNext(); --steps; }
+        else if (steps < 0 && controller_.canGoPrevious()) { controller_.showPrevious(); ++steps; }
+        else break;
+    }
+}
+
 void StandaloneViewer::reportImageDrawn() {
     if (!firstImageDrawn_) {
         firstImageDrawn_ = true;
@@ -251,6 +317,7 @@ void StandaloneViewer::extendSystemSelection(QStringList& selection, const QStri
         updateSiblingWatch();
     }
     controller_.replacePathsKeepingCurrent(selection);
+    queueInitialNavigation(std::exchange(initialNavigation_, 0));
 }
 
 void StandaloneViewer::updateSiblingWatch() {
@@ -259,6 +326,12 @@ void StandaloneViewer::updateSiblingWatch() {
         ? QFileInfo(current).absolutePath()
         : QString{};
     const QStringList watched = siblingWatcher_.directories();
+#ifdef Q_OS_WIN
+    if (target.isEmpty()) watchedFile_.reset();
+    else if ((!watchedFile_ || !sameLocalPath(watchedFile_->path, current)) &&
+             !PlatformServices::isRemoteNetworkPath(target))
+        watchedFile_ = std::make_unique<WatchedFile>(current);
+#endif
     if (target.isEmpty()) {
         if (!watched.isEmpty()) siblingWatcher_.removePaths(watched);
         return;

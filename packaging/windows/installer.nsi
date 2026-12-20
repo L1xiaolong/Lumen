@@ -145,6 +145,8 @@ FunctionEnd
   !insertmacro ${ACTION} ".jxl"
   !insertmacro ${ACTION} ".exr"
   !insertmacro ${ACTION} ".rkraw"
+  !insertmacro ${ACTION} ".raw"
+  !insertmacro ${ACTION} ".yuv"
   !insertmacro ${ACTION} ".dng"
   !insertmacro ${ACTION} ".cr2"
   !insertmacro ${ACTION} ".cr3"

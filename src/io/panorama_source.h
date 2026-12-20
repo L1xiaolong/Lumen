@@ -45,6 +45,8 @@ struct PanoramaTile {
 using PanoramaCancelled = std::function<bool()>;
 
 [[nodiscard]] bool isPanoramaJpeg(const QString& path);
+[[nodiscard]] QImage quickJpegPreview(const QString& path, bool autoOrient,
+                                      const PanoramaCancelled& cancelled);
 [[nodiscard]] bool hasPanoramaDimensions(QSize size);
 [[nodiscard]] PanoramaInfo probePanorama(const QString& path);
 [[nodiscard]] QList<QSize> panoramaLevels(QSize source);

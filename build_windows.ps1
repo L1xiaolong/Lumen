@@ -196,8 +196,8 @@ function Publish-WindowsPackage {
     $crashHelper = Join-Path (Split-Path -Parent $Executable) "mvpview_crash_handler.exe"
     if (-not (Test-Path -LiteralPath $crashHelper)) { throw "Crash helper is missing: $crashHelper" }
     Copy-Item -LiteralPath $crashHelper -Destination (Split-Path -Parent $targetExe)
-    # The MinGW linker appends COFF symbol data to release executables; strip
-    # the staged copies only, leaving the build directory artifacts debuggable.
+    # Keep the crash helper and any builds without split debug symbols small.
+    # The development binary's separate debug file stays in the build tree.
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
         $strip = Join-Path $MsysPrefix "bin\strip.exe"
         if (-not (Test-Path -LiteralPath $strip)) { throw "strip was not found at $strip" }

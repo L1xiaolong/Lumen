@@ -12,6 +12,7 @@ struct LaunchIntent {
     QStringList paths;
     bool valid = true;
     QFileInfo firstFile{};
+    qint64 requestedAtMs = 0;
 };
 
 QString localLaunchPath(const QString& argument);

@@ -21,6 +21,8 @@
 
 #ifdef Q_OS_WIN
 #include "qml/windows_launch_bridge.h"
+#include "qml/windows_startup_preview.h"
+#include <QScopeGuard>
 #endif
 
 #ifdef MVPVIEW_ENABLE_UI_TESTS
@@ -88,15 +90,28 @@ protected:
 
 } // namespace
 
-static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service& diagnosticService) {
+struct Startup {
+#ifdef Q_OS_WIN
+    mvpview::WindowsStartupPreview preview;
+#endif
+};
+
+static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service& diagnosticService,
+                          [[maybe_unused]] Startup& launch) {
     traceStartup("startup.qt_begin");
     LaunchApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    const auto shutdownPreview = qScopeGuard([&] { launch.preview.shutdown(); });
+#endif
     traceStartup("startup.qt_ready");
     constexpr int minimumImageAllocationLimitMiB = 512;
     const int imageAllocationLimitMiB = QImageReader::allocationLimit();
     if (imageAllocationLimitMiB > 0 && imageAllocationLimitMiB < minimumImageAllocationLimitMiB) {
         QImageReader::setAllocationLimit(minimumImageAllocationLimitMiB);
     }
+#ifdef Q_OS_WIN
+    launch.preview.guiReady();
+#endif
     mvpview::FileClipboard::initialize();
 #ifdef Q_OS_WIN
     // Qt defaults to D3D11 on Windows. Some Intel drivers crash while Qt Quick creates
@@ -236,6 +251,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     bool mergeStartupFiles = false;
     if (!legacyLaunch && screenshotPath.isEmpty()) {
         using Bridge = mvpview::WindowsLaunchBridge;
+        startup.requestedAtMs = Bridge::processStartMs();
         const auto result = launchBridge.start(startup);
         if (result == Bridge::Result::Forwarded) return 0;
         if (result == Bridge::Result::Unconfirmed) return 1;
@@ -385,6 +401,39 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     mvpview::StandaloneViewer viewer(engine, &loader, appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("standaloneViewer"), &viewer);
     QObject::connect(&viewer, &mvpview::StandaloneViewer::windowPreparing, &app, trackWindow);
+#ifdef Q_OS_WIN
+    QTimer previewPoll;
+    QString previewPath;
+    const auto watchPreview = [&](const QString& path) {
+        if (!launch.preview.running()) return;
+        previewPath = path;
+        if (viewer.window()) launch.preview.attach(viewer.window());
+        previewPoll.start(16);
+    };
+    QObject::connect(&previewPoll, &QTimer::timeout, &viewer, [&] {
+        if (viewer.currentPath() != previewPath) launch.preview.finish();
+        if (!launch.preview.running()) previewPoll.stop();
+        else if (launch.preview.dismissed()) viewer.close();
+    });
+    {
+        QObject::connect(&viewer, &mvpview::StandaloneViewer::windowPreparing, &app, [&](QQuickWindow* window) {
+            QObject::connect(window, &QWindow::visibleChanged, window, [&, window](bool visible) {
+                if (visible) launch.preview.attach(window);
+                else launch.preview.finish();
+            });
+        });
+        QObject::connect(&viewer, &mvpview::StandaloneViewer::sessionImageDrawn, &app, [&] {
+            if (launch.preview.running()) viewer.queueInitialNavigation(launch.preview.takeNavigation());
+            launch.preview.finish();
+        });
+        QObject::connect(&viewer, &mvpview::StandaloneViewer::closed, &app, [&] {
+            launch.preview.finish();
+        });
+        QObject::connect(&viewer, &mvpview::StandaloneViewer::startupPreviewCancelled, &app, [&] {
+            launch.preview.finish();
+        });
+    }
+#endif
     QObject::connect(&viewer, &mvpview::StandaloneViewer::firstImageDrawn, &app,
                      startStartupServices, Qt::QueuedConnection);
 #ifdef MVPVIEW_ENABLE_UI_TESTS
@@ -630,6 +679,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     QTimer systemSelectionTimer;
     systemSelectionTimer.setSingleShot(true);
     systemSelectionTimer.setInterval(100);
+    qint64 selectionStartedAt = 0;
     QStringList systemSelection;
     bool quitting = false;
     const auto workspaceIsActive = [&] {
@@ -657,6 +707,13 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     };
     const auto dispatch = [&](const mvpview::LaunchIntent& intent) {
         if (quitting) return false;
+#ifdef Q_OS_WIN
+        const bool forwarded = intent.requestedAtMs > 0 &&
+            intent.requestedAtMs != startup.requestedAtMs;
+        if (viewer.isActive() || forwarded) launch.preview.finish();
+        if (forwarded && intent.mode == mvpview::LaunchMode::Viewer && intent.paths.size() == 1)
+            launch.preview.start(intent.paths.constFirst());
+#endif
         const bool waking = loader.viewerStandby();
         if (waking) loader.setViewerStandby(false);
         bool opened;
@@ -666,6 +723,11 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             opened = showWorkspace({}, {}, intent.paths);
         else
             opened = showWorkspace(intent.paths.value(0), {}, {});
+#ifdef Q_OS_WIN
+        if (!opened) launch.preview.finish();
+        else if (intent.mode == mvpview::LaunchMode::Viewer && intent.paths.size() == 1)
+            watchPreview(intent.paths.constFirst());
+#endif
         if (waking && !opened) checkLastViewerClosed();
         return opened;
     };
@@ -694,7 +756,12 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
 #endif
     const auto openSystemIntent = [&](const mvpview::LaunchIntent& intent) {
         if (!intent.valid || quitting) return false;
+        // Measure Explorer's grouping interval at process creation. Two launches
+        // can arrive together after hundreds of milliseconds of GUI initialization.
+        const auto requestedAt = intent.requestedAtMs > 0
+            ? intent.requestedAtMs : QDateTime::currentMSecsSinceEpoch();
         if (intent.mode == mvpview::LaunchMode::Viewer && systemSelectionTimer.isActive() &&
+            qAbs(requestedAt - selectionStartedAt) <= systemSelectionTimer.interval() &&
             viewer.isActive() && systemSelection.contains(viewer.currentPath())) {
             viewer.extendSystemSelection(systemSelection, intent.paths);
             return true;
@@ -704,6 +771,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         systemSelectionTimer.stop();
         if (intent.mode == mvpview::LaunchMode::Viewer) {
             systemSelection = intent.paths;
+            selectionStartedAt = intent.requestedAtMs > 0 ? requestedAt : QDateTime::currentMSecsSinceEpoch();
             systemSelectionTimer.start();
         }
         return true;
@@ -720,7 +788,9 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     QObject::connect(&launchBridge, &mvpview::WindowsLaunchBridge::launchRequested, &app,
                      [&](const mvpview::LaunchIntent& request) {
         if (request.mode == mvpview::LaunchMode::Viewer) {
-            openSystemIntent(mvpview::launchIntent(request.paths, true));
+            auto intent = mvpview::launchIntent(request.paths, true);
+            intent.requestedAtMs = request.requestedAtMs;
+            openSystemIntent(intent);
         } else {
             QStringList arguments{request.mode == mvpview::LaunchMode::Compare
                 ? QStringLiteral("--compare") : QStringLiteral("--workspace")};
@@ -783,7 +853,9 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
 #endif
 #ifdef Q_OS_WIN
     if (mergeStartupFiles) {
+        if (launch.preview.dismissed()) return 0;
         if (!openSystemIntent(startup)) return 1;
+        if (launch.preview.dismissed()) viewer.close();
     } else
 #endif
     if (waitForFinder) {
@@ -839,6 +911,19 @@ int main(int argc, char* argv[]) {
     QCoreApplication::setApplicationName(QStringLiteral("Lumen"));
     QCoreApplication::setOrganizationName(QStringLiteral("MvpView"));
     QCoreApplication::setApplicationVersion(QStringLiteral(MVPVIEW_PROJECT_VERSION));
+#ifdef Q_OS_WIN
+    using Bridge = mvpview::WindowsLaunchBridge;
+    const auto shellImage = Bridge::singleShellImage();
+    if (!shellImage.isEmpty()) {
+        const auto result = Bridge::tryForward(argc, argv, shellImage);
+        if (result == Bridge::Result::Forwarded) return 0;
+        if (result == Bridge::Result::Unconfirmed) return 1;
+    }
+#endif
+    Startup launch;
+#ifdef Q_OS_WIN
+    if (!shellImage.isEmpty()) launch.preview.start(shellImage);
+#endif
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     const QString uiTestDirectory = qEnvironmentVariable("LUMEN_WORKSPACE_TEST_DIRECTORY",
         qEnvironmentVariable("LUMEN_FULLSCREEN_TEST_DIRECTORY", qEnvironmentVariable("LUMEN_VIEWER_TEST_DIRECTORY")));
@@ -864,7 +949,7 @@ int main(int argc, char* argv[]) {
         mvpview::diagnostics::Service diagnosticService(diagnosticOptions);
         mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(), QStringLiteral("application.start"),
             mvpview::diagnostics::startupContext(), true);
-        result = runApplication(argc, argv, diagnosticService);
+        result = runApplication(argc, argv, diagnosticService, launch);
         diagnosticService.markCleanExit();
     }
     // Active diagnostics and QML cache handles are closed at this point. Removing their parent

@@ -40,8 +40,19 @@ qt_add_executable(LumenQml
     raw_parameters_controller.cpp
 )
 if(WIN32)
-    target_sources(LumenQml PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h)
-    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32)
+    target_sources(LumenQml PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h
+        windows_startup_preview.cpp windows_startup_preview.h)
+    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32 shell32 gdi32 dwmapi)
+    # Keep the MinGW COFF symbol table out of the file launched by Explorer.
+    # Preserve the matching symbols next to the development binary for GDB.
+    string(TOLOWER "${CMAKE_BUILD_TYPE}" lumen_build_type)
+    if(MINGW AND lumen_build_type STREQUAL "release" AND CMAKE_OBJCOPY AND CMAKE_STRIP)
+        add_custom_command(TARGET LumenQml POST_BUILD
+            COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:LumenQml>" "$<TARGET_FILE:LumenQml>.debug"
+            COMMAND "${CMAKE_STRIP}" -s "$<TARGET_FILE:LumenQml>"
+            COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:LumenQml>.debug" "$<TARGET_FILE:LumenQml>"
+            VERBATIM)
+    endif()
 endif()
 
 qt_add_qml_module(LumenQml

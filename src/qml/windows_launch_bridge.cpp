@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -10,6 +11,7 @@
 
 #include <qt_windows.h>
 #include <sddl.h>
+#include <shellapi.h>
 
 namespace mvpview {
 namespace {
@@ -41,6 +43,7 @@ QByteArray encode(const LaunchIntent& intent) {
     return QJsonDocument(QJsonObject{
         {QStringLiteral("mode"), static_cast<int>(intent.mode)},
         {QStringLiteral("paths"), QJsonArray::fromStringList(intent.paths)},
+        {QStringLiteral("requestedAtMs"), WindowsLaunchBridge::processStartMs()},
     }).toJson(QJsonDocument::Compact) + '\n';
 }
 
@@ -58,7 +61,11 @@ LaunchIntent decode(const QByteArray& data) {
     }
     switch (static_cast<LaunchMode>(mode)) {
     case LaunchMode::Viewer:
-        if (!paths.isEmpty()) return {LaunchMode::Viewer, paths};
+        if (!paths.isEmpty()) {
+            LaunchIntent intent{LaunchMode::Viewer, paths};
+            intent.requestedAtMs = object.value(QStringLiteral("requestedAtMs")).toInteger();
+            return intent;
+        }
         break;
     case LaunchMode::Workspace:
         if (paths.size() <= 1) return {LaunchMode::Workspace, paths};
@@ -80,6 +87,53 @@ bool waitForLine(QLocalSocket& socket) {
 }
 
 } // namespace
+
+qint64 WindowsLaunchBridge::processStartMs() {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        return QDateTime::currentMSecsSinceEpoch();
+    const auto ticks = (quint64(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+    return qint64(ticks / 10000) - 11644473600000LL;
+}
+
+QString WindowsLaunchBridge::singleShellImage() {
+    // Only take the fast path for Explorer's single absolute file invocation.
+    if (qEnvironmentVariableIsSet("LUMEN_VIEWER_TEST_DIRECTORY") ||
+        qEnvironmentVariableIsSet("LUMEN_WORKSPACE_TEST_DIRECTORY") ||
+        qEnvironmentVariableIsSet("LUMEN_FULLSCREEN_TEST_DIRECTORY")) return {};
+    int count = 0;
+    auto** args = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!args) return {};
+    QString file;
+    if (count == 2 || (count == 3 && wcscmp(args[1], L"--viewer") == 0))
+        file = QString::fromWCharArray(args[count - 1]);
+    LocalFree(args);
+    if (file.size() < 3 || file.at(1) != u':' || (file.at(2) != u'/' && file.at(2) != u'\\'))
+        return {};
+    const QFileInfo info(file);
+    if (!info.isFile()) return {};
+    return info.absoluteFilePath();
+}
+
+WindowsLaunchBridge::Result WindowsLaunchBridge::tryForward(int& argc, char** argv, const QString& path) {
+    const auto name = endpointName();
+    if (name.isEmpty()) return Result::Unavailable;
+    const auto pipe = QStringLiteral("\\\\.\\pipe\\") + name;
+    if (!WaitNamedPipeW(reinterpret_cast<LPCWSTR>(pipe.utf16()), 1)) return Result::Unavailable;
+    // QLocalSocket needs an event dispatcher, but forwarding needs no GUI,
+    // settings migration, diagnostics, QML or GPU initialization.
+    QCoreApplication client(argc, argv);
+    // Avoid scanning the entire Qt plugin directory in the short-lived
+    // sender for built-in formats. The primary validates every file again.
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    const bool builtin = suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg") ||
+                         suffix == QStringLiteral("png") || suffix == QStringLiteral("bmp");
+    const auto intent = builtin ? LaunchIntent{LaunchMode::Viewer, {path}} :
+                                  launchIntent(client.arguments().mid(1));
+    if (!intent.valid || intent.paths != QStringList{path}) return Result::Unconfirmed;
+    WindowsLaunchBridge bridge;
+    return bridge.start(intent, true);
+}
 
 WindowsLaunchBridge::WindowsLaunchBridge(QObject* parent) : QLocalServer(parent) {
     setSocketOptions(QLocalServer::UserAccessOption);
@@ -105,7 +159,7 @@ WindowsLaunchBridge::WindowsLaunchBridge(QObject* parent) : QLocalServer(parent)
     });
 }
 
-WindowsLaunchBridge::Result WindowsLaunchBridge::start(const LaunchIntent& intent) {
+WindowsLaunchBridge::Result WindowsLaunchBridge::start(const LaunchIntent& intent, bool clientOnly) {
     const auto name = endpointName();
     if (name.isEmpty()) return Result::Unavailable;
 
@@ -123,7 +177,7 @@ WindowsLaunchBridge::Result WindowsLaunchBridge::start(const LaunchIntent& inten
     socket.setReadBufferSize(maxMessageBytes);
     socket.connectToServer(name);
     const bool connected = socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(1000);
-    const bool primary = !connected && listen(name);
+    const bool primary = !connected && !clientOnly && listen(name);
     ReleaseMutex(mutex);
     CloseHandle(mutex);
     if (primary) return Result::Primary;

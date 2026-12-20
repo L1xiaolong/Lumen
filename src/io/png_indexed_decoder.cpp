@@ -1,4 +1,5 @@
 #include "io/png_indexed_decoder.h"
+#include "io/png_parallel_preview_p.h"
 #include "io/image_decoder.h"
 
 #include <QColorSpace>
@@ -136,17 +137,39 @@ void undoSub(uchar* row, int width) {
     for (; x < width; ++x) row[x] = carry = uchar(carry + row[x]);
 }
 
-bool undoFilter(uchar* row, const uchar* above, int width, int filter) {
+// Each RGB channel has an independent prefix sum. Shift the last pixel into
+// the low bytes before calculating the sums for the next vector.
+template<int channels>
+void undoColorSub(uchar* row, int width) {
+    int x = 0;
+#if defined(__SSE2__)
+    auto carry = _mm_setzero_si128();
+    for (; x + 16 <= width; x += 16) {
+        auto v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + x));
+        v = _mm_add_epi8(v, carry);
+        v = _mm_add_epi8(v, _mm_slli_si128(v, channels));
+        v = _mm_add_epi8(v, _mm_slli_si128(v, 2 * channels));
+        if constexpr (channels == 3) v = _mm_add_epi8(v, _mm_slli_si128(v, 12));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(row + x), v);
+        carry = _mm_srli_si128(v, 16 - channels);
+    }
+#endif
+    for (x = std::max(x, channels); x < width; ++x) row[x] += row[x - channels];
+}
+
+bool undoFilter(uchar* row, const uchar* above, int width, int filter, int channels) {
     if (filter == PNG_FILTER_VALUE_NONE) return true;
     if (filter == PNG_FILTER_VALUE_SUB) {
-        undoSub(row, width);
+        if (channels == 1) undoSub(row, width);
+        else if (channels == 3) undoColorSub<3>(row, width);
+        else undoColorSub<4>(row, width);
     } else if (filter == PNG_FILTER_VALUE_UP) {
         if (above) for (int x = 0; x < width; ++x) row[x] += above[x];
     } else if (filter == PNG_FILTER_VALUE_AVG || filter == PNG_FILTER_VALUE_PAETH) {
         for (int x = 0; x < width; ++x) {
-            const int a = x ? row[x - 1] : 0;
+            const int a = x >= channels ? row[x - channels] : 0;
             const int b = above ? above[x] : 0;
-            const int c = above && x ? above[x - 1] : 0;
+            const int c = above && x >= channels ? above[x - channels] : 0;
             const int pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2*c);
             const int prediction = filter == PNG_FILTER_VALUE_AVG ? (a + b) / 2 :
                 (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
@@ -255,6 +278,7 @@ struct Raster final : PngTiles {
 struct Pipeline {
     PngInput input;
     Raster& raster;
+    const int channels;
     std::atomic_bool failed{false};
     quint32 adler = 1;
     int y = 0, oy = 0, used = 0;
@@ -292,15 +316,16 @@ struct Pipeline {
         });
     }
 
-    Pipeline(QFile& file, const DecodeRequest& request, Raster& target)
-        : input{file, request}, raster(target), row(target.extent.width()+1, Qt::Uninitialized) {
+    Pipeline(QFile& file, const DecodeRequest& request, Raster& target, int pixelBytes)
+        : input{file, request}, raster(target), channels(pixelBytes),
+          row(target.extent.width()*channels+1, Qt::Uninitialized) {
         for (auto& window : windows) window.resize(LUMEN_INFLATE_WINDOW);
         filters.setMaxThreadCount(1);
         compression.setMaxThreadCount(4);
     }
 
     bool consume(const char* bytes, int n) {
-        const int width = raster.extent.width(), height = raster.extent.height();
+        const int width = raster.extent.width() * channels, height = raster.extent.height();
         auto& overview = raster.overview;
         adler = libdeflate_adler32(adler, bytes, size_t(n));
         while (n > 0) {
@@ -314,19 +339,28 @@ struct Pipeline {
             n -= take;
             if (used < width + 1) continue;
             used = 0;
-            if (y % tileHeight == 0) band.resize(qsizetype(width) * tileHeight);
-            auto* dst = reinterpret_cast<uchar*>(band.data()) + (y % tileHeight) * width;
-            const auto* above = y % tileHeight ? dst - width :
-                y ? reinterpret_cast<const uchar*>(previous.constData()) : nullptr;
+            // The startup overview needs only two rows. Only palette images
+            // retain compressed bands for subsequent full-resolution zoom.
+            const int rows = channels == 1 ? tileHeight : 2;
+            if (y % rows == 0) band.resize(qsizetype(width) * rows);
+            auto* dst = reinterpret_cast<uchar*>(band.data()) + (y % rows) * width;
+            const auto* above = y % rows ? dst - width : !y ? nullptr :
+                channels == 1 ? reinterpret_cast<const uchar*>(previous.constData()) : dst + width;
             std::memcpy(dst, src+1, size_t(width));
-            if (!undoFilter(dst, above, width, uchar(src[0]))) return false;
+            if (!undoFilter(dst, above, width, uchar(src[0]), channels)) return false;
             if (oy < overview.height() && y == (2LL*oy+1)*height/(2LL*overview.height())) {
                 auto* out = overview.scanLine(oy++);
-                for (int x = 0; x < overview.width(); ++x)
-                    out[x] = dst[(2LL*x+1)*width/(2LL*overview.width())];
+                for (int x = 0; x < overview.width(); ++x) {
+                    const int sx = int((2LL*x+1)*raster.extent.width()/(2LL*overview.width()));
+                    if (channels == 1) out[x] = dst[sx];
+                    else {
+                        const auto* p = dst + sx * channels;
+                        reinterpret_cast<QRgb*>(out)[x] = qRgba(p[0], p[1], p[2], channels == 4 ? p[3] : 255);
+                    }
+                }
             }
             ++y;
-            if (y == height || y % tileHeight == 0) {
+            if (channels == 1 && (y == height || y % tileHeight == 0)) {
                 previous = QByteArray(reinterpret_cast<char*>(dst), width);
                 bandSlots.acquire();
                 compression.start([this, data = std::move(band), top = (y-1)/tileHeight*tileHeight] {
@@ -378,12 +412,12 @@ struct Pipeline {
     }
 };
 
-bool inflateImage(Raster& raster, QFile& file, QSize size, const DecodeRequest& request) {
+bool inflateImage(Raster& raster, QFile& file, QSize size, const DecodeRequest& request, int channels = 1) {
     if (!file.seek(8)) return false;
     raster.extent = size;
     raster.columns = (size.width() + tileWidth - 1) / tileWidth;
-    raster.blocks.resize(size_t(raster.columns) * ((size.height()+tileHeight-1)/tileHeight));
-    Pipeline pipeline(file, request, raster);
+    if (channels == 1) raster.blocks.resize(size_t(raster.columns) * ((size.height()+tileHeight-1)/tileHeight));
+    Pipeline pipeline(file, request, raster, channels);
     uchar header[2];
     if (pipeline.input.read(header, 2) != 2 || (header[0] & 15) != 8 || header[0] > 120 ||
         header[1] & 32 || qFromBigEndian<quint16>(header) % 31) return false;
@@ -451,7 +485,99 @@ void offerHandoff(ActiveRasters& active, const std::shared_ptr<Raster>& raster) 
         if (pool.handoff == weak.lock()) pool.handoff.reset();
     });
 }
+// Rows using None or Sub have no dependencies on other rows. For Up,
+// Average and Paeth start at the nearest preceding independent row.
+bool parallelOverview(const DecodeRequest& request, QFile& file, QSize size, int channels, QImage& image,
+                      std::vector<QByteArray>* retireAfterPaint) {
+    using namespace png_preview;
+    const int width = size.width()*channels;
+    const int stride = width+1;
+    const auto rawBytes = qint64(stride)*size.height();
+    if (file.size() < 6*MiB || rawBytes < 8*MiB || std::thread::hardware_concurrency() < 4 ||
+        availableMemory() < rawBytes*2 + file.size() + 768*MiB ||
+        !request.prepareAllocation(rawBytes*2 + file.size() + 96*MiB)) return false;
+    std::vector<Part> parts;
+    const auto cancelled = [&] { return request.isCancelled(); };
+    if (!inflate(file, size_t(rawBytes), parts, cancelled)) return false;
+    // Build row pointers after validating every section and the zlib checksum.
+    // A scanline crossing a boundary is copied to a small scratch buffer.
+    std::vector<const uchar*> lines(size.height());
+    std::vector<QByteArray> split;
+    size_t section = 0;
+    for (int y = 0; y < size.height(); ++y) {
+        const size_t pos = size_t(y)*stride;
+        while (section < parts.size() && pos >= parts[section].offset + parts[section].written) ++section;
+        if (section == parts.size()) return false;
+        const auto& p = parts[section];
+        const auto left = p.offset+p.written-pos;
+        lines[y] = p.pixels() + (pos-p.offset);
+        if (left < size_t(stride)) {
+            if (section+1 >= parts.size() || parts[section+1].written < stride-left) return false;
+            auto& row = split.emplace_back(stride, Qt::Uninitialized);
+            std::memcpy(row.data(), lines[y], left);
+            std::memcpy(row.data()+left, parts[section+1].pixels(), stride-left);
+            lines[y] = reinterpret_cast<const uchar*>(row.constData());
+        }
+        if (*lines[y] > PNG_FILTER_VALUE_PAETH) return false;
+    }
+    const int ow = image.width(), oh = image.height();
+    auto* pixels = reinterpret_cast<QRgb*>(image.bits());
+    const auto sy = [&](int y) { return int((2LL*y+1)*size.height()/(2LL*oh)); };
+    // Group rows at restart points, so long Paeth chains are decoded once.
+    std::vector<int> ranges{0};
+    for (int y = 1; y < oh; ++y) {
+        if (y-ranges.back() < 16) continue;
+        for (int k = sy(y); k > sy(y-1); --k)
+            if (*lines[k] <= PNG_FILTER_VALUE_SUB) { ranges.push_back(y); break; }
+    }
+    ranges.push_back(oh);
+    const bool ok = run<QByteArray>(ranges.size()-1, [&](size_t range, QByteArray& row) {
+        row.resize(width);
+        QByteArray previous;
+        int last = -1;
+        for (int y = ranges[range]; y < ranges[range+1]; ++y) {
+            const int target = sy(y);
+            int start = target;
+            while (start > last+1 && *lines[start] > PNG_FILTER_VALUE_SUB) --start;
+            for (int k = start; k <= target; ++k) {
+                if (cancelled()) return false;
+                std::memcpy(row.data(), lines[k]+1, width);
+                if (!undoFilter(reinterpret_cast<uchar*>(row.data()),
+                                previous.isEmpty() ? nullptr : reinterpret_cast<const uchar*>(previous.constData()),
+                                width, *lines[k], channels)) return false;
+                row.swap(previous);
+                if (row.isEmpty()) row.resize(width);
+            }
+            last = target;
+            for (int x = 0; x < ow; ++x) {
+                const auto* p = reinterpret_cast<const uchar*>(previous.constData()) +
+                                ((2LL*x+1)*size.width()/(2LL*ow))*channels;
+                pixels[y*ow+x] = qRgba(p[0], p[1], p[2], channels == 4 ? p[3] : 255);
+            }
+        }
+        return true;
+    });
+    if (ok && retireAfterPaint) {
+        retireAfterPaint->reserve(parts.size());
+        for (auto& part : parts) retireAfterPaint->push_back(std::move(part.bytes));
+    }
+    return ok;
+}
 } // namespace
+
+QImage streamPngOverview(const DecodeRequest& request, QFile& file, QSize source, QSize output,
+                         int channels, std::vector<QByteArray>* retireAfterPaint) {
+    if ((channels != 3 && channels != 4) || source.isEmpty() || source.width() > 32768 ||
+        source.height() > 32768 || qint64(source.width()) * source.height() > 200000000 ||
+        file.size() > maxInput || !request.prepareAllocation(20 * MiB)) return {};
+    Raster raster;
+    raster.overview = QImage(output, channels == 4 ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    if (raster.overview.isNull()) return {};
+    if (parallelOverview(request, file, source, channels, raster.overview, retireAfterPaint))
+        return std::move(raster.overview);
+    if (!request.prepareAllocation(20 * MiB) || !inflateImage(raster, file, source, request, channels)) return {};
+    return std::move(raster.overview);
+}
 
 IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, const QString& key,
                                   QSize source, QSize output, QImage& overview, PngRaster& pixels) {

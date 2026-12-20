@@ -15,7 +15,10 @@ public:
     enum class Result { Primary, Forwarded, Unavailable, Unconfirmed };
 
     explicit WindowsLaunchBridge(QObject* parent = nullptr);
-    Result start(const LaunchIntent& intent);
+    static qint64 processStartMs();
+    static QString singleShellImage();
+    static Result tryForward(int& argc, char** argv, const QString& path);
+    Result start(const LaunchIntent& intent, bool clientOnly = false);
     void setAccepting(bool accepting) { accepting_ = accepting; }
 
 signals:

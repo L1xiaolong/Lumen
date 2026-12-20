@@ -36,6 +36,7 @@ public:
     bool open(const QStringList& paths, const QFileInfo& firstFile);
     void preloadWindow();
     void extendSystemSelection(QStringList& selection, const QStringList& additionalPaths);
+    void queueInitialNavigation(int steps);
     bool includeSiblings() const { return includeSiblings_; }
     bool hasDrawnImage() const { return firstImageDrawn_; }
     bool isActive() const;
@@ -63,6 +64,7 @@ signals:
     void undoStateChanged();
     void undoOperationFinished(const QString& message, bool failed);
     void windowPreparing(QQuickWindow* window);
+    void startupPreviewCancelled();
     void firstImageDrawn();
     void sessionImageDrawn();
     void closed();
@@ -94,7 +96,12 @@ private:
     QPointer<QScreen> resolvedSurfaceScreen_;
 #endif
     QString scannedDirectory_;
+#ifdef Q_OS_WIN
+    struct WatchedFile;
+    std::unique_ptr<WatchedFile> watchedFile_;
+#endif
     quint64 scanGeneration_ = 0;
+    int initialNavigation_ = 0;
     bool includeSiblings_ = false;
     bool firstImageDrawn_ = false;
     bool firstPreviewReady_ = false;

@@ -1,6 +1,7 @@
 #include "io/panorama_source.h"
 
 #include "io/metadata_exiv2_lock.h"
+#include "io/jpeg_dc_preview_p.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -15,6 +16,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTransform>
 #include <QXmlStreamReader>
 #include <QtEndian>
 
@@ -116,6 +118,9 @@ public:
     }
 
     QSize size() const { return {int(jpeg_.image_width), int(jpeg_.image_height)}; }
+    QImage dcPreview(const PanoramaCancelled& cancelled) {
+        return jpeg_preview::decode(jpeg_, input_.file, cancelled);
+    }
     bool rgbSupported() const {
         return jpeg_.data_precision == 8 &&
             (jpeg_.jpeg_color_space == JCS_GRAYSCALE || jpeg_.jpeg_color_space == JCS_YCbCr ||
@@ -136,11 +141,12 @@ public:
             blocks += jpeg_.comp_info[i].h_samp_factor * jpeg_.comp_info[i].v_samp_factor;
         return qsizetype(mcus * blocks * qint64(sizeof(JBLOCK)));
     }
-    bool start(int denominator) {
+    bool start(int denominator, bool quick = false) {
         if (setjmp(error_.recovery)) return false;
         jpeg_.scale_num = 1;
         jpeg_.scale_denom = unsigned(denominator);
-        jpeg_.out_color_space = JCS_EXT_RGBA;
+        jpeg_.out_color_space = quick ? JCS_EXT_BGRA : JCS_EXT_RGBA;
+        if (quick) jpeg_.do_fancy_upsampling = FALSE;
         return jpeg_start_decompress(&jpeg_) && !input_.truncated;
     }
     QSize outputSize() const { return {int(jpeg_.output_width), int(jpeg_.output_height)}; }
@@ -378,6 +384,38 @@ bool isPanoramaJpeg(const QString& path) {
     const auto suffix = QFileInfo(path).suffix().toLower();
     return suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg") ||
            suffix == QStringLiteral("jpe") || suffix == QStringLiteral("jfif");
+}
+
+QImage quickJpegPreview(const QString& path, bool autoOrient, const PanoramaCancelled& cancelled) {
+    JpegReader reader;
+    if (!reader.open(path) || !reader.rgbSupported() || reader.usesMultipleScans()) return {};
+    const auto source = reader.size();
+    const int edge = std::max(source.width(), source.height());
+    if (edge > 32768 || qint64(source.width()) * source.height() > 200000000) return {};
+    const auto metadata = readHeaderMetadata(path);
+    if (cancelled() || metadata.tags.contains(QStringLiteral("ProjectionType"))) return {};
+    const int scale = edge > 3600 ? 8 : edge > 1600 ? 4 : edge > 800 ? 2 : 1;
+    QImage image;
+    if (scale == 8) image = reader.dcPreview(cancelled);
+    if (image.isNull()) {
+        if (cancelled() || !reader.start(scale, true)) return {};
+        image = QImage(reader.outputSize(), QImage::Format_RGB32);
+        if (image.isNull()) return {};
+        for (int y = 0; y < image.height(); ++y)
+            if (cancelled() || !reader.read(image.scanLine(y))) return {};
+        if (!reader.finish()) return {};
+    }
+    if (!autoOrient) return image;
+    switch (metadata.orientation) {
+    case 2: return image.flipped(Qt::Horizontal);
+    case 3: return image.flipped(Qt::Horizontal | Qt::Vertical);
+    case 4: return image.flipped(Qt::Vertical);
+    case 5: return image.transformed(QTransform(0, 1, 1, 0, 0, 0));
+    case 6: return image.transformed(QTransform().rotate(90));
+    case 7: return image.transformed(QTransform(0, -1, -1, 0, 0, 0));
+    case 8: return image.transformed(QTransform().rotate(270));
+    default: return image;
+    }
 }
 
 bool hasPanoramaDimensions(QSize size) {

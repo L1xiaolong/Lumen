@@ -1,7 +1,6 @@
 #include "io/image_loader.h"
 #include <QSet>
 
-#include "io/directory_scanner.h"
 #include "io/jpeg_stripe_cache.h"
 #include "diagnostics/diagnostics.h"
 #include "core/nominal_gpu_bytes.h"
@@ -26,6 +25,12 @@
 
 namespace mvpview {
 namespace {
+
+// Enumeration filters (hidden names, symlinks) must not reject a file explicitly
+// opened from Explorer, Finder or a file dialog.
+bool readableImageSource(const QFileInfo& file) {
+    return file.isFile() && file.isReadable();
+}
 
 int priorityFor(const RequestOptions& options) {
     int base = 0;
@@ -157,7 +162,7 @@ LoadHandle ImageLoader::requestFirstPreview(quint64 requestId, DecodeRequest req
             .absolutePath = inspectedFile.absoluteFilePath(),
             .size = inspectedFile.size(),
             .modifiedMs = inspectedFile.lastModified().toMSecsSinceEpoch(),
-            .browsable = DirectoryScanner::isBrowsableEntry(inspectedFile) && inspectedFile.isFile(),
+            .browsable = readableImageSource(inspectedFile),
             .inferredRawParameters = std::nullopt,
         };
     }
@@ -248,7 +253,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
             if (!state->cancelled.load()) {
                 const QFileInfo file(request.path);
                 info.absolutePath = file.absoluteFilePath();
-                info.browsable = DirectoryScanner::isBrowsableEntry(file) && file.isFile();
+                info.browsable = readableImageSource(file);
                 info.size = file.size();
                 info.modifiedMs = file.lastModified().toMSecsSinceEpoch();
                 if (info.browsable && inferParameters && !state->cancelled.load()) {
@@ -298,7 +303,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
     }
     const auto& sourceInfo = *snapshot;
     if (!sourceInfo.browsable) {
-        callback(requestId, {{}, QStringLiteral("File is hidden, unreadable, or unavailable")});
+        callback(requestId, {{}, QStringLiteral("File is unreadable or unavailable")});
         return {};
     }
     if (!request.rawParameters) {
