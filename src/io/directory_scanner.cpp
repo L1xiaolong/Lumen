@@ -8,7 +8,7 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QHash>
-#include <QPointer>
+#include <QMutexLocker>
 
 #include <algorithm>
 #include <utility>
@@ -34,15 +34,25 @@ void prepareSortKeys(ImageFileRecord& record, QCollator& collator,
 
 } // namespace
 
-DirectoryScanner::DirectoryScanner(QObject* parent) : QObject(parent) {
+DirectoryScanner::DirectoryScanner(QObject* parent)
+    : QObject(parent), dispatchGuard_(std::make_shared<DispatchGuard>()) {
+    dispatchGuard_->target = this;
     pool_.setMaxThreadCount(1);
     pool_.setExpiryTimeout(10'000);
 }
 
-DirectoryScanner::~DirectoryScanner() { cancel(); }
+DirectoryScanner::~DirectoryScanner() {
+    {
+        const QMutexLocker lock(&dispatchGuard_->mutex);
+        dispatchGuard_->target = nullptr;
+    }
+    cancel();
+    pool_.waitForDone();
+}
 
 void DirectoryScanner::cancel() {
     if (currentCancel_) currentCancel_->store(true, std::memory_order_relaxed);
+    if (batchCredits_) batchCredits_->release(8);
     pool_.clear(); // Superseded scans must not accumulate behind a slow filesystem call.
 }
 
@@ -57,23 +67,30 @@ quint64 DirectoryScanner::scanAsync(const QString& directory, Contents contents)
     currentCancel_ = cancelled;
     const auto credits = batchBackpressure_ ? std::make_shared<QSemaphore>(8) : nullptr;
     batchCredits_ = credits;
-    const QPointer<DirectoryScanner> self(this);
+    const auto guard = dispatchGuard_;
     pool_.start(
-        [self, directory, contents, generation, cancelled, credits] {
+        [guard, directory, contents, generation, cancelled, credits] {
             std::function<void(QVector<ImageFileRecord>)> publishBatch;
             if (contents == Contents::WorkspaceEntries) {
-                publishBatch = [self, directory, generation, cancelled, credits](QVector<ImageFileRecord> batch) {
-                    if (!self || cancelled->load(std::memory_order_relaxed)) return;
+                publishBatch = [guard, directory, generation, cancelled, credits](QVector<ImageFileRecord> batch) {
+                    if (cancelled->load(std::memory_order_relaxed)) return;
                     if (credits) {
                         while (!credits->tryAcquire(1, 25))
                             if (cancelled->load(std::memory_order_relaxed)) return;
                         if (cancelled->load(std::memory_order_relaxed)) return;
                     }
+                    const QMutexLocker lock(&guard->mutex);
+                    if (!guard->target || cancelled->load(std::memory_order_relaxed)) return;
                     QMetaObject::invokeMethod(
-                        self,
-                        [self, directory, generation, batch = std::move(batch), cancelled] {
-                            if (self && !cancelled->load(std::memory_order_relaxed)) {
-                                emit self->scanBatchReady(directory, batch, generation);
+                        guard->target,
+                        [guard, directory, generation, batch = std::move(batch), cancelled] {
+                            DirectoryScanner* target = nullptr;
+                            {
+                                const QMutexLocker invokeLock(&guard->mutex);
+                                target = guard->target;
+                            }
+                            if (target && !cancelled->load(std::memory_order_relaxed)) {
+                                emit target->scanBatchReady(directory, batch, generation);
                             }
                         },
                         Qt::QueuedConnection);
@@ -81,14 +98,18 @@ quint64 DirectoryScanner::scanAsync(const QString& directory, Contents contents)
             }
             auto files = scanBatched(directory, contents, cancelled, publishBatch);
             if (cancelled->load(std::memory_order_relaxed)) return;
-            if (!self) {
-                return;
-            }
+            const QMutexLocker lock(&guard->mutex);
+            if (!guard->target || cancelled->load(std::memory_order_relaxed)) return;
             QMetaObject::invokeMethod(
-                self,
-                [self, directory, files = std::move(files), generation, cancelled] {
-                    if (self && !cancelled->load(std::memory_order_relaxed)) {
-                        emit self->scanFinished(directory, files, generation);
+                guard->target,
+                [guard, directory, files = std::move(files), generation, cancelled] {
+                    DirectoryScanner* target = nullptr;
+                    {
+                        const QMutexLocker invokeLock(&guard->mutex);
+                        target = guard->target;
+                    }
+                    if (target && !cancelled->load(std::memory_order_relaxed)) {
+                        emit target->scanFinished(directory, files, generation);
                     }
                 },
                 Qt::QueuedConnection);

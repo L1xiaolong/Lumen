@@ -33,10 +33,10 @@ template <typename T> class WeightedLruCache final {
     }
 
     void put(QString key, std::shared_ptr<const T> value, qsizetype cost) {
+        erase(key);
         if (!value || cost <= 0 || cost > maximumCost_) {
             return;
         }
-        erase(key);
         order_.push_front(key);
         entries_.insert(key, Entry{std::move(value), cost, order_.begin()});
         if (observer_) observer_(entries_.value(key).value, true);
@@ -49,13 +49,7 @@ template <typename T> class WeightedLruCache final {
         if (it == entries_.end()) {
             return;
         }
-        currentCost_ -= it->cost;
-        if (observer_) observer_(it->value, false);
-        const auto cost = it->cost;
-        auto owner = std::move(it->value);
-        order_.erase(it->orderIterator);
-        entries_.erase(it);
-        retire(std::move(owner), cost);
+        eraseEntry(it, true);
     }
 
     void setMaximumCost(qsizetype bytes) { maximumCost_ = std::max<qsizetype>(0, bytes); trim(); }
@@ -112,7 +106,7 @@ template <typename T> class WeightedLruCache final {
             if (found->value.use_count() == 1) {
                 result.cost += found->cost;
                 result.retired.append(found->value);
-                erase(key);
+                eraseEntry(found, false);
             }
             if (finished) break;
         }
@@ -133,10 +127,21 @@ template <typename T> class WeightedLruCache final {
         typename std::list<QString>::iterator orderIterator;
     };
 
+    void eraseEntry(typename QHash<QString, Entry>::iterator it, bool invokeRetirer) {
+        currentCost_ -= it->cost;
+        if (observer_) observer_(it->value, false);
+        const auto cost = it->cost;
+        auto owner = std::move(it->value);
+        order_.erase(it->orderIterator);
+        entries_.erase(it);
+        if (invokeRetirer) retire(std::move(owner), cost);
+    }
+
     void retire(std::shared_ptr<const T> owner, qsizetype cost) {
-        // Transfer the last owner after unlinking, so a fast worker cannot leave
-        // the cache's reference as the final (GUI-thread) pixel destructor.
-        if (retirer_ && owner.use_count() == 1) retirer_(std::move(owner), cost);
+        // Always hand evicted ownership to the background retirer when configured:
+        // checking use_count() == 1 races with workers releasing their copies, which
+        // can otherwise leave the GUI thread running the final pixel destructor.
+        if (retirer_ && owner) retirer_(std::move(owner), cost);
     }
 
     void trim() {

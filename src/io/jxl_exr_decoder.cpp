@@ -745,16 +745,23 @@ ExrHistogram analyzeExrPixels(QFile& file, const std::function<bool()>& cancelle
     const QSize size = exrSize(window);
     if (size.isEmpty()) return {};
 
+    constexpr size_t kMaximumBlockPixels = 32ULL * 1024 * 1024;
     std::optional<Exr::TiledInputPart> tiled;
     std::optional<Exr::InputPart> scanline;
-    QSize blockSize(size.width(), 32);
+    const int scanlineRows = std::clamp<int>(
+        static_cast<int>(kMaximumBlockPixels / std::max<size_t>(1, static_cast<size_t>(size.width()))),
+        1, 32);
+    QSize blockSize(size.width(), scanlineRows);
     if (header.type() == Exr::TILEDIMAGE) {
         tiled.emplace(input, part->index);
         blockSize = exrSize(tiled->dataWindowForTile(0, 0));
     } else {
         scanline.emplace(input, part->index);
     }
-    if (blockSize.isEmpty()) return {};
+    if (blockSize.isEmpty() ||
+        static_cast<uint64_t>(blockSize.width()) > kMaximumBlockPixels / static_cast<uint64_t>(blockSize.height())) {
+        return {};
+    }
 
     // Sort the bounded sample grid by file block, so each tile or group of scanlines is read once.
     const auto [columns, rows] = detail::histogramGridCounts(size.width(), size.height(),
@@ -798,8 +805,13 @@ ExrHistogram analyzeExrPixels(QFile& file, const std::function<bool()>& cancelle
         const auto [row, column] = blockIndex(*point);
         const int start = window.min.y + row * blockSize.height();
         const auto block = tiled ? tiled->dataWindowForTile(column, row) : Imath::Box2i(
-            {window.min.x, start}, {window.max.x, static_cast<int>(std::min(qint64(window.max.y), qint64(start) + 31))});
+            {window.min.x, start},
+            {window.max.x, static_cast<int>(std::min(qint64(window.max.y), qint64(start) + blockSize.height() - 1))});
         const auto dimensions = exrSize(block);
+        if (dimensions.isEmpty() ||
+            static_cast<uint64_t>(dimensions.width()) > kMaximumBlockPixels / static_cast<uint64_t>(dimensions.height())) {
+            return {};
+        }
         const auto count = static_cast<size_t>(dimensions.width()) * static_cast<size_t>(dimensions.height());
         Exr::FrameBuffer buffer;
         const size_t channelCount = channels.grayscale ? 1 : 3;

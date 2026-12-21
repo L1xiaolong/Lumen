@@ -42,7 +42,7 @@ QString DiagnosticsController::directory() const { return service_.root(); }
 QString DiagnosticsController::status() const { return service_.crashStatus(); }
 QString DiagnosticsController::error() const { return error_.isEmpty() ? service_.error() : error_; }
 QString DiagnosticsController::previousExit() const { return service_.previousExit(); }
-bool DiagnosticsController::crashActive() const { return service_.crashEnabled(); }
+bool DiagnosticsController::crashActive() const { return service_.crashCaptureAlive(); }
 QString DiagnosticsController::retentionSummary() const {
     return tr("Logs: %1 days / %2 MB. Crash reports: %3 days / %4 reports / %5 MB. "
               "Active sessions are protected.")
@@ -105,7 +105,14 @@ void DiagnosticsController::exportLogs(const QUrl& destination, int days, bool i
     }
     if (worker_.joinable()) worker_.join();
     busy_ = true; progress_ = 0; error_.clear(); exportedPath_.clear(); cancelled_.store(false); emit changed();
-    worker_ = std::thread([this, path, days, includeDumps] {
+    // Snapshot QSettings on the GUI thread; QSettings is not guaranteed safe to construct
+    // concurrently from background threads while the UI writes preferences.
+    const QSettings settings;
+    const bool loggingEnabled = settings.value(QStringLiteral("diagnostics/loggingEnabled"), true).toBool();
+    const QString logLevel = settings.value(QStringLiteral("diagnostics/logLevel"), QStringLiteral("Info")).toString();
+    const bool crashReportingEnabled =
+        settings.value(QStringLiteral("diagnostics/crashReportingEnabled"), true).toBool();
+    worker_ = std::thread([this, path, days, includeDumps, loggingEnabled, logLevel, crashReportingEnabled] {
         QString failure;
         QTemporaryDir snapshot;
         if (!snapshot.isValid()) failure = tr("Cannot create temporary export directory.");
@@ -113,14 +120,13 @@ void DiagnosticsController::exportLogs(const QUrl& destination, int days, bool i
                                          [this] { return cancelled_.load(std::memory_order_relaxed); });
         // The manifest records what the export actually left out instead of claiming a blanket
         // exclusion, so a support engineer can tell a missing session from a failed export.
-        const QSettings settings;
         const QStringList skipped = service_.skippedSessions();
         QJsonArray skippedNames;
         for (const QString& name : skipped) skippedNames.append(name);
         const QJsonObject manifest{{"formatVersion", 1}, {"includeDumps", includeDumps},
-            {"loggingEnabled", settings.value("diagnostics/loggingEnabled", true).toBool()},
-            {"logLevel", settings.value("diagnostics/logLevel", "Info").toString()},
-            {"crashReportingEnabled", settings.value("diagnostics/crashReportingEnabled", true).toBool()},
+            {"loggingEnabled", loggingEnabled},
+            {"logLevel", logLevel},
+            {"crashReportingEnabled", crashReportingEnabled},
             {"otherRunningSessionsExcluded", !skipped.isEmpty()},
             {"skippedSessions", skippedNames}};
         QSaveFile output(path); mz_zip_archive zip{}; bool initialized = false;

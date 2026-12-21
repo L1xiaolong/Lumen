@@ -189,6 +189,7 @@ class AppSettings final : public QObject {
     void rememberPendingUpdate();
     [[nodiscard]] bool canDownloadInstaller() const;
     [[nodiscard]] bool canUseSparkle() const;
+    [[nodiscard]] bool hasVerifiedUpdateSignature() const;
     [[nodiscard]] bool isAllowedUpdateUrl(const QUrl& url) const;
     [[nodiscard]] static QString normalizedShortcut(const QString& sequence);
     [[nodiscard]] static QString normalizedLanguage(const QString& language);
@@ -231,8 +232,11 @@ class AppSettings final : public QObject {
     bool showUpdateDetails_ = false;
     QUrl installerUrl_;
     QUrl macAppcastUrl_;
+    QString installerTag_;
     QString installerAssetName_;
     QString expectedInstallerSha256_;
+    QByteArray expectedInstallerSignature_;
+    bool installerSignatureVerified_ = false;
     QString downloadedUpdatePath_;
     QString updateError_;
     qint64 installerAssetSize_ = 0;

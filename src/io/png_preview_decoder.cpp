@@ -13,9 +13,12 @@
 #include <QColorSpace>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryFile>
@@ -26,6 +29,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 
 namespace mvpview {
@@ -111,8 +115,16 @@ struct RasterLayout {
     QSize size;
     QImage::Format format;
     int pixelBytes;
+    bool isValid() const {
+        if (size.width() <= 0 || size.height() <= 0 || pixelBytes <= 0) return false;
+        const qint64 maxRow = (std::numeric_limits<qint64>::max() - 3) / pixelBytes;
+        if (qint64(size.width()) > maxRow) return false;
+        const qint64 row = ((qint64(size.width()) * pixelBytes) + 3) & ~qint64(3);
+        return row > 0 && row <= std::numeric_limits<qsizetype>::max() &&
+               row <= std::numeric_limits<qint64>::max() / size.height();
+    }
     qsizetype stride() const { return (qsizetype(size.width()) * pixelBytes + 3) & ~qsizetype(3); }
-    qint64 bytes() const { return qint64(stride()) * size.height(); }
+    qint64 bytes() const { return isValid() ? qint64(stride()) * size.height() : -1; }
 };
 
 bool openRaster(PngReadState& state, const RasterLayout& layout) {
@@ -140,22 +152,46 @@ bool prepareRaster(PngReadState& state, const DecodeRequest& request, const Rast
     const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if (root.isEmpty()) return false;
     const QDir directory(root + QStringLiteral("/png-rasters-v1"));
-    if (layout.bytes() > cacheLimit || !directory.mkpath(QStringLiteral("."))) return false;
+    if (!layout.isValid() || layout.bytes() <= 0 || layout.bytes() > cacheLimit ||
+        !directory.mkpath(QStringLiteral("."))) return false;
     state.cachePath = directory.filePath(pngCacheKey(QFileInfo(request.path)) + QStringLiteral(".pixels"));
     if (openRaster(state, layout)) return true;
     state.lock = std::make_unique<QLockFile>(state.cachePath + QStringLiteral(".lock"));
-    state.lock->setStaleLockTime(0);
+    state.lock->setStaleLockTime(30'000);
+    QElapsedTimer waitTimer;
+    waitTimer.start();
     while (!state.lock->tryLock(100)) {
-        if (request.isCancelled() || state.lock->error() != QLockFile::LockFailedError) return false;
+        if (request.isCancelled() || state.lock->error() != QLockFile::LockFailedError ||
+            waitTimer.elapsed() >= 30'000) return false;
     }
     if (openRaster(state, layout)) return true;
 
-    const auto files = directory.entryInfoList({QStringLiteral("*.pixels")}, QDir::Files, QDir::Time);
-    qint64 used = layout.bytes() + state.overview.sizeInBytes();
-    for (const auto& entry : files) {
-        if (entry.absoluteFilePath() == state.cachePath || entry.size() > cacheLimit - used)
-            QFile::remove(entry.absoluteFilePath());
-        else used += entry.size();
+    {
+        static QMutex evictionMutex;
+        const QMutexLocker evictionLock(&evictionMutex);
+        const QDateTime staleLockCutoff = QDateTime::currentDateTimeUtc().addSecs(-60);
+        const auto locks = directory.entryInfoList({QStringLiteral("*.lock")}, QDir::Files);
+        for (const auto& lockInfo : locks) {
+            if (lockInfo.absoluteFilePath() == state.cachePath + QStringLiteral(".lock") ||
+                lockInfo.lastModified().toUTC() >= staleLockCutoff) continue;
+            QLockFile orphanLock(lockInfo.absoluteFilePath());
+            orphanLock.setStaleLockTime(30'000);
+            if (orphanLock.tryLock(0)) orphanLock.unlock();
+        }
+        const auto files = directory.entryInfoList({QStringLiteral("*.pixels")}, QDir::Files, QDir::Time);
+        qint64 used = layout.bytes() + state.overview.sizeInBytes();
+        for (const auto& entry : files) {
+            if (entry.absoluteFilePath() == state.cachePath) {
+                QFile::remove(entry.absoluteFilePath());
+            } else if (entry.size() > cacheLimit - used) {
+                QLockFile entryLock(entry.absoluteFilePath() + QStringLiteral(".lock"));
+                entryLock.setStaleLockTime(30'000);
+                if (entryLock.tryLock(0)) QFile::remove(entry.absoluteFilePath());
+                else used += entry.size();
+            } else {
+                used += entry.size();
+            }
+        }
     }
     const QStorageInfo volume(directory);
     if (volume.isValid() && volume.bytesAvailable() < layout.bytes() + 512LL * 1024 * 1024)
@@ -186,7 +222,8 @@ bool readRaster(PngReadState& state, const DecodeRequest& request, const RasterL
             auto* out = state.overview.scanLine(targetY++);
             for (int x = 0; x < overviewSize.width(); ++x) {
                 const int sx = sampleCoordinate(x, layout.size.width(), overviewSize.width());
-                std::memcpy(out + x * layout.pixelBytes, row + sx * layout.pixelBytes,
+                std::memcpy(out + qsizetype(x) * layout.pixelBytes,
+                            row + qsizetype(sx) * layout.pixelBytes,
                             size_t(layout.pixelBytes));
             }
         }
@@ -327,7 +364,7 @@ static QImage sampleRaster(const QImage& pixels, QRect region, QSize size) {
     image.setColorSpace(pixels.colorSpace());
     for (int y = 0; y < size.height(); ++y) {
         const int sy = region.y() + sampleCoordinate(y, region.height(), size.height());
-        const auto* row = pixels.constScanLine(sy) + region.x() * bytes;
+        const auto* row = pixels.constScanLine(sy) + qsizetype(region.x()) * bytes;
         auto* out = image.scanLine(y);
         if (size.width() == region.width()) {
             std::memcpy(out, row, size_t(size.width()) * size_t(bytes));
@@ -335,7 +372,7 @@ static QImage sampleRaster(const QImage& pixels, QRect region, QSize size) {
             for (int x = 0; x < size.width(); ++x) {
                 const int sx = sampleCoordinate(x, region.width(), size.width());
                 if (bytes == 1) out[x] = row[sx];
-                else std::memcpy(out + x * bytes, row + sx * bytes, size_t(bytes));
+                else std::memcpy(out + qsizetype(x) * bytes, row + qsizetype(sx) * bytes, size_t(bytes));
             }
         }
     }
@@ -370,7 +407,14 @@ QImage quickPngPreview([[maybe_unused]] const DecodeRequest& request,
     if (png_get_bit_depth(png, info) != 8 || png_get_interlace_type(png, info) != PNG_INTERLACE_NONE ||
         (type != PNG_COLOR_TYPE_RGB && type != PNG_COLOR_TYPE_RGBA) || png_get_valid(png, info, PNG_INFO_tRNS))
         return {};
-    const QSize source(int(png_get_image_width(png, info)), int(png_get_image_height(png, info)));
+    const png_uint_32 rawWidth = png_get_image_width(png, info);
+    const png_uint_32 rawHeight = png_get_image_height(png, info);
+    if (rawWidth == 0 || rawHeight == 0 ||
+        rawWidth > static_cast<png_uint_32>(std::numeric_limits<int>::max()) ||
+        rawHeight > static_cast<png_uint_32>(std::numeric_limits<int>::max())) {
+        return {};
+    }
+    const QSize source(static_cast<int>(rawWidth), static_cast<int>(rawHeight));
     // Large RGB and RGBA rasters store an RGBA overview after the native
     // rows. Read that suffix directly without mapping the full raster.
     if (source.width() > 4096 || source.height() > 4096) {

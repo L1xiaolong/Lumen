@@ -35,6 +35,7 @@
 #include <QImageReader>
 #include <QLocale>
 #include <QMimeData>
+#include <QMutexLocker>
 #include <QPixmap>
 #include <QPointer>
 #include <QPromise>
@@ -47,8 +48,8 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <mutex>
 #include <new>
-#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -289,6 +290,82 @@ std::optional<QString> resolveStartupDirectory(const QString& path) {
 #endif
 }
 
+struct ManagedBackgroundPools {
+    std::mutex mutex;
+    std::shared_ptr<QThreadPool> directoryAccess;
+    std::shared_ptr<QThreadPool> globalHistory;
+    QCoreApplication* owner = nullptr;
+    bool shuttingDown = false;
+};
+
+ManagedBackgroundPools& managedBackgroundPools() {
+    static ManagedBackgroundPools pools;
+    return pools;
+}
+
+void shutdownManagedBackgroundPools() {
+    std::shared_ptr<QThreadPool> accessPool;
+    std::shared_ptr<QThreadPool> historyPool;
+    {
+        auto& pools = managedBackgroundPools();
+        std::lock_guard lock(pools.mutex);
+        pools.shuttingDown = true;
+        accessPool = std::move(pools.directoryAccess);
+        historyPool = std::move(pools.globalHistory);
+    }
+    if (accessPool) {
+        accessPool->clear();
+        accessPool->waitForDone();
+    }
+    if (historyPool) {
+        historyPool->clear();
+        historyPool->waitForDone();
+    }
+}
+
+void ensureManagedPoolsRegisteredLocked(ManagedBackgroundPools& pools, QCoreApplication* app) {
+    if (pools.owner != app) {
+        pools.owner = app;
+        pools.shuttingDown = false;
+        pools.directoryAccess.reset();
+        pools.globalHistory.reset();
+        QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] {
+            shutdownManagedBackgroundPools();
+        });
+        qAddPostRoutine(shutdownManagedBackgroundPools);
+    }
+}
+
+std::shared_ptr<QThreadPool> directoryAccessPool() {
+    auto* app = QCoreApplication::instance();
+    if (!app) return {};
+    auto& pools = managedBackgroundPools();
+    std::lock_guard lock(pools.mutex);
+    ensureManagedPoolsRegisteredLocked(pools, app);
+    if (pools.shuttingDown) return {};
+    if (!pools.directoryAccess) {
+        pools.directoryAccess = std::make_shared<QThreadPool>();
+        pools.directoryAccess->setMaxThreadCount(2);
+        pools.directoryAccess->setExpiryTimeout(10'000);
+    }
+    return pools.directoryAccess;
+}
+
+std::shared_ptr<QThreadPool> globalHistoryPool() {
+    auto* app = QCoreApplication::instance();
+    if (!app) return {};
+    auto& pools = managedBackgroundPools();
+    std::lock_guard lock(pools.mutex);
+    ensureManagedPoolsRegisteredLocked(pools, app);
+    if (pools.shuttingDown) return {};
+    if (!pools.globalHistory) {
+        pools.globalHistory = std::make_shared<QThreadPool>();
+        pools.globalHistory->setMaxThreadCount(1);
+        pools.globalHistory->setExpiryTimeout(10'000);
+    }
+    return pools.globalHistory;
+}
+
 template <typename Work, typename OnFinished>
 void runDirectoryAccessTask(QObject* context, Work work, OnFinished onFinished) {
     using Result = std::invoke_result_t<Work>;
@@ -300,13 +377,16 @@ void runDirectoryAccessTask(QObject* context, Work work, OnFinished onFinished) 
     });
     QPromise<Result> promise;
     watcher->setFuture(promise.future());
-    // A pending permission dialog or offline volume can block indefinitely. The work owns
-    // its data so the app can close without waiting for the filesystem.
-    std::thread([work = std::move(work), promise = std::move(promise)]() mutable {
+    auto task = [work = std::move(work), promise = std::move(promise)]() mutable {
         promise.start();
         promise.addResult(work());
         promise.finish();
-    }).detach();
+    };
+    if (auto pool = directoryAccessPool()) {
+        pool->start(std::move(task));
+    } else {
+        task();
+    }
 }
 
 struct InitialDirectoryResult {
@@ -347,8 +427,11 @@ std::shared_ptr<const NetworkFolderAccess> defaultNetworkFolderAccess() {
 BrowseController::BrowseController(ImageLoader* sharedLoader,
                                    const QString& initialDirectory, bool startEmpty,
                                    QObject* parent)
-    : QObject(parent), loader_(sharedLoader), imageClipboard_(sharedLoader) {
+    : QObject(parent), loader_(sharedLoader),
+      dispatchGuard_(std::make_shared<DispatchGuard>()),
+      imageClipboard_(sharedLoader) {
     Q_ASSERT(loader_);
+    dispatchGuard_->target = this;
     initialize(initialDirectory, startEmpty);
 }
 
@@ -364,6 +447,10 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     transformObservers.insert(this);
     transformPool_.setMaxThreadCount(1);
     transformPool_.setExpiryTimeout(10'000);
+    networkPool_.setMaxThreadCount(2);
+    networkPool_.setExpiryTimeout(10'000);
+    transferPool_.setMaxThreadCount(1);
+    transferPool_.setExpiryTimeout(10'000);
     scanner_ = new DirectoryScanner(this);
     scanner_->setBatchBackpressure(true);
     thumbnailModel_ = new ThumbnailModel(loader_, this);
@@ -618,13 +705,23 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
 }
 
 BrowseController::~BrowseController() {
+    {
+        const QMutexLocker lock(&dispatchGuard_->mutex);
+        dispatchGuard_->target = nullptr;
+    }
+    if (transferCancel_) transferCancel_->store(true, std::memory_order_relaxed);
+    if (exportCancel_) exportCancel_->store(true, std::memory_order_relaxed);
     transformObservers.remove(this);
     if (waitingTransfer_) {
         transfersInProgress.remove(waitingTransfer_);
         notifyTransformAvailability();
     }
-    // Let an atomic file operation finish before destroying its completion target.
+    // Let atomic file operations and background queries finish before destroying this controller.
     transformPool_.waitForDone();
+    transferPool_.clear();
+    transferPool_.waitForDone();
+    networkPool_.clear();
+    networkPool_.waitForDone();
     if (transformBusy_) {
         imageOperationPaths.clear();
         notifyTransformAvailability();
@@ -2099,8 +2196,14 @@ bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObjec
     notifyTransformAvailability();
     const QPointer<ImageLoader> safeLoader(loader);
     const QPointer<QObject> safeReceiver(receiver);
-    QThreadPool::globalInstance()->start([operation, name, redo, raw, safeLoader, safeReceiver,
-                                          callback = std::move(callback)]() mutable {
+    auto pool = globalHistoryPool();
+    if (!pool) {
+        imageOperationPaths.clear();
+        notifyTransformAvailability();
+        return false;
+    }
+    pool->start([operation, name, redo, raw, safeLoader, safeReceiver,
+                 callback = std::move(callback)]() mutable {
         UndoItems failed;
         UndoItems restored;
         QStringList errors;
@@ -2124,6 +2227,7 @@ bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObjec
             }
         }
         auto* app = QCoreApplication::instance();
+        if (!app) return;
         QMetaObject::invokeMethod(app, [id = operation.id, kind = operation.kind, name, redo, raw,
                                         safeLoader, safeReceiver, callback = std::move(callback),
                                         failed = std::move(failed), restored = std::move(restored),
@@ -2502,18 +2606,24 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
         networkRequestElapsed_.start();
         networkDirectoryTimer_->start();
         setStatusText(tr("Connecting to network folder…"));
-        const QPointer<BrowseController> self(this);
+        const auto guard = dispatchGuard_;
         const auto readNetwork = networkAccess_->read;
-        std::thread([self, readNetwork, path, addToHistory, requestGeneration,
-                     initialSelection = std::move(initialSelection)]() mutable {
+        networkPool_.start([guard, readNetwork, path, addToHistory, requestGeneration,
+                            initialSelection = std::move(initialSelection)]() mutable {
             std::optional<QVector<ImageFileRecord>> files;
             try { files = readNetwork(path); }
             catch (const std::exception&) { /* Report through the same failure path. */ }
-            if (!self) return;
+            const QMutexLocker lock(&guard->mutex);
+            if (!guard->target) return;
             QMetaObject::invokeMethod(
-                self,
-                [self, path, addToHistory, requestGeneration, files = std::move(files),
+                guard->target,
+                [guard, path, addToHistory, requestGeneration, files = std::move(files),
                  initialSelection = std::move(initialSelection)]() mutable {
+                    BrowseController* self = nullptr;
+                    {
+                        const QMutexLocker invokeLock(&guard->mutex);
+                        self = guard->target;
+                    }
                     if (!self || self->directoryRequestGeneration_ != requestGeneration) return;
                     if (self->networkRequestElapsed_.elapsed() >= 10000) {
                         self->failNetworkDirectory(true);
@@ -2527,7 +2637,7 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
                                          initialSelection);
                 },
                 Qt::QueuedConnection);
-        }).detach();
+        });
         return;
     }
 #ifdef Q_OS_MACOS
@@ -2920,7 +3030,7 @@ void BrowseController::runTransfer(const QStringList& paths, bool move, const QS
         setStatusText(transformInProgress());
         return;
     }
-    const QPointer<BrowseController> self(this);
+    const auto guard = dispatchGuard_;
     const quint64 transfer = ++transferSerial;
     const auto cancel = std::make_shared<std::atomic_bool>(false);
     transferCancel_ = cancel;
@@ -2928,19 +3038,26 @@ void BrowseController::runTransfer(const QStringList& paths, bool move, const QS
     transferState_ = {{"total", paths.size()}, {"done", 0}, {"move", move}, {"target", target}};
     emit transferStateChanged();
     notifyTransformAvailability();
-    QThreadPool::globalInstance()->start([self, paths, target, move, fromClipboard, transfer, cancel, policy, created] {
+    transferPool_.start([guard, paths, target, move, fromClipboard, transfer, cancel, policy, created] {
         QElapsedTimer throttle;
         throttle.start();
         UndoItems items;
         TransferOptions options{policy, cancel.get(), [&](int index, const QString& name) {
             if (index && throttle.elapsed() < 60) return;
             throttle.restart();
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, cancel, index, name] {
+            const QMutexLocker lock(&guard->mutex);
+            if (!guard->target) return;
+            QMetaObject::invokeMethod(guard->target, [guard, cancel, index, name] {
+                BrowseController* self = nullptr;
+                {
+                    const QMutexLocker invokeLock(&guard->mutex);
+                    self = guard->target;
+                }
                 if (!self || self->transferCancel_ != cancel) return;
                 self->transferState_["done"] = index;
                 self->transferState_["name"] = name;
                 emit self->transferStateChanged();
-            });
+            }, Qt::QueuedConnection);
         }};
         options.completed = [&](const FileTransferPaths& entry, const QVector<TrashedFile>& replaced) {
             items.append(transferUndo(entry, move, replaced));
@@ -2951,14 +3068,22 @@ void BrowseController::runTransfer(const QStringList& paths, bool move, const QS
             auto folder = newFolderUndo(target, created);
             if (!items.isEmpty() || !folder.reverse().isEmpty()) items.append(std::move(folder));
         }
-        QMetaObject::invokeMethod(QCoreApplication::instance(),
-            [self, paths, target, move, fromClipboard, transfer, cancel, result = std::move(result), items = std::move(items)]() mutable {
+        auto* app = QCoreApplication::instance();
+        if (!app) return;
+        QMetaObject::invokeMethod(app,
+            [guard, paths, target, move, fromClipboard, transfer, cancel, result = std::move(result), items = std::move(items)]() mutable {
+                BrowseController* self = nullptr;
+                {
+                    const QMutexLocker invokeLock(&guard->mutex);
+                    self = guard->target;
+                }
                 if (self) {
                     self->transferCancel_.reset();
                     if (!result.conflict.isEmpty() && !cancel->load()) {
                         self->waitingTransfer_ = transfer;
-                        self->resumeTransfer_ = [self, paths, target, move, fromClipboard](ConflictPolicy choice) {
-                            if (self) self->runTransfer(paths, move, target, fromClipboard, choice);
+                        const QPointer<BrowseController> safeSelf(self);
+                        self->resumeTransfer_ = [safeSelf, paths, target, move, fromClipboard](ConflictPolicy choice) {
+                            if (safeSelf) safeSelf->runTransfer(paths, move, target, fromClipboard, choice);
                         };
                         self->transferState_["conflict"] = result.conflict;
                         emit self->transferStateChanged();

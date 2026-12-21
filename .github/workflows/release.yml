@@ -252,6 +252,7 @@ jobs:
         shell: msys2 {0}
         env:
           MSYS2_UCRT64: C:/msys64/ucrt64
+          MVPVIEW_UPDATE_PUBLIC_KEY: ${{ vars.MVPVIEW_SPARKLE_PUBLIC_KEY }}
         run: |
           mirror_host=""
           if [[ -n "$COS_BUCKET" && -n "$COS_REGION" ]]; then
@@ -262,7 +263,8 @@ jobs:
           cmake --preset windows-msys2-release \
             -DMVPVIEW_ENABLE_LCMS2=OFF \
             -DMVPVIEW_GITHUB_REPOSITORY="${GITHUB_REPOSITORY}" \
-            -DMVPVIEW_UPDATE_MIRROR_HOST="${mirror_host}"
+            -DMVPVIEW_UPDATE_MIRROR_HOST="${mirror_host}" \
+            -DMVPVIEW_UPDATE_PUBLIC_KEY="${MVPVIEW_UPDATE_PUBLIC_KEY}"
           cmake --build --preset windows-msys2-release --parallel
 
       - name: Package (Windows)
@@ -356,6 +358,18 @@ jobs:
           $installer = Join-Path $PWD "dist\Lumen-$($env:RELEASE_TAG)-$($env:ASSET_SUFFIX)-setup.exe"
           $stageDir = Join-Path $PWD "dist\Lumen"
           $icon = Join-Path $PWD "assets\icons\windows\Lumen.ico"
+          $manifestPath = Join-Path $stageDir "install-manifest.txt"
+          if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
+          $stageRoot = (Resolve-Path -LiteralPath $stageDir).Path.TrimEnd('\', '/')
+          $manifestLines = New-Object System.Collections.Generic.List[string]
+          Get-ChildItem -LiteralPath $stageRoot -Recurse -File | ForEach-Object {
+            $manifestLines.Add("F|$($_.FullName.Substring($stageRoot.Length + 1))")
+          }
+          Get-ChildItem -LiteralPath $stageRoot -Recurse -Directory |
+            Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+            $manifestLines.Add("D|$($_.FullName.Substring($stageRoot.Length + 1))")
+          }
+          [System.IO.File]::WriteAllLines($manifestPath, $manifestLines, [System.Text.UTF8Encoding]::new($false))
           & makensis.exe /V3 "/DSTAGE_DIR=$stageDir" "/DOUTPUT_FILE=$installer" `
             "/DAPP_VERSION=$version" "/DAPP_ICON=$icon" "packaging\windows\installer.nsi"
           if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }

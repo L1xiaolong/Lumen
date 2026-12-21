@@ -87,9 +87,12 @@ std::vector<T> rotatePlane(const std::vector<T>& source, int width, int height,
 }
 
 QImage bicubicImage(const QImage& input, const QSize& size) {
+    if (input.isNull() || size.isEmpty()) return {};
     if (input.depth() > 32) {
         const QImage source = input.convertToFormat(QImage::Format_RGBA64);
+        if (source.isNull()) return {};
         QImage result(size, QImage::Format_RGBA64);
+        if (result.isNull()) return {};
         for (int y = 0; y < size.height(); ++y) {
             const double sourceY = (y + 0.5) * source.height() / size.height() - 0.5;
             const int baseY = static_cast<int>(std::floor(sourceY));
@@ -116,8 +119,9 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
                     }
                 }
                 auto channel = [&](std::size_t index) {
+                    const double value = weights == 0.0 ? 0.0 : sum[index] / weights;
                     return static_cast<quint16>(std::clamp(
-                        static_cast<int>(std::lround(sum[index] / weights)), 0, 65535));
+                        static_cast<int>(std::lround(value)), 0, 65535));
                 };
                 destination[x] =
                     QRgba64::fromRgba64(channel(0), channel(1), channel(2), channel(3));
@@ -127,7 +131,9 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
         return result;
     }
     const QImage source = input.convertToFormat(QImage::Format_RGBA8888);
+    if (source.isNull()) return {};
     QImage result(size, QImage::Format_RGBA8888);
+    if (result.isNull()) return {};
     for (int y = 0; y < size.height(); ++y) {
         const double sourceY = (y + 0.5) * source.height() / size.height() - 0.5;
         const int baseY = static_cast<int>(std::floor(sourceY));
@@ -150,11 +156,12 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
                     weights += weight;
                 }
             }
-            for (int channel = 0; channel < 4; ++channel)
+            for (int channel = 0; channel < 4; ++channel) {
+                const double value =
+                    weights == 0.0 ? 0.0 : sum[static_cast<std::size_t>(channel)] / weights;
                 destination[x * 4 + channel] = static_cast<uchar>(
-                    std::clamp(static_cast<int>(std::lround(
-                                   sum[static_cast<std::size_t>(channel)] / weights)),
-                               0, 255));
+                    std::clamp(static_cast<int>(std::lround(value)), 0, 255));
+            }
         }
     }
     result.setColorSpace(source.colorSpace());
@@ -649,7 +656,13 @@ QString ImageTransformer::resize(const QString& path, const QSize& size,
     }
     QImage image;
     QString error = loadEncoded(path, image);
-    if (error.isEmpty()) error = writeEncoded(path, bicubicImage(image, size));
+    if (error.isEmpty()) {
+        const QImage resized = bicubicImage(image, size);
+        if (resized.isNull())
+            error = QCoreApplication::translate("FileOperations", "Not enough memory to resize image.");
+        else
+            error = writeEncoded(path, resized);
+    }
     if (!error.isEmpty() && createdBackup) {
         QFile::remove(backupPath(path));
         QFile::remove(backupManifestPath(path));

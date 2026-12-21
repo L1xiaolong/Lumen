@@ -2,6 +2,8 @@
 
 #include <QString>
 #include <atomic>
+#include <cstdint>
+#include <mutex>
 #include <thread>
 
 class QWindow;
@@ -30,6 +32,8 @@ private:
     std::atomic_int navigation_{0};
     std::atomic_uintptr_t owner_{0};
     std::atomic_bool dismissed_{false};
+    std::mutex windowMutex_;
+    std::uintptr_t window_{0};
     std::jthread worker_;
 };
 

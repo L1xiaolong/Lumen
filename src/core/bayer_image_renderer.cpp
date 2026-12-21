@@ -83,25 +83,33 @@ std::optional<quint16> packedBayerValue(const QByteArray& bytes,
 
 QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameters,
                     const QSize& outputSize, const std::function<bool()>& cancelled) {
+    if (parameters.size.isEmpty() || outputSize.isEmpty() || parameters.isYuv()) return {};
+    const qsizetype stride = rowStride(parameters);
+    const qsizetype minStride = minimumRowStride(parameters);
+    const qsizetype required = frameByteSize(parameters);
+    if (stride <= 0 || minStride <= 0 || stride < minStride || required <= 0 || bytes.size() < required)
+        return {};
     const int width = parameters.size.width();
     const int height = parameters.size.height();
     const int maximum = parameters.whiteLevel > parameters.blackLevel
                             ? parameters.whiteLevel
                             : parameters.maximumSampleValue();
+    const double levelRange = maximum > parameters.blackLevel
+                                  ? static_cast<double>(maximum - parameters.blackLevel)
+                                  : 1.0;
+    const double maxSample = static_cast<double>(std::max(1, parameters.maximumSampleValue()));
     const auto& gains = parameters.whiteBalanceGains;
     const double commonWhite = *std::min_element(gains.begin(), gains.end());
     auto normalized = [&](int x, int y) {
         const int raw = packedBayerValue(bytes, parameters, x, y).value_or(0);
-        return std::clamp((raw - parameters.blackLevel) /
-                              static_cast<double>(maximum - parameters.blackLevel),
-                          0.0, 1.0);
+        return std::clamp((raw - parameters.blackLevel) / levelRange, 0.0, 1.0);
     };
     const auto mosaicDisplayValue = [&](int x, int y) {
-        return packedBayerValue(bytes, parameters, x, y).value_or(0) /
-               static_cast<double>(parameters.maximumSampleValue());
+        return packedBayerValue(bytes, parameters, x, y).value_or(0) / maxSample;
     };
 
     QImage image(outputSize, QImage::Format_RGBA8888);
+    if (image.isNull()) return {};
     const bool fullSize = outputSize == parameters.size;
     for (int y = 0; y < outputSize.height(); ++y) {
         if (cancelled && cancelled()) return {};
@@ -152,7 +160,7 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
                 balanced[channel] = linear * gains[channel];
             }
             const double rawPeak = std::max({peaks[0], peaks[1], peaks[2]});
-            if (rawPeak > 0.90) {
+            if (rawPeak > 0.90 && commonWhite > 0.0) {
                 // Match limitBayerHighlights() in the shaders. Peaks retain evidence of
                 // clipping when demosaicing averages a bright edge with darker samples.
                 const double lowestPeak = std::min({peaks[0] * gains[0], peaks[1] * gains[1],

@@ -4,6 +4,7 @@
 #include <QCollator>
 #include <optional>
 #include <QFileInfo>
+#include <QMutex>
 #include <QObject>
 #include <QString>
 #include <QThreadPool>
@@ -57,8 +58,13 @@ class DirectoryScanner final : public QObject {
     scanBatched(const QString& directory, Contents contents, const CancelFlag& cancelled,
                 const std::function<void(QVector<ImageFileRecord>)>& publishBatch);
 
+    struct DispatchGuard {
+        QMutex mutex;
+        DirectoryScanner* target = nullptr;
+    };
     quint64 generation_ = 0;
     CancelFlag currentCancel_;
+    std::shared_ptr<DispatchGuard> dispatchGuard_;
     QThreadPool pool_;
     bool batchBackpressure_ = false;
     std::shared_ptr<QSemaphore> batchCredits_;

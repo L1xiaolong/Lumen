@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QLockFile>
 #include <QScopeGuard>
 #include <QMutex>
 #include <QSaveFile>
@@ -456,10 +457,14 @@ void storeOverview(const QString& path, const QImage& overview) {
     if (!output.open(QIODevice::WriteOnly) || output.write(reinterpret_cast<char*>(crc), 4) != 4 ||
         output.write(reinterpret_cast<const char*>(overview.constBits()), bytes) != bytes ||
         !output.commit()) return;
+    static QMutex evictionMutex;
+    const QMutexLocker evictionLock(&evictionMutex);
+    const QString keepPath = QFileInfo(path).absoluteFilePath();
     qint64 used = 0;
     for (const auto& file : directory.entryInfoList({"*.idx8"}, QDir::Files, QDir::Time)) {
         used += file.size();
-        if (used > 256 * MiB) QFile::remove(file.absoluteFilePath());
+        if (used > 256 * MiB && file.absoluteFilePath() != keepPath)
+            QFile::remove(file.absoluteFilePath());
     }
 }
 
@@ -477,13 +482,19 @@ ActiveRasters& activeRasters() {
 }
 
 void offerHandoff(ActiveRasters& active, const std::shared_ptr<Raster>& raster) {
-    if (!QCoreApplication::instance()) return;
+    auto* app = QCoreApplication::instance();
+    if (!app) return;
     active.handoff = raster;
-    QTimer::singleShot(5000, QCoreApplication::instance(), [weak = std::weak_ptr<Raster>(raster)] {
-        auto& pool = activeRasters();
-        QMutexLocker lock(&pool.mutex);
-        if (pool.handoff == weak.lock()) pool.handoff.reset();
-    });
+    const std::weak_ptr<Raster> weak(raster);
+    // Worker threads have no Qt event loop, so create the expiration timer on the
+    // application's main thread where timers reliably fire.
+    QMetaObject::invokeMethod(app, [app, weak] {
+        QTimer::singleShot(5000, app, [weak] {
+            auto& pool = activeRasters();
+            QMutexLocker lock(&pool.mutex);
+            if (pool.handoff == weak.lock()) pool.handoff.reset();
+        });
+    }, Qt::QueuedConnection);
 }
 // Rows using None or Sub have no dependencies on other rows. For Up,
 // Average and Paeth start at the nearest preceding independent row.
@@ -634,7 +645,12 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
             if (!readOverview(path, overview)) storeOverview(path, raster->overview);
             // The v1 cache held an uncompressed duplicate of the source. Only
             // retire the matching entry once the native decode has succeeded.
-            if (!root.isEmpty()) QFile::remove(root + "/png-rasters-v1/" + key + ".pixels");
+            if (!root.isEmpty()) {
+                const QString legacyPath = root + QStringLiteral("/png-rasters-v1/") + key + QStringLiteral(".pixels");
+                QLockFile legacyLock(legacyPath + QStringLiteral(".lock"));
+                legacyLock.setStaleLockTime(30'000);
+                if (legacyLock.tryLock(0)) QFile::remove(legacyPath);
+            }
             QMutexLocker lock(&pool.mutex);
             pool.entries.insert(key, raster);
             if (request.purpose == DecodePurpose::Thumbnail) offerHandoff(pool, raster);

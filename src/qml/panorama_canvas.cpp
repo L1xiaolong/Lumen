@@ -16,6 +16,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <numbers>
 
 namespace mvpview {
@@ -46,20 +48,57 @@ struct PanoramaTaskPools {
         // and the main image loader out of disk and coefficient-buffer waits.
         imports.setMaxThreadCount(1);
         reads.setMaxThreadCount(1);
-        auto* application = QCoreApplication::instance();
-        QObject::connect(application, &QCoreApplication::aboutToQuit, application, [this] {
-            stopping = true;
-            imports.clear();
-            reads.clear();
-            imports.waitForDone();
-            reads.waitForDone();
-        });
+    }
+
+    void stop() {
+        stopping = true;
+        imports.clear();
+        reads.clear();
+        imports.waitForDone();
+        reads.waitForDone();
     }
 };
 
-PanoramaTaskPools& panoramaTasks() {
-    static PanoramaTaskPools pools;
-    return pools;
+struct PanoramaTaskPoolsHolder {
+    std::mutex mutex;
+    std::shared_ptr<PanoramaTaskPools> pools;
+    QCoreApplication* owner = nullptr;
+    bool shuttingDown = false;
+};
+
+PanoramaTaskPoolsHolder& panoramaTaskPoolsHolder() {
+    static PanoramaTaskPoolsHolder holder;
+    return holder;
+}
+
+void shutdownPanoramaTasks() {
+    std::shared_ptr<PanoramaTaskPools> pools;
+    {
+        auto& holder = panoramaTaskPoolsHolder();
+        std::lock_guard lock(holder.mutex);
+        holder.shuttingDown = true;
+        pools = std::move(holder.pools);
+    }
+    if (pools) pools->stop();
+}
+
+std::shared_ptr<PanoramaTaskPools> panoramaTasks() {
+    auto* application = QCoreApplication::instance();
+    if (!application) return {};
+    auto& holder = panoramaTaskPoolsHolder();
+    std::lock_guard lock(holder.mutex);
+    if (holder.owner != application) {
+        holder.owner = application;
+        holder.shuttingDown = false;
+        holder.pools.reset();
+        QObject::connect(application, &QCoreApplication::aboutToQuit, application, [] {
+            shutdownPanoramaTasks();
+        });
+        qAddPostRoutine(shutdownPanoramaTasks);
+    }
+    if (holder.shuttingDown) return {};
+    if (!holder.pools) holder.pools = std::make_shared<PanoramaTaskPools>();
+    return holder.pools;
 }
 
 int tileCount(int pixels) { return (pixels + panoramaTileSize - 1) / panoramaTileSize; }
@@ -357,12 +396,16 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
             QImage table(pageSide, pageSide, QImage::Format_RGBA8888);
             table.fill(Qt::transparent);
             std::array<int, 8> y{};
-            for (int level = 1; level < levels_.size(); ++level)
+            const int levelCount = std::min<int>(int(levels_.size()), int(y.size()));
+            for (int level = 1; level < levelCount; ++level)
                 y[size_t(level)] = y[size_t(level - 1)] + tileCount(levels_[level - 1].height());
             for (size_t index = 0; index < slots_.size(); ++index) {
                 const auto& slot = slots_[index];
-                if (!slot.valid) continue;
-                auto* entry = table.scanLine(y[size_t(slot.tile.level)] + slot.tile.row) + slot.tile.column * 4;
+                if (!slot.valid || slot.tile.level < 0 || slot.tile.level >= levelCount) continue;
+                const int tableY = y[size_t(slot.tile.level)] + slot.tile.row;
+                if (tableY < 0 || tableY >= pageSide || slot.tile.column < 0 || slot.tile.column >= pageSide)
+                    continue;
+                auto* entry = table.scanLine(tableY) + slot.tile.column * 4;
                 entry[0] = uchar(index % size_t(atlasColumns_));
                 entry[1] = uchar(index / size_t(atlasColumns_));
                 entry[2] = 255;
@@ -426,10 +469,11 @@ protected:
         std::copy_n(camera.constData(), 16, data.camera.begin());
         data.lens = {float(lens_.x()), float(lens_.y()), 1.0F / float(pageSide), 0.F};
         const float inverseAtlas = 1.0F / float(std::max(1, atlasColumns_ * panoramaTileExtent));
+        const int levelCount = std::min<int>(int(levels_.size()), int(data.levels.size()));
         data.atlas = {inverseAtlas, inverseAtlas, float(std::max(0, targetLevel_)),
-                      targetLevel_ >= 0 && atlasColumns_ > 0 ? float(levels_.size()) : 0.F};
+                      targetLevel_ >= 0 && atlasColumns_ > 0 ? float(levelCount) : 0.F};
         int tableRow = 0;
-        for (int level = 0; level < levels_.size(); ++level) {
+        for (int level = 0; level < levelCount; ++level) {
             const QSize size = levels_[level];
             data.levels[size_t(level)] = {float(size.width()), float(size.height()), float(tableRow), 0.F};
             tableRow += tileCount(size.height());
@@ -523,10 +567,18 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
     auto session = std::make_shared<Session>();
     session->displaySpace = currentDisplayColorSpace();
     session_ = session;
-    const QPointer<PanoramaCanvas> self(this);
+    const auto tasks = panoramaTasks();
     auto* application = QCoreApplication::instance();
-    panoramaTasks().imports.start([self, application, session, path, info] {
-        const auto cancelled = [session] { return session->cancelled.load() || panoramaTasks().stopping.load(); };
+    if (!tasks || !application) {
+        loading_ = false;
+        emit statusChanged();
+        return;
+    }
+    const QPointer<PanoramaCanvas> self(this);
+    tasks->imports.start([self, application, tasks, session, path, info] {
+        const auto cancelled = [session, tasks] {
+            return session->cancelled.load() || tasks->stopping.load();
+        };
         if (cancelled()) return;
         session->directory = panoramaCacheDirectory(path);
         QImage original = readPanoramaPreview(session->directory);
@@ -801,11 +853,13 @@ void PanoramaCanvas::refreshPixelInspection() {
     }
     const PanoramaTile tile{0, x / panoramaTileSize, y / panoramaTileSize};
     if (inspectionTile_ == tile) {
-        if (inspectionImage_.isNull()) {
+        const int tileX = x % panoramaTileSize + panoramaTileBorder;
+        const int tileY = y % panoramaTileSize + panoramaTileBorder;
+        if (inspectionImage_.isNull() || tileX < 0 || tileY < 0 ||
+            tileX >= inspectionImage_.width() || tileY >= inspectionImage_.height()) {
             setPixelReadout(coordinates + tr("Pixel unavailable"));
         } else {
-            show(inspectionImage_.pixel(x % panoramaTileSize + panoramaTileBorder,
-                                        y % panoramaTileSize + panoramaTileBorder));
+            show(inspectionImage_.pixel(tileX, tileY));
         }
         return;
     }
@@ -814,12 +868,14 @@ void PanoramaCanvas::refreshPixelInspection() {
     setPixelReadout(coordinates + (rowReady || buildingTiles_ ? tr("Reading pixel…") : tr("Pixel unavailable")));
     if (!rowReady || pendingInspection_ || !session_) return;
 
+    const auto tasks = panoramaTasks();
+    auto* application = QCoreApplication::instance();
+    if (!tasks || !application) return;
     pendingInspection_ = true;
     const auto session = session_;
     const QPointer<PanoramaCanvas> self(this);
-    auto* application = QCoreApplication::instance();
-    panoramaTasks().reads.start([self, application, session, tile] {
-        if (session->cancelled || panoramaTasks().stopping) return;
+    tasks->reads.start([self, application, tasks, session, tile] {
+        if (session->cancelled || tasks->stopping) return;
         auto image = readPanoramaTile(session->directory, tile);
         QMetaObject::invokeMethod(application, [self, session, tile, image = std::move(image)] {
             if (!self || self->session_ != session) return;
@@ -942,14 +998,16 @@ void PanoramaCanvas::loadVisibleTiles() {
     }
     if (missing.isEmpty()) return;
 
+    const auto tasks = panoramaTasks();
+    auto* application = QCoreApplication::instance();
+    if (!tasks || !application) return;
     pendingTileRead_ = true;
     const auto session = session_;
     const QPointer<PanoramaCanvas> self(this);
-    auto* application = QCoreApplication::instance();
-    panoramaTasks().reads.start([self, application, session, missing] {
+    tasks->reads.start([self, application, tasks, session, missing] {
         QHash<PanoramaTile, QImage> available;
         for (const auto& tile : missing) {
-            if (session->cancelled || panoramaTasks().stopping) return;
+            if (session->cancelled || tasks->stopping) return;
             QImage image = readPanoramaTile(session->directory, tile);
             if (image.isNull()) invalidatePanoramaCache(session->directory);
             normalize(image, session->displaySpace);

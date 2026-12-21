@@ -58,8 +58,23 @@ qreal WindowChromeController::captionButtonsWidth() const {
 }
 
 void WindowChromeController::attach(QWindow* window) {
-    if (window_) window_->removeEventFilter(this);
+    if (window_) {
+        window_->removeEventFilter(this);
+        disconnect(window_, &QWindow::screenChanged, this, &WindowChromeController::metricsChanged);
+    }
+#ifdef Q_OS_WIN
+    if (nativeHandle_ && IsWindow(reinterpret_cast<HWND>(nativeHandle_))) {
+        RemoveWindowSubclass(reinterpret_cast<HWND>(nativeHandle_), chromeWindowProc,
+                             reinterpret_cast<UINT_PTR>(this));
+    }
+#endif
     window_ = window;
+    nativeHandle_ = 0;
+    if (!window_) {
+        setCaptionState(-1, -1);
+        emit metricsChanged();
+        return;
+    }
     window_->installEventFilter(this);
     nativeHandle_ = static_cast<quintptr>(window->winId());
 #ifdef Q_OS_WIN

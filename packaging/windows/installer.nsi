@@ -79,6 +79,43 @@ LangString UpdateRestartFailed ${LANG_SIMPCHINESE} "Lumen 无法完成更新。�
 LangString UpdateRestoreFailed ${LANG_ENGLISH} "Lumen could not restore the previous installation. It is available at $updateBackup."
 LangString UpdateRestoreFailed ${LANG_SIMPCHINESE} "Lumen 无法还原到原安装位置。旧版本位于 $updateBackup。"
 
+Function ValidateUpdatePid
+  Push $0
+  Push $1
+  Push $2
+  StrLen $0 $updatePid
+  IntCmp $0 0 pid_invalid pid_invalid
+  IntCmp $0 10 0 0 pid_invalid
+  StrCpy $1 0
+pid_loop:
+  IntCmp $1 $0 pid_check_nonzero
+  StrCpy $2 $updatePid 1 $1
+  StrCmp $2 "0" pid_digit_ok
+  StrCmp $2 "1" pid_digit_ok
+  StrCmp $2 "2" pid_digit_ok
+  StrCmp $2 "3" pid_digit_ok
+  StrCmp $2 "4" pid_digit_ok
+  StrCmp $2 "5" pid_digit_ok
+  StrCmp $2 "6" pid_digit_ok
+  StrCmp $2 "7" pid_digit_ok
+  StrCmp $2 "8" pid_digit_ok
+  StrCmp $2 "9" pid_digit_ok
+  Goto pid_invalid
+pid_digit_ok:
+  IntOp $1 $1 + 1
+  Goto pid_loop
+pid_check_nonzero:
+  IntCmpU $updatePid 0 pid_invalid pid_invalid
+  ClearErrors
+  Goto pid_done
+pid_invalid:
+  SetErrors
+pid_done:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 Function .onInit
   StrCpy $skipDesktopShortcut ${BST_UNCHECKED}
   ReadRegDWORD $skipImageAssociations HKCU "${APP_REGISTRY_KEY}" "SkipImageAssociations"
@@ -88,6 +125,8 @@ Function .onInit
   ${GetParameters} $0
   ${GetOptions} "$0" "/UPDATEPID=" $updatePid
   IfErrors normal_start
+  Call ValidateUpdatePid
+  IfErrors invalid_install
   SetSilent silent
   # Hold this mutex until the process exits so two updates cannot swap the same directory.
   System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Local\LumenInAppUpdate")p.r1 ?e'
@@ -95,7 +134,8 @@ Function .onInit
   StrCmp $1 0 invalid_install
   IntCmp $2 183 invalid_install
   ReadRegStr $INSTDIR HKCU "${APP_REGISTRY_KEY}" "InstallLocation"
-  StrCmp $INSTDIR "" invalid_install
+  StrLen $0 $INSTDIR
+  IntCmp $0 3 invalid_install invalid_install
   IfFileExists "$INSTDIR\${APP_EXE}" normal_start
 invalid_install:
   SetErrorLevel 1
@@ -269,10 +309,14 @@ stage_update:
   Call CheckUpdateTree
   StrCmp $updateUnsafeTree 1 update_failed
   # Stage beside the current installation so both renames stay on the same volume.
-  # Copy existing files first to preserve anything outside the release payload.
+  # Extract only the clean new release payload instead of copying obsolete DLLs from $INSTDIR.
   ClearErrors
   ${GetParent} "$INSTDIR" $0
   StrCmp $0 "" update_failed
+  System::Call 'kernel32::GetFileAttributesW(w r0)i.r3'
+  IntCmp $3 -1 update_failed
+  IntOp $2 $3 & 0x0400
+  StrCmp $2 0 0 update_failed
   GetTempFileName $updateStage "$0"
   IfErrors update_failed
   GetTempFileName $updateBackup "$0"
@@ -280,13 +324,16 @@ stage_update:
   Delete "$updateStage"
   CreateDirectory "$updateStage"
   IfErrors update_failed
-  CopyFiles /SILENT "$INSTDIR\*.*" "$updateStage"
-  IfErrors update_failed
   SetOutPath "$updateStage"
   Call ExtractApplication
   IfErrors update_failed
   WriteUninstaller "$updateStage\Uninstall.exe"
   IfErrors update_failed
+  # Re-verify $INSTDIR immediately before swapping to close reparse-point TOCTOU windows.
+  StrCpy $updateUnsafeTree 0
+  Push "$INSTDIR"
+  Call CheckUpdateTree
+  StrCmp $updateUnsafeTree 1 update_failed
   SetOutPath "$TEMP"
   Delete "$updateBackup"
   Rename "$INSTDIR" "$updateBackup"
@@ -300,7 +347,11 @@ stage_update:
   IfErrors restore_after_launch_failure
   WriteRegStr HKCU "${APP_REGISTRY_KEY}" "DisplayVersion" "${APP_VERSION}"
   SetOutPath "$TEMP"
-  RMDir /r "$updateBackup"
+  StrCpy $updateUnsafeTree 0
+  Push "$updateBackup"
+  Call CheckUpdateTree
+  StrCmp $updateUnsafeTree 1 +2
+    RMDir /r "$updateBackup"
   Return
 
 restore_after_launch_failure:
@@ -371,6 +422,116 @@ normal_install:
 install_done:
 SectionEnd
 
+Function un.IsSafeManifestPath
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  StrLen $1 $0
+  IntCmp $1 0 unsafe unsafe
+  StrCpy $2 $0 1 0
+  StrCmp $2 "\" unsafe
+  StrCmp $2 "/" unsafe
+  StrCpy $3 0
+check_char:
+  IntCmp $3 $1 safe
+  StrCpy $2 $0 1 $3
+  StrCmp $2 ":" unsafe
+  StrCmp $2 "/" unsafe
+  StrCpy $2 $0 2 $3
+  StrCmp $2 ".." unsafe
+  IntOp $3 $3 + 1
+  Goto check_char
+safe:
+  StrCpy $0 "1"
+  Goto done
+unsafe:
+  StrCpy $0 "0"
+done:
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+Function un.TrimLineEnding
+  Exch $0
+  Push $1
+  Push $2
+trim_loop:
+  StrLen $1 $0
+  IntCmp $1 0 trim_done trim_done
+  IntOp $1 $1 - 1
+  StrCpy $2 $0 1 $1
+  StrCmp $2 "$\r" trim_chop
+  StrCmp $2 "$\n" trim_chop
+  Goto trim_done
+trim_chop:
+  StrCpy $0 $0 $1
+  Goto trim_loop
+trim_done:
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+Function un.UninstallManagedFiles
+  ClearErrors
+  FileOpen $0 "$INSTDIR\install-manifest.txt" r
+  IfErrors fallback_uninstall
+read_loop:
+  ClearErrors
+  FileRead $0 $1
+  IfErrors read_done
+  Push $1
+  Call un.TrimLineEnding
+  Pop $1
+  StrCpy $2 $1 2
+  StrCpy $3 $1 "" 2
+  Push $3
+  Call un.IsSafeManifestPath
+  Pop $4
+  StrCmp $4 "1" 0 read_loop
+  StrCmp $2 "F|" 0 check_dir_entry
+    Delete "$INSTDIR\$3"
+    Goto read_loop
+check_dir_entry:
+  StrCmp $2 "D|" 0 read_loop
+    RMDir "$INSTDIR\$3"
+    Goto read_loop
+read_done:
+  FileClose $0
+  Delete "$INSTDIR\install-manifest.txt"
+  Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR"
+  Return
+
+fallback_uninstall:
+  ; Safe fallback when uninstalling an older version without install-manifest.txt:
+  ; remove only known Lumen payload files and empty runtime folders, never RMDir /r $INSTDIR.
+  Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\MVPImageViewer.exe"
+  Delete "$INSTDIR\mvpview_crash_handler.exe"
+  Delete "$INSTDIR\qt.conf"
+  Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\NOTICE"
+  Delete "$INSTDIR\NOTICE.txt"
+  Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
+  Delete "$INSTDIR\*.dll"
+  RMDir "$INSTDIR\platforms"
+  RMDir "$INSTDIR\imageformats"
+  RMDir "$INSTDIR\iconengines"
+  RMDir "$INSTDIR\styles"
+  RMDir "$INSTDIR\tls"
+  RMDir "$INSTDIR\networkinformation"
+  RMDir "$INSTDIR\generic"
+  RMDir "$INSTDIR\licenses"
+  RMDir "$INSTDIR\qml"
+  RMDir "$INSTDIR"
+FunctionEnd
+
 Section "Uninstall"
   !insertmacro UnregisterImages
   !insertmacro NotifyAssociationsChanged
@@ -379,5 +540,5 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Lumen\Uninstall Lumen.lnk"
   RMDir "$SMPROGRAMS\Lumen"
   DeleteRegKey HKCU "${APP_REGISTRY_KEY}"
-  RMDir /r "$INSTDIR"
+  Call un.UninstallManagedFiles
 SectionEnd

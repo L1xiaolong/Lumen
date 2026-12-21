@@ -11,6 +11,7 @@
 #include <QDirIterator>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QSettings>
 #include <QTimer>
@@ -21,7 +22,6 @@
 #endif
 
 #include <algorithm>
-#include <thread>
 #include <utility>
 
 namespace mvpview {
@@ -128,9 +128,14 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     ImageLoader* loader, const QString& initialDirectory,
     bool deferInitialDirectory, QObject* parent)
     : QObject(parent), loader_(loader),
+      dispatchGuard_(std::make_shared<DispatchGuard>()),
+      cancelled_(std::make_shared<std::atomic_bool>(false)),
       projectWatcher_(new QFileSystemWatcher(this)),
       projectWatchTimer_(new QTimer(this)),
       undoRemoveTimer_(new QTimer(this)) {
+    dispatchGuard_->target = this;
+    probePool_.setMaxThreadCount(2);
+    probePool_.setExpiryTimeout(10'000);
     projectWatchTimer_->setSingleShot(true);
     projectWatchTimer_->setInterval(300);
     connect(projectWatchTimer_, &QTimer::timeout, this,
@@ -189,6 +194,16 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     activePaneIndex_ = 0;
     recomputeSelection();
     refreshProjectsAvailability();
+}
+
+BrowseWorkspaceController::~BrowseWorkspaceController() {
+    cancelled_->store(true, std::memory_order_relaxed);
+    {
+        const QMutexLocker lock(&dispatchGuard_->mutex);
+        dispatchGuard_->target = nullptr;
+    }
+    probePool_.clear();
+    probePool_.waitForDone();
 }
 
 QString BrowseWorkspaceController::thumbnailUrlForPath(const QString& path) const {
@@ -732,19 +747,28 @@ void BrowseWorkspaceController::scheduleProjectAvailabilityCheck() {
 }
 
 void BrowseWorkspaceController::probeSingleProjectSubfolders(const QString& path) {
-    const QPointer<BrowseWorkspaceController> self(this);
-    std::thread([self, path] {
+    const auto guard = dispatchGuard_;
+    const auto cancelled = cancelled_;
+    probePool_.start([guard, cancelled, path] {
+        if (cancelled->load(std::memory_order_relaxed)) return;
         const bool hasSubs = QFileInfo(path).isDir() && hasReadableChildDirectory(path);
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, path, hasSubs] {
-            if (!self) return;
+        if (cancelled->load(std::memory_order_relaxed)) return;
+        const QMutexLocker lock(&guard->mutex);
+        if (!guard->target) return;
+        QMetaObject::invokeMethod(guard->target, [guard, cancelled, path, hasSubs] {
+            BrowseWorkspaceController* self = nullptr;
+            {
+                const QMutexLocker invokeLock(&guard->mutex);
+                self = guard->target;
+            }
+            if (!self || cancelled->load(std::memory_order_relaxed)) return;
             const int idx = self->projectIndex(path);
             if (idx >= 0 && self->projects_[idx].hasSubfolders != hasSubs) {
                 self->projects_[idx].hasSubfolders = hasSubs;
                 emit self->projectsChanged();
             }
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
 void BrowseWorkspaceController::addProject(const QString& path, bool pin) {
@@ -935,11 +959,13 @@ void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
     loadingProjectChildren_.insert(folder);
     const bool remote = isNetworkOrRemovablePath(folder);
 
-    const QPointer<BrowseWorkspaceController> self(this);
-    std::thread([self, folder, remote] {
+    const auto guard = dispatchGuard_;
+    const auto cancelled = cancelled_;
+    probePool_.start([guard, cancelled, folder, remote] {
+        if (cancelled->load(std::memory_order_relaxed)) return;
         const bool available = isProjectDirectoryAccessible(folder, remote);
         QVariantList children;
-        if (available) {
+        if (available && !cancelled->load(std::memory_order_relaxed)) {
             auto directories = QDir(folder).entryInfoList(
                 QDir::Dirs | QDir::NoDotAndDotDot | QDir::Readable | QDir::NoSymLinks);
             QCollator collator;
@@ -951,6 +977,7 @@ void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
                       });
             children.reserve(directories.size());
             for (const QFileInfo& directory : directories) {
+                if (cancelled->load(std::memory_order_relaxed)) return;
                 const QString childPath = QDir::cleanPath(directory.absoluteFilePath());
                 children.append(QVariantMap{
                     {QStringLiteral("path"), childPath},
@@ -959,9 +986,16 @@ void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
                 });
             }
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, folder, children = std::move(children), available] {
-            if (!self) return;
+        if (cancelled->load(std::memory_order_relaxed)) return;
+        const QMutexLocker lock(&guard->mutex);
+        if (!guard->target) return;
+        QMetaObject::invokeMethod(guard->target, [guard, cancelled, folder, children = std::move(children), available] {
+            BrowseWorkspaceController* self = nullptr;
+            {
+                const QMutexLocker invokeLock(&guard->mutex);
+                self = guard->target;
+            }
+            if (!self || cancelled->load(std::memory_order_relaxed)) return;
             self->loadingProjectChildren_.remove(folder);
             const int idx = self->projectIndex(folder);
             if (idx >= 0) {
@@ -975,7 +1009,7 @@ void BrowseWorkspaceController::loadProjectChildren(const QString& path) {
             emit self->projectChildrenLoaded(folder, children, available);
             if (self->dirtyFolders_.remove(folder)) self->loadProjectChildren(folder);
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
 void BrowseWorkspaceController::refreshProjectsAvailability() {
@@ -999,18 +1033,27 @@ void BrowseWorkspaceController::refreshProjectsAvailability() {
         inputs.append({entry.path, entry.isRemoteOrRemovable});
     }
 
-    const QPointer<BrowseWorkspaceController> self(this);
-    std::thread([self, inputs = std::move(inputs)] {
+    const auto guard = dispatchGuard_;
+    const auto cancelled = cancelled_;
+    probePool_.start([guard, cancelled, inputs = std::move(inputs)] {
         QVector<ProbeOutcome> outcomes;
         outcomes.reserve(inputs.size());
         for (const ProbeInput& item : inputs) {
+            if (cancelled->load(std::memory_order_relaxed)) return;
             const bool accessible = isProjectDirectoryAccessible(item.path, item.isRemoteOrRemovable);
             const bool hasSubs = accessible && hasReadableChildDirectory(item.path);
             outcomes.append({item.path, accessible, hasSubs, item.isRemoteOrRemovable});
         }
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, outcomes = std::move(outcomes)] {
-            if (!self) return;
+        if (cancelled->load(std::memory_order_relaxed)) return;
+        const QMutexLocker lock(&guard->mutex);
+        if (!guard->target) return;
+        QMetaObject::invokeMethod(guard->target, [guard, cancelled, outcomes = std::move(outcomes)] {
+            BrowseWorkspaceController* self = nullptr;
+            {
+                const QMutexLocker invokeLock(&guard->mutex);
+                self = guard->target;
+            }
+            if (!self || cancelled->load(std::memory_order_relaxed)) return;
             self->projectProbeRunning_ = false;
             bool changed = false;
             bool persistenceChanged = false;
@@ -1063,7 +1106,7 @@ void BrowseWorkspaceController::refreshProjectsAvailability() {
                 }
             }
         }, Qt::QueuedConnection);
-    }).detach();
+    });
 }
 
 void BrowseWorkspaceController::startDeferredInitialDirectory() {

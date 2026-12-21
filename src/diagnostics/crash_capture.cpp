@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <atomic>
 #include <exception>
 #include <map>
 #include <csignal>
@@ -23,10 +24,20 @@ namespace mvpview::diagnostics {
 namespace {
 CrashShared* shared = nullptr;
 HANDLE requestEvent = nullptr, doneEvent = nullptr;
-volatile LONG crashing = 0;
+volatile LONG crashingThreadId = 0;
 LONG WINAPI capture(EXCEPTION_POINTERS* exception) {
-    if (!shared || InterlockedCompareExchange(&crashing, 1, 0) != 0) return EXCEPTION_CONTINUE_SEARCH;
-    shared->threadId = GetCurrentThreadId();
+    if (!shared) return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD tid = GetCurrentThreadId();
+    const DWORD owner = static_cast<DWORD>(
+        InterlockedCompareExchange(&crashingThreadId, static_cast<LONG>(tid), 0));
+    if (owner != 0) {
+        if (owner == tid) return EXCEPTION_CONTINUE_SEARCH;
+        // Another thread is writing the minidump; wait for completion instead of
+        // letting the OS terminate the process mid-capture.
+        if (doneEvent) WaitForSingleObject(doneEvent, 10000);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+    shared->threadId = tid;
     shared->exception = *exception->ExceptionRecord;
     shared->exception.ExceptionRecord = nullptr;
     shared->context = *exception->ContextRecord;
@@ -39,7 +50,15 @@ void fatalSignal(int signal) {
     CONTEXT context{}; RtlCaptureContext(&context);
     EXCEPTION_RECORD record{};
     record.ExceptionCode = signal == SIGABRT ? 0xE0000001 : 0xC0000005;
+#if defined(_M_ARM64) || defined(__aarch64__)
+    record.ExceptionAddress = reinterpret_cast<void*>(context.Pc);
+#elif defined(_M_X64) || defined(__x86_64__)
     record.ExceptionAddress = reinterpret_cast<void*>(context.Rip);
+#elif defined(_M_IX86) || defined(__i386__)
+    record.ExceptionAddress = reinterpret_cast<void*>(context.Eip);
+#else
+    record.ExceptionAddress = nullptr;
+#endif
     EXCEPTION_POINTERS exception{&record, &context}; capture(&exception);
     TerminateProcess(GetCurrentProcess(), record.ExceptionCode);
 }
@@ -53,17 +72,48 @@ struct CrashCapture::Impl {
     using SignalHandler = void (*)(int);
     SignalHandler abortHandler = SIG_DFL;
     bool installed = false;
-    ~Impl() {
-        if (installed) { SetUnhandledExceptionFilter(previous); std::set_terminate(terminate); std::signal(SIGABRT, abortHandler); }
-        shared = nullptr;
-        if (data) { data->shutdown = 1; if (request) SetEvent(request); }
-        if (process) { WaitForSingleObject(process, 2000); CloseHandle(process); }
-        if (data) UnmapViewOfFile(data);
-        for (HANDLE h : {mapping, request, done, ready}) if (h) CloseHandle(h);
+    void reset(bool terminateHelper = false) {
+        if (installed) {
+            SetUnhandledExceptionFilter(previous);
+            std::set_terminate(terminate);
+            std::signal(SIGABRT, abortHandler);
+            installed = false;
+        }
+        if (shared == data) {
+            shared = nullptr;
+            requestEvent = nullptr;
+            doneEvent = nullptr;
+        }
+        if (data) {
+            data->shutdown = 1;
+            if (request) SetEvent(request);
+        }
+        if (process) {
+            if (WaitForSingleObject(process, terminateHelper ? 500 : 2000) == WAIT_TIMEOUT && terminateHelper) {
+                TerminateProcess(process, 1);
+                WaitForSingleObject(process, 1000);
+            }
+            CloseHandle(process);
+            process = nullptr;
+        }
+        if (data) {
+            UnmapViewOfFile(data);
+            data = nullptr;
+        }
+        for (HANDLE* h : {&mapping, &request, &done, &ready}) {
+            if (*h) {
+                CloseHandle(*h);
+                *h = nullptr;
+            }
+        }
     }
+    ~Impl() { reset(false); }
 };
 #elif defined(Q_OS_MACOS) && MVPVIEW_HAS_CRASHPAD
-struct CrashCapture::Impl { crashpad::CrashpadClient client; };
+struct CrashCapture::Impl {
+    crashpad::CrashpadClient client;
+    std::atomic<bool> started{false};
+};
 #else
 struct CrashCapture::Impl {};
 #endif
@@ -85,18 +135,31 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
         bin = QFileInfo(QString::fromWCharArray(path, static_cast<int>(count))).absolutePath();
     }
     const auto executable = QDir::toNativeSeparators(bin + QStringLiteral("/mvpview_crash_handler.exe"));
+    d.reset(true);
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     d.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(CrashShared), nullptr);
     d.request = CreateEventW(&sa, FALSE, FALSE, nullptr);
     d.done = CreateEventW(&sa, TRUE, FALSE, nullptr);
     d.ready = CreateEventW(&sa, TRUE, FALSE, nullptr);
-    if (!d.mapping || !d.request || !d.done || !d.ready) return QStringLiteral("Cannot allocate crash handler IPC");
+    HANDLE parentProcess = nullptr;
+    const bool duplicated = DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(),
+        &parentProcess, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, TRUE, 0) != FALSE;
+    if (!d.mapping || !d.request || !d.done || !d.ready || !duplicated || !parentProcess) {
+        if (parentProcess) CloseHandle(parentProcess);
+        d.reset(false);
+        return QStringLiteral("Cannot allocate crash handler IPC");
+    }
     d.data = static_cast<CrashShared*>(MapViewOfFile(d.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CrashShared)));
-    if (!d.data) return QStringLiteral("Cannot map crash handler IPC");
+    if (!d.data) {
+        CloseHandle(parentProcess);
+        d.reset(false);
+        return QStringLiteral("Cannot map crash handler IPC");
+    }
     *d.data = {}; d.data->processId = GetCurrentProcessId();
-    QString command = QStringLiteral("\"%1\" %2 %3 %4 %5 \"%6\"").arg(executable)
+    QString command = QStringLiteral("\"%1\" %2 %3 %4 %5 %6 \"%7\"").arg(executable)
         .arg(reinterpret_cast<quintptr>(d.mapping)).arg(reinterpret_cast<quintptr>(d.request))
         .arg(reinterpret_cast<quintptr>(d.done)).arg(reinterpret_cast<quintptr>(d.ready))
+        .arg(reinterpret_cast<quintptr>(parentProcess))
         .arg(QDir::toNativeSeparators(directory + QStringLiteral("/crash.dmp")));
     auto wide = command.toStdWString();
     STARTUPINFOEXW startup{}; startup.StartupInfo.cb = sizeof(startup); PROCESS_INFORMATION pi{};
@@ -104,9 +167,12 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeBytes);
     QByteArray attributes(static_cast<qsizetype>(attributeBytes), '\0');
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
-    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeBytes))
+    if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeBytes)) {
+        CloseHandle(parentProcess);
+        d.reset(false);
         return QStringLiteral("Cannot initialize crash helper handle list");
-    HANDLE inherited[]{d.mapping, d.request, d.done, d.ready};
+    }
+    HANDLE inherited[]{d.mapping, d.request, d.done, d.ready, parentProcess};
     const bool attributesReady = UpdateProcThreadAttribute(startup.lpAttributeList, 0,
         PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited), nullptr, nullptr) != FALSE;
     const bool created = attributesReady && CreateProcessW(reinterpret_cast<LPCWSTR>(executable.utf16()),
@@ -114,11 +180,19 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
         nullptr, nullptr, &startup.StartupInfo, &pi);
     const DWORD startError = GetLastError();
     DeleteProcThreadAttributeList(startup.lpAttributeList);
-    if (!created) return QStringLiteral("Crash helper could not start (error %1)").arg(startError);
+    // Immediately strip HANDLE_FLAG_INHERIT so unrelated child processes never inherit crash IPC handles.
+    for (HANDLE h : {d.mapping, d.request, d.done, d.ready}) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+    CloseHandle(parentProcess);
+    if (!created) {
+        d.reset(false);
+        return QStringLiteral("Crash helper could not start (error %1)").arg(startError);
+    }
     d.process = pi.hProcess; CloseHandle(pi.hThread);
-    if (WaitForSingleObject(d.ready, 5000) != WAIT_OBJECT_0 || d.data->result != ERROR_SUCCESS)
+    if (WaitForSingleObject(d.ready, 5000) != WAIT_OBJECT_0 || d.data->result != ERROR_SUCCESS) {
+        d.reset(true);
         return QStringLiteral("Crash helper failed to initialize");
-    shared = d.data; requestEvent = d.request; doneEvent = d.done; crashing = 0;
+    }
+    shared = d.data; requestEvent = d.request; doneEvent = d.done; crashingThreadId = 0;
     d.previous = SetUnhandledExceptionFilter(capture);
     d.terminate = std::set_terminate(terminateHandler);
     d.abortHandler = std::signal(SIGABRT, fatalSignal);
@@ -142,6 +216,7 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     if (!impl_->client.StartHandler(handler, database, database, "", annotations,
                                    {"--no-rate-limit"}, true, false))
         return QCoreApplication::translate("mvpview::DiagnosticsController", "Crashpad helper failed to initialize");
+    impl_->started.store(true, std::memory_order_release);
     return {};
 #else
     Q_UNUSED(directory); Q_UNUSED(executableDirectory); Q_UNUSED(session);
@@ -151,10 +226,9 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
 bool CrashCapture::alive() const {
 #if defined(Q_OS_WIN)
     auto& d = *impl_;
-    return d.process != nullptr && WaitForSingleObject(d.process, 0) == WAIT_TIMEOUT;
+    return d.installed && d.process != nullptr && WaitForSingleObject(d.process, 0) == WAIT_TIMEOUT;
 #elif defined(Q_OS_MACOS) && MVPVIEW_HAS_CRASHPAD
-    // Crashpad starts and supervises its own handler; the client reports the configured state.
-    return true;
+    return impl_->started.load(std::memory_order_acquire);
 #else
     return false;
 #endif

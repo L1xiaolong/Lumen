@@ -2,6 +2,7 @@
 
 #include "io/directory_scanner.h"
 
+#include <QReadWriteLock>
 #include <QThreadPool>
 
 #include <optional>
@@ -18,6 +19,7 @@ namespace mvpview {
 class DirectorySnapshotStore final {
   public:
     explicit DirectorySnapshotStore(QString rootDirectory = {});
+    ~DirectorySnapshotStore();
 
     // Blocking read intended for worker threads. Returns nothing when no usable snapshot
     // exists for the directory (missing, corrupt, foreign directory, or superseded format).
@@ -37,6 +39,7 @@ class DirectorySnapshotStore final {
     void trimToRecentCount() const;
 
     QString rootDirectory_;
+    mutable QReadWriteLock ioLock_;
     // One writer thread keeps concurrent snapshots for the same directory ordered.
     mutable QThreadPool writePool_;
 };

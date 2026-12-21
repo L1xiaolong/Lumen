@@ -19,6 +19,7 @@ ThumbnailFilterProxyModel::ThumbnailFilterProxyModel(QObject* parent)
 
 QModelIndexList ThumbnailFilterProxyModel::sortedDirectories() const {
     QModelIndexList directories;
+    if (!sourceModel()) return directories;
     for (int row = 0; row < sourceModel()->rowCount(); ++row) {
         const auto index = sourceModel()->index(row, 0);
         if (index.data(ThumbnailModel::DirectoryRole).toBool()) directories.append(index);
@@ -70,7 +71,7 @@ void ThumbnailFilterProxyModel::setDirectoriesHidden(bool hidden) {
 
 bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
                                                  const QModelIndex& sourceParent) const {
-    if (!QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent)) return false;
+    if (!sourceModel() || !QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent)) return false;
     const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
     const bool isDirectory = idx.data(ThumbnailModel::DirectoryRole).toBool();
     if (isDirectory) {

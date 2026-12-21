@@ -20,6 +20,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QLocale>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QTimer>
@@ -30,8 +31,11 @@
 namespace mvpview {
 
 FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
-    : QObject(parent), loader_(loader) {
+    : QObject(parent), loader_(loader), dispatchGuard_(std::make_shared<DispatchGuard>()) {
     Q_ASSERT(loader_);
+    dispatchGuard_->target = this;
+    backgroundPool_.setMaxThreadCount(2);
+    backgroundPool_.setExpiryTimeout(10'000);
     fullLoadTimer_.setSingleShot(true);
     fullLoadTimer_.setInterval(250);
     connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
@@ -51,6 +55,16 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
             requestFullFrame(currentPath(), generation_);
         }
     });
+}
+
+FullScreenController::~FullScreenController() {
+    cancelImageExport();
+    {
+        const QMutexLocker lock(&dispatchGuard_->mutex);
+        dispatchGuard_->target = nullptr;
+    }
+    backgroundPool_.clear();
+    backgroundPool_.waitForDone();
 }
 
 QString FullScreenController::currentPath() const {
@@ -320,18 +334,31 @@ QString FullScreenController::startFrameExport(const QString& path, const QUrl& 
     exportBusy_ = true;
     auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
     exportCancel_ = cancelFlag;
-    const QPointer<FullScreenController> self(this);
-    auto* app = QCoreApplication::instance();
+    const auto guard = dispatchGuard_;
     const auto processing = RawImageDecoder::isRockchipRaw(path) ? loader_->rawParametersOverride(path)
                                                                 : rawFrameParameters_;
-    QThreadPool::globalInstance()->start([self, app, source = ImageExportSource{path, processing},
-                                         count = frameCount_, folder = destination.toLocalFile(), format, cancelFlag] {
-        auto result = splitImageFrames(source, count, folder, format, [self, app](qsizetype completed) {
-            QMetaObject::invokeMethod(app, [self, completed] {
+    backgroundPool_.start([guard, source = ImageExportSource{path, processing},
+                           count = frameCount_, folder = destination.toLocalFile(), format, cancelFlag] {
+        auto result = splitImageFrames(source, count, folder, format, [guard](qsizetype completed) {
+            const QMutexLocker lock(&guard->mutex);
+            if (!guard->target) return;
+            QMetaObject::invokeMethod(guard->target, [guard, completed] {
+                FullScreenController* self = nullptr;
+                {
+                    const QMutexLocker invokeLock(&guard->mutex);
+                    self = guard->target;
+                }
                 if (self) emit self->imageExportProgress(int(completed));
             }, Qt::QueuedConnection);
         }, cancelFlag.get());
-        QMetaObject::invokeMethod(app, [self, cancelFlag, result = std::move(result)] {
+        const QMutexLocker lock(&guard->mutex);
+        if (!guard->target) return;
+        QMetaObject::invokeMethod(guard->target, [guard, cancelFlag, result = std::move(result)] {
+            FullScreenController* self = nullptr;
+            {
+                const QMutexLocker invokeLock(&guard->mutex);
+                self = guard->target;
+            }
             if (!self) return;
             if (self->exportCancel_ == cancelFlag) self->exportCancel_.reset();
             self->exportBusy_ = false;
@@ -491,11 +518,17 @@ void FullScreenController::showIndex(int index, const QFileInfo& firstFile) {
     refreshCanvas(true);
     emit stateChanged();
     const bool launching = !firstFile.filePath().isEmpty();
-    const QPointer<FullScreenController> self(this);
-    auto* application = QCoreApplication::instance();
-    QThreadPool::globalInstance()->start([self, application, path, generation, launching] {
+    const auto guard = dispatchGuard_;
+    backgroundPool_.start([guard, path, generation, launching] {
         const auto info = probePanorama(path);
-        QMetaObject::invokeMethod(application, [self, path, generation, info, launching] {
+        const QMutexLocker lock(&guard->mutex);
+        if (!guard->target) return;
+        QMetaObject::invokeMethod(guard->target, [guard, path, generation, info, launching] {
+            FullScreenController* self = nullptr;
+            {
+                const QMutexLocker invokeLock(&guard->mutex);
+                self = guard->target;
+            }
             if (!self || self->generation_ != generation) return;
             if (!self->panoramaKey_.isEmpty())
                 self->panoramaProbes_.insert(self->panoramaKey_, new PanoramaInfo(info));

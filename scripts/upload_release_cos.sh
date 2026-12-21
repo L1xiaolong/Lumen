@@ -32,11 +32,13 @@ trap 'rm -rf -- "$work"' EXIT
 
 # Validate all local assets and compute their digests before uploading any of them.
 python3 - "$work" "$base" "$tag" "$notes" "$mac_installer" "$windows_installer" "$appcast" <<'PY'
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from xml.etree import ElementTree as ET
 
@@ -44,6 +46,37 @@ work, base, tag, notes, mac, windows, appcast = sys.argv[1:]
 work = Path(work)
 if not re.fullmatch(r"v\d+\.\d+\.\d+(?:[.-][0-9A-Za-z.-]+)?", tag):
     sys.exit(f"Invalid release tag: {tag}")
+
+def sign_ed25519(payload_bytes: bytes) -> str:
+    private_key = os.environ.get("MVPVIEW_SPARKLE_PRIVATE_KEY", "").strip()
+    if not private_key:
+        return ""
+    raw = base64.b64decode(private_key, validate=True)
+    seed = raw[:32]
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        sig = Ed25519PrivateKey.from_private_bytes(seed).sign(payload_bytes)
+        return base64.b64encode(sig).decode("ascii")
+    except ImportError:
+        pass
+    if sys.platform == "darwin":
+        result = subprocess.run(
+            ["/usr/bin/swift", "-e", """
+import CryptoKit
+import Foundation
+let seed = Data(base64Encoded: readLine()!)!
+let payload = Data(base64Encoded: readLine()!)!
+let key = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+let sig = try key.signature(for: payload)
+print(sig.base64EncodedString())
+"""],
+            input=f"{base64.b64encode(seed).decode('ascii')}\n{base64.b64encode(payload_bytes).decode('ascii')}\n",
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    sys.exit("MVPVIEW_SPARKLE_PRIVATE_KEY is set, but Ed25519 signing requires Python cryptography or macOS Swift CryptoKit.")
 
 files = [(Path(mac), f"Lumen-{tag}-macos-arm64.dmg"),
          (Path(windows), f"Lumen-{tag}-windows-x64-setup.exe")]
@@ -57,9 +90,17 @@ for source, name in files:
     with source.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
-    assets.append({"name": name, "size": source.stat().st_size,
-                   "digest": f"sha256:{digest.hexdigest()}",
-                   "browser_download_url": f"{base}/releases/{tag}/{name}"})
+    size = source.stat().st_size
+    sha256_hex = digest.hexdigest()
+    entry = {"name": name, "size": size,
+             "digest": f"sha256:{sha256_hex}",
+             "browser_download_url": f"{base}/releases/{tag}/{name}"}
+    if name.endswith("-windows-x64-setup.exe"):
+        payload = f"Lumen-Update-v1\n{tag}\n{name}\n{size}\n{sha256_hex}\n".encode("utf-8")
+        signature = sign_ed25519(payload)
+        if signature:
+            entry["ed25519_signature"] = signature
+    assets.append(entry)
 
 if appcast:
     sparkle = "http://www.andymatuschak.org/xml-namespaces/sparkle"

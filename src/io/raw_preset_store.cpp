@@ -5,11 +5,14 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QReadLocker>
+#include <QReadWriteLock>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QSettings>
 #include <QVariantMap>
+#include <QWriteLocker>
 
 #include <array>
 #include <cstddef>
@@ -152,7 +155,76 @@ std::optional<RawImageParameters> fromMap(const QVariantMap& values) {
     return result;
 }
 
-QVariantMap namedPresetMap() { return QSettings().value(kNamedPresetsKey).toMap(); }
+struct PresetCache {
+    QReadWriteLock lock;
+    bool loaded = false;
+    QHash<QString, RawImageParameters> folderPresets;
+    QHash<QString, RawImageParameters> namedPresets;
+    QVector<RawFilenameRule> filenameRules;
+};
+
+PresetCache& presetCache() {
+    static PresetCache cache;
+    return cache;
+}
+
+void populateCacheFromSettingsLocked(PresetCache& cache) {
+    cache.folderPresets.clear();
+    cache.namedPresets.clear();
+    cache.filenameRules.clear();
+
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("rawPresets"));
+    QSet<QString> candidateKeys;
+    for (const QString& key : settings.childKeys()) candidateKeys.insert(key);
+    for (const QString& group : settings.childGroups()) candidateKeys.insert(group);
+    settings.endGroup();
+    for (const QString& key : candidateKeys) {
+        if (key == QStringLiteral("named") || key == QStringLiteral("filenameRules")) continue;
+        const QString fullKey = QStringLiteral("rawPresets/") + key;
+        if (const auto parameters = fromMap(settings.value(fullKey).toMap())) {
+            cache.folderPresets.insert(fullKey, *parameters);
+        }
+    }
+
+    const QVariantMap namedMap = settings.value(kNamedPresetsKey).toMap();
+    for (auto it = namedMap.cbegin(); it != namedMap.cend(); ++it) {
+        if (const auto parameters = fromMap(it.value().toMap())) {
+            cache.namedPresets.insert(it.key(), *parameters);
+        }
+    }
+
+    const QVariantList storedRules = settings.value(kFilenameRulesKey).toList();
+    cache.filenameRules.reserve(storedRules.size());
+    for (const QVariant& value : storedRules) {
+        const QVariantMap map = value.toMap();
+        RawFilenameRule rule{map.value(QStringLiteral("name")).toString(),
+                             map.value(QStringLiteral("pattern")).toString(),
+                             map.value(QStringLiteral("preset")).toString(),
+                             map.value(QStringLiteral("enabled"), true).toBool()};
+        if (!rule.name.isEmpty() && !rule.pattern.isEmpty() && !rule.presetName.isEmpty()) {
+            cache.filenameRules.push_back(std::move(rule));
+        }
+    }
+    cache.loaded = true;
+}
+
+void ensureCacheLoaded(PresetCache& cache) {
+    {
+        const QReadLocker readLock(&cache.lock);
+        if (cache.loaded) return;
+    }
+    const QWriteLocker writeLock(&cache.lock);
+    if (!cache.loaded) populateCacheFromSettingsLocked(cache);
+}
+
+QVariantMap namedPresetVariantMapLocked(const PresetCache& cache) {
+    QVariantMap result;
+    for (auto it = cache.namedPresets.cbegin(); it != cache.namedPresets.cend(); ++it) {
+        result.insert(it.key(), toMap(it.value()));
+    }
+    return result;
+}
 
 bool applyCapturedInteger(const QRegularExpressionMatch& match, const QString& captureName,
                           qint64 minimum, qint64 maximum,
@@ -185,6 +257,10 @@ std::optional<RawImageParameters> uniqueMatch(const QVector<RawImageParameters>&
 
 } // namespace
 
+void RawPresetStore::preload() {
+    ensureCacheLoaded(presetCache());
+}
+
 std::optional<RawImageParameters> RawPresetStore::loadForFile(const QString& path) {
     QFile sidecar(sidecarPath(path));
     if (sidecar.open(QIODevice::ReadOnly)) {
@@ -203,13 +279,29 @@ std::optional<RawImageParameters> RawPresetStore::loadForFile(const QString& pat
 }
 
 std::optional<RawImageParameters> RawPresetStore::storedForFile(const QString& path) {
-    return fromMap(QSettings().value(keyForFile(path)).toMap());
+    auto& cache = presetCache();
+    ensureCacheLoaded(cache);
+    const QString key = keyForFile(path);
+    const QReadLocker readLock(&cache.lock);
+    const auto it = cache.folderPresets.constFind(key);
+    if (it == cache.folderPresets.cend()) return std::nullopt;
+    return it.value();
 }
 
 void RawPresetStore::saveForFile(const QString& path, const std::optional<RawImageParameters>& parameters) {
+    auto& cache = presetCache();
+    const QString key = keyForFile(path);
+    const QWriteLocker writeLock(&cache.lock);
+    if (!cache.loaded) populateCacheFromSettingsLocked(cache);
     QSettings settings;
-    if (parameters) settings.setValue(keyForFile(path), toMap(*parameters));
-    else settings.remove(keyForFile(path));
+    if (parameters) {
+        settings.setValue(key, toMap(*parameters));
+        if (parametersAreValid(*parameters)) cache.folderPresets.insert(key, *parameters);
+        else cache.folderPresets.remove(key);
+    } else {
+        settings.remove(key);
+        cache.folderPresets.remove(key);
+    }
     settings.sync();
 }
 
@@ -244,10 +336,12 @@ QString RawPresetStore::sidecarPath(const QString& path) {
 
 namespace {
 
-std::optional<RawImageParameters> matchFilenameRule(const QFileInfo& file,
-                                                   const QVariantMap& presets) {
+std::optional<RawImageParameters> matchFilenameRule(
+    const QFileInfo& file,
+    const QVector<RawFilenameRule>& rules,
+    const QHash<QString, RawImageParameters>& presets) {
     const QString fileName = file.fileName();
-    for (const RawFilenameRule& rule : RawPresetStore::filenameRules()) {
+    for (const RawFilenameRule& rule : rules) {
         if (!rule.enabled) {
             continue;
         }
@@ -256,9 +350,9 @@ std::optional<RawImageParameters> matchFilenameRule(const QFileInfo& file,
         if (!expression.isValid() || !match.hasMatch()) {
             continue;
         }
-        const auto preset = fromMap(presets.value(rule.presetName).toMap());
-        if (!preset) continue;
-        RawImageParameters result = *preset;
+        const auto preset = presets.constFind(rule.presetName);
+        if (preset == presets.cend()) continue;
+        RawImageParameters result = preset.value();
         const bool capturesValid =
             applyCapturedInteger(
                 match, QStringLiteral("width"), 1, std::numeric_limits<int>::max(),
@@ -385,20 +479,28 @@ std::optional<RawImageParameters> RawPresetStore::resolveForFile(const QFileInfo
     if (const auto saved = loadForFile(path))
         return containsFrame(file.size(), *saved) ? saved : std::nullopt;
 
-    const QVariantMap presets = namedPresetMap();
-    if (const auto rule = matchFilenameRule(file, presets)) return rule;
+    QHash<QString, RawImageParameters> presets;
+    QVector<RawFilenameRule> rules;
+    {
+        auto& cache = presetCache();
+        ensureCacheLoaded(cache);
+        const QReadLocker readLock(&cache.lock);
+        presets = cache.namedPresets;
+        rules = cache.filenameRules;
+    }
+    if (const auto rule = matchFilenameRule(file, rules, presets)) return rule;
 
     const auto hints = filenameHints(file);
     QVector<RawImageParameters> matchingPresets;
-    for (const auto& preset : presets) {
-        const auto parameters = fromMap(preset.toMap());
-        if (!parameters || !matchesHints(*parameters, hints) || !containsFrame(file.size(), *parameters))
+    for (auto it = presets.cbegin(); it != presets.cend(); ++it) {
+        const RawImageParameters& parameters = it.value();
+        if (!matchesHints(parameters, hints) || !containsFrame(file.size(), parameters))
             continue;
-        const qint64 payload = file.size() - parameters->headerOffset;
-        const qsizetype frameBytes = frameByteSize(*parameters);
+        const qint64 payload = file.size() - parameters.headerOffset;
+        const qsizetype frameBytes = frameByteSize(parameters);
         if (payload == frameBytes ||
             (!hints.parameters.size.isEmpty() && payload > frameBytes && payload % frameBytes == 0)) {
-            matchingPresets.append(*parameters);
+            matchingPresets.append(parameters);
         }
     }
     if (!matchingPresets.isEmpty()) return uniqueMatch(matchingPresets);
@@ -444,7 +546,13 @@ RawImageParameters RawPresetStore::inferFromFileName(const QString& path) {
 }
 
 QStringList RawPresetStore::namedPresetNames() {
-    QStringList names = namedPresetMap().keys();
+    auto& cache = presetCache();
+    ensureCacheLoaded(cache);
+    QStringList names;
+    {
+        const QReadLocker readLock(&cache.lock);
+        names = cache.namedPresets.keys();
+    }
     names.sort(Qt::CaseInsensitive);
     return names;
 }
@@ -454,7 +562,12 @@ std::optional<RawImageParameters> RawPresetStore::loadNamedPreset(const QString&
     if (normalized.isEmpty()) {
         return std::nullopt;
     }
-    return fromMap(namedPresetMap().value(normalized).toMap());
+    auto& cache = presetCache();
+    ensureCacheLoaded(cache);
+    const QReadLocker readLock(&cache.lock);
+    const auto it = cache.namedPresets.constFind(normalized);
+    if (it == cache.namedPresets.cend()) return std::nullopt;
+    return it.value();
 }
 
 bool RawPresetStore::saveNamedPreset(const QString& name, const RawImageParameters& parameters) {
@@ -464,48 +577,53 @@ bool RawPresetStore::saveNamedPreset(const QString& name, const RawImageParamete
     if (normalized.isEmpty() || normalized.size() > 128 || !parametersAreValid(reusable)) {
         return false;
     }
-    QVariantMap presets = namedPresetMap();
+    auto& cache = presetCache();
+    const QWriteLocker writeLock(&cache.lock);
+    if (!cache.loaded) populateCacheFromSettingsLocked(cache);
+    QVariantMap presets = namedPresetVariantMapLocked(cache);
     presets.insert(normalized, toMap(reusable));
     QSettings settings;
     settings.setValue(kNamedPresetsKey, presets);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() != QSettings::NoError) return false;
+    cache.namedPresets.insert(normalized, reusable);
+    return true;
 }
 
 bool RawPresetStore::removeNamedPreset(const QString& name) {
-    QVariantMap presets = namedPresetMap();
-    if (presets.remove(name.trimmed()) == 0) {
+    const QString normalized = name.trimmed();
+    auto& cache = presetCache();
+    const QWriteLocker writeLock(&cache.lock);
+    if (!cache.loaded) populateCacheFromSettingsLocked(cache);
+    if (!cache.namedPresets.contains(normalized)) {
         return false;
     }
+    QVariantMap presets = namedPresetVariantMapLocked(cache);
+    presets.remove(normalized);
     QSettings settings;
     settings.setValue(kNamedPresetsKey, presets);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() != QSettings::NoError) return false;
+    cache.namedPresets.remove(normalized);
+    return true;
 }
 
 QVector<RawFilenameRule> RawPresetStore::filenameRules() {
-    QVector<RawFilenameRule> result;
-    const QVariantList stored = QSettings().value(kFilenameRulesKey).toList();
-    result.reserve(stored.size());
-    for (const QVariant& value : stored) {
-        const QVariantMap map = value.toMap();
-        RawFilenameRule rule{map.value(QStringLiteral("name")).toString(),
-                             map.value(QStringLiteral("pattern")).toString(),
-                             map.value(QStringLiteral("preset")).toString(),
-                             map.value(QStringLiteral("enabled"), true).toBool()};
-        if (!rule.name.isEmpty() && !rule.pattern.isEmpty() && !rule.presetName.isEmpty()) {
-            result.push_back(std::move(rule));
-        }
-    }
-    return result;
+    auto& cache = presetCache();
+    ensureCacheLoaded(cache);
+    const QReadLocker readLock(&cache.lock);
+    return cache.filenameRules;
 }
 
 bool RawPresetStore::saveFilenameRules(const QVector<RawFilenameRule>& rules) {
-    const QStringList presetNames = namedPresetNames();
-    const QSet<QString> presets(presetNames.cbegin(), presetNames.cend());
+    auto& cache = presetCache();
+    const QWriteLocker writeLock(&cache.lock);
+    if (!cache.loaded) populateCacheFromSettingsLocked(cache);
     QSet<QString> normalizedNames;
     QVariantList stored;
+    QVector<RawFilenameRule> normalizedRules;
     stored.reserve(rules.size());
+    normalizedRules.reserve(rules.size());
     for (const RawFilenameRule& source : rules) {
         RawFilenameRule rule{source.name.trimmed(), source.pattern.trimmed(),
                              source.presetName.trimmed(), source.enabled};
@@ -513,7 +631,8 @@ bool RawPresetStore::saveFilenameRules(const QVector<RawFilenameRule>& rules) {
         const QRegularExpression expression(rule.pattern);
         if (rule.name.isEmpty() || rule.name.size() > 128 || rule.pattern.isEmpty() ||
             rule.pattern.size() > 1024 || !expression.isValid() ||
-            !presets.contains(rule.presetName) || normalizedNames.contains(normalizedName)) {
+            !cache.namedPresets.contains(rule.presetName) ||
+            normalizedNames.contains(normalizedName)) {
             return false;
         }
         normalizedNames.insert(normalizedName);
@@ -521,11 +640,14 @@ bool RawPresetStore::saveFilenameRules(const QVector<RawFilenameRule>& rules) {
                                      {QStringLiteral("pattern"), rule.pattern},
                                      {QStringLiteral("preset"), rule.presetName},
                                      {QStringLiteral("enabled"), rule.enabled}});
+        normalizedRules.push_back(std::move(rule));
     }
     QSettings settings;
     settings.setValue(kFilenameRulesKey, stored);
     settings.sync();
-    return settings.status() == QSettings::NoError;
+    if (settings.status() != QSettings::NoError) return false;
+    cache.filenameRules = std::move(normalizedRules);
+    return true;
 }
 
 } // namespace mvpview

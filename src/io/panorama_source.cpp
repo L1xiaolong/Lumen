@@ -13,10 +13,13 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QLockFile>
+#include <QReadLocker>
+#include <QReadWriteLock>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTransform>
+#include <QWriteLocker>
 #include <QXmlStreamReader>
 #include <QtEndian>
 
@@ -362,19 +365,37 @@ QByteArray downsampleRow(const QByteArray& top, const QByteArray& bottom, int wi
     return result;
 }
 
+QReadWriteLock& panoramaCacheLock() {
+    static QReadWriteLock lock;
+    return lock;
+}
+
 QString profilePath(const QString& directory) { return directory + QStringLiteral("/profile.icc"); }
 
 void trimCache(const QString& directory, qint64 reservation) {
     QDir root(QFileInfo(directory).absolutePath());
+    const QDateTime staleLockCutoff = QDateTime::currentDateTimeUtc().addSecs(-60);
+    for (const auto& lockInfo : root.entryInfoList({QStringLiteral("*.lock")}, QDir::Files)) {
+        if (lockInfo.absoluteFilePath() == directory + QStringLiteral(".lock") ||
+            lockInfo.lastModified().toUTC() >= staleLockCutoff) continue;
+        QLockFile orphanLock(lockInfo.absoluteFilePath());
+        orphanLock.setStaleLockTime(30'000);
+        if (orphanLock.tryLock(0)) orphanLock.unlock();
+    }
     qint64 total = reservation;
     for (const auto& entry : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
         if (entry.absoluteFilePath() == directory || entry.fileName().size() != 64) continue;
         QLockFile lock(entry.absoluteFilePath() + QStringLiteral(".lock"));
+        lock.setStaleLockTime(30'000);
         qint64 size = 0;
         const QDir folder(entry.absoluteFilePath());
         for (const auto& part : folder.entryInfoList(QDir::Files)) size += part.size();
-        if (total + size <= diskBudget || !lock.tryLock(0)) total += size;
-        else QDir(entry.absoluteFilePath()).removeRecursively();
+        if (total + size <= diskBudget || !lock.tryLock(0)) {
+            total += size;
+        } else {
+            const QWriteLocker writeGuard(&panoramaCacheLock());
+            QDir(entry.absoluteFilePath()).removeRecursively();
+        }
     }
 }
 
@@ -541,6 +562,7 @@ int panoramaRowKey(int level, int row) { return level * 64 + row; }
 QSet<int> availablePanoramaRows(const QString& directory) {
     QSet<int> rows;
     if (directory.isEmpty()) return rows;
+    const QReadLocker readGuard(&panoramaCacheLock());
     const auto entries = QDir(directory).entryList({QStringLiteral("*.tiles")}, QDir::Files);
     for (const auto& entry : entries) {
         const auto parts = entry.chopped(6).split(QLatin1Char('-'));
@@ -556,12 +578,16 @@ QSet<int> availablePanoramaRows(const QString& directory) {
 }
 
 void invalidatePanoramaCache(const QString& directory) {
-    if (!directory.isEmpty()) QFile::remove(directory + QStringLiteral("/complete"));
+    if (directory.isEmpty()) return;
+    const QWriteLocker writeGuard(&panoramaCacheLock());
+    QFile::remove(directory + QStringLiteral("/complete"));
 }
 
 QImage readPanoramaTile(const QString& directory, PanoramaTile tile) {
+    if (directory.isEmpty()) return {};
+    const QReadLocker readGuard(&panoramaCacheLock());
     QFile file(rowPath(directory, tile));
-    if (directory.isEmpty() || !file.open(QIODevice::ReadOnly)) return {};
+    if (!file.open(QIODevice::ReadOnly)) return {};
     QDataStream stream(&file);
     quint32 magic = 0;
     quint32 columns = 0;
@@ -598,6 +624,7 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
                         const PanoramaCancelled& cancelled, const std::function<void(int, int)>& rowAvailable) {
     if (directory.isEmpty() || cancelled() || !QDir().mkpath(QFileInfo(directory).absolutePath())) return false;
     QLockFile lock(directory + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30'000);
     if (!lock.tryLock(0)) return false;
     if (panoramaCacheComplete(directory, info.size, availablePanoramaRows(directory))) return true;
     const QString sourceIdentity = panoramaCacheDirectory(path);
@@ -644,6 +671,7 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
         }
     }
     if (cancelled() || !reader.finish() || panoramaCacheDirectory(path) != sourceIdentity) return false;
+    const QWriteLocker writeGuard(&panoramaCacheLock());
     QSaveFile marker(directory + QStringLiteral("/complete"));
     return marker.open(QIODevice::WriteOnly) && marker.write("1", 1) == 1 && marker.commit();
 }

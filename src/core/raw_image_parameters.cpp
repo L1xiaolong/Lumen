@@ -150,7 +150,7 @@ int RawImageParameters::validBits() const {
     case RawPixelFormat::MipiRaw12:
         return 12;
     case RawPixelFormat::Raw16:
-        return validBitsOverride > 0 ? validBitsOverride : 16;
+        return validBitsOverride > 0 ? std::clamp(validBitsOverride, 1, 16) : 16;
     default:
         return 8;
     }
@@ -166,6 +166,9 @@ bool RawImageParameters::hasValidBitLayout() const {
 int RawImageParameters::maximumSampleValue() const { return (1 << validBits()) - 1; }
 
 bool RawImageParameters::hasValidDisplayTransform() const {
+    const int maximum = maximumSampleValue();
+    const bool validLevels = blackLevel >= 0 && blackLevel < maximum &&
+                             whiteLevel >= 0 && (whiteLevel == 0 || whiteLevel > blackLevel);
     const bool validGains =
         std::all_of(whiteBalanceGains.cbegin(), whiteBalanceGains.cend(),
                     [](double gain) { return std::isfinite(gain) && gain > 0.0 && gain <= 64.0; });
@@ -173,7 +176,7 @@ bool RawImageParameters::hasValidDisplayTransform() const {
         colorCorrectionMatrix.cbegin(), colorCorrectionMatrix.cend(), [](double coefficient) {
             return std::isfinite(coefficient) && std::abs(coefficient) <= 64.0;
         });
-    return validGains && validMatrix && std::isfinite(displayGamma) && displayGamma >= 0.1 &&
+    return validLevels && validGains && validMatrix && std::isfinite(displayGamma) && displayGamma >= 0.1 &&
            displayGamma <= 10.0;
 }
 

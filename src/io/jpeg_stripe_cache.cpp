@@ -4,10 +4,13 @@
 #include <QColorSpace>
 #include <QCryptographicHash>
 #include <QDataStream>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QLockFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -40,12 +43,27 @@ int boundary(size_t index, int height) {
     return index == count ? height : (height * int(index) / count / 8) * 8;
 }
 
-void trim(const QDir& directory) {
+void trim(const QDir& directory, const QString& keepPath) {
+    static QMutex trimMutex;
+    const QMutexLocker guard(&trimMutex);
+    const QDateTime staleLockCutoff = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const auto locks = directory.entryInfoList({QStringLiteral("*.lock")}, QDir::Files);
+    for (const auto& lockInfo : locks) {
+        if (lockInfo.absoluteFilePath() == keepPath + QStringLiteral(".lock") ||
+            lockInfo.lastModified().toUTC() >= staleLockCutoff) continue;
+        QLockFile orphanLock(lockInfo.absoluteFilePath());
+        orphanLock.setStaleLockTime(30'000);
+        if (orphanLock.tryLock(0)) orphanLock.unlock();
+    }
     qint64 total = 0;
     const auto entries = directory.entryInfoList({QStringLiteral("*.stripes")}, QDir::Files, QDir::Time);
     for (const auto& entry : entries) {
         total += entry.size();
-        if (total > (512LL << 20)) QFile::remove(entry.absoluteFilePath());
+        if (total > (512LL << 20) && entry.absoluteFilePath() != keepPath) {
+            QLockFile entryLock(entry.absoluteFilePath() + QStringLiteral(".lock"));
+            entryLock.setStaleLockTime(30'000);
+            if (entryLock.tryLock(0)) QFile::remove(entry.absoluteFilePath());
+        }
     }
 }
 
@@ -105,6 +123,7 @@ void build(const QString& path, QSize source) {
     const QDir directory = QFileInfo(entry).absoluteDir();
     if (entry.isEmpty() || QFileInfo::exists(entry) || !directory.mkpath(QStringLiteral("."))) return;
     QLockFile lock(entry + QStringLiteral(".lock"));
+    lock.setStaleLockTime(30'000);
     if (!lock.tryLock(0) || QFileInfo::exists(entry)) return;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > maxFile) return;
@@ -142,7 +161,10 @@ void build(const QString& path, QSize source) {
         const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
         if (output.write(hash) != hash.size() || output.write(bytes) != bytes.size() || output.pos() > maxFile) return;
     }
-    if (header.status() == QDataStream::Ok && entry == entryPath(path) && output.commit()) trim(directory);
+    if (header.status() == QDataStream::Ok && entry == entryPath(path) && output.commit()) {
+        lock.unlock();
+        trim(directory, QFileInfo(entry).absoluteFilePath());
+    }
 }
 
 QImage read(const DecodeRequest& request, QSize source, QSize scaledSize) {
@@ -153,10 +175,17 @@ QImage read(const DecodeRequest& request, QSize source, QSize scaledSize) {
         scale = std::clamp(std::max(numerator(scaledSize.width(), source.width()),
                                     numerator(scaledSize.height(), source.height())), 1, 8);
     }
-    QFile file(entryPath(request.path));
+    const QString entry = entryPath(request.path);
+    QFile file(entry);
     if (!file.open(QIODevice::ReadOnly)) return {};
     bool corrupt = false;
-    const auto repair = qScopeGuard([&] { if (corrupt) file.remove(); });
+    const auto repair = qScopeGuard([&] {
+        if (!corrupt) return;
+        file.close();
+        QLockFile entryLock(entry + QStringLiteral(".lock"));
+        entryLock.setStaleLockTime(30'000);
+        if (entryLock.tryLock(0)) QFile::remove(entry);
+    });
     QDataStream header(&file);
     quint32 magic = 0;
     qint32 width = 0, height = 0;

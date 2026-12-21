@@ -43,7 +43,11 @@
                                 state:(SPUUserUpdateState*)state
                                 reply:(void (^)(SPUUserUpdateChoice))reply {
     cancelDownload = nil;
-    if (!active || item.informationOnlyUpdate ||
+    if (!active) {
+        reply(SPUUserUpdateChoiceDismiss);
+        return;
+    }
+    if (item.informationOnlyUpdate ||
         ![item.displayVersionString isEqualToString:expectedVersion]) {
         rejectedUpdate = QCoreApplication::translate("UpdateErrors", "The update feed does not match this release. Check for updates again.");
         reply(SPUUserUpdateChoiceDismiss);
@@ -68,8 +72,12 @@
 }
 
 - (void)showDownloadInitiatedWithCancellation:(void (^)(void))cancellation {
+    if (!active) {
+        if (cancellation) cancellation();
+        return;
+    }
     cancelDownload = [cancellation copy];
-    reportState(QStringLiteral("downloading"));
+    if (reportState) reportState(QStringLiteral("downloading"));
 }
 
 - (void)showDownloadDidReceiveExpectedContentLength:(uint64_t)length {
@@ -78,7 +86,7 @@
 
 - (void)showDownloadDidReceiveDataOfLength:(uint64_t)length {
     receivedBytes += length;
-    if (expectedBytes > 0) {
+    if (active && expectedBytes > 0 && reportProgress) {
         const double fraction = static_cast<double>(receivedBytes) / static_cast<double>(expectedBytes);
         reportProgress(static_cast<int>(std::min(1.0, fraction) * 100.0));
     }
@@ -86,19 +94,23 @@
 
 - (void)showDownloadDidStartExtractingUpdate {
     cancelDownload = nil;
-    reportState(QStringLiteral("verifying"));
+    if (active && reportState) reportState(QStringLiteral("verifying"));
 }
 
 - (void)showExtractionReceivedProgress:(double)progress {}
 
 - (void)showReadyToInstallAndRelaunch:(void (^)(SPUUserUpdateChoice))reply {
+    if (!active) {
+        reply(SPUUserUpdateChoiceDismiss);
+        return;
+    }
     installUpdate = [reply copy];
-    reportState(QStringLiteral("ready"));
+    if (reportState) reportState(QStringLiteral("ready"));
 }
 
 - (void)showInstallingUpdateWithApplicationTerminated:(BOOL)terminated
                         retryTerminatingApplication:(void (^)(void))retry {
-    reportState(QStringLiteral("installing"));
+    if (reportState) reportState(QStringLiteral("installing"));
 }
 
 - (void)showUpdateInstalledAndRelaunched:(BOOL)relaunched
@@ -115,6 +127,7 @@
           error:(NSError*)error {
     if (!std::exchange(active, false)) return;
     if (installing && !error) return;
+    if (!reportError) return;
     if (!rejectedUpdate.isEmpty()) reportError(rejectedUpdate);
     else if (error) reportError(QString::fromNSString(error.localizedDescription));
     else reportError(QCoreApplication::translate("UpdateErrors", "The update did not finish. Try again."));
@@ -138,7 +151,22 @@ MacUpdateDriver::MacUpdateDriver(std::function<void(int)> progress,
     impl_->driver->reportError = std::move(error);
 }
 
-MacUpdateDriver::~MacUpdateDriver() = default;
+MacUpdateDriver::~MacUpdateDriver() {
+    if (!impl_ || !impl_->driver) return;
+    auto* driver = impl_->driver;
+    driver->active = false;
+    driver->installing = false;
+    driver->reportProgress = {};
+    driver->reportState = {};
+    driver->reportError = {};
+    auto cancellation = driver->cancelDownload;
+    driver->cancelDownload = nil;
+    auto reply = driver->installUpdate;
+    driver->installUpdate = nil;
+    if (cancellation) cancellation();
+    else if (reply) reply(SPUUserUpdateChoiceDismiss);
+    impl_->updater = nil;
+}
 
 bool MacUpdateDriver::isConfigured() {
     NSString* key = [NSBundle.mainBundle objectForInfoDictionaryKey:@"SUPublicEDKey"];

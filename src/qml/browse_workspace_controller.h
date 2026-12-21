@@ -2,12 +2,16 @@
 
 #include <QObject>
 #include <QFileSystemWatcher>
+#include <QMutex>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -41,6 +45,7 @@ class BrowseWorkspaceController final : public QObject {
     BrowseWorkspaceController(ImageLoader* loader,
                               const QString& initialDirectory = {},
                               bool deferInitialDirectory = false, QObject* parent = nullptr);
+    ~BrowseWorkspaceController() override;
 
     [[nodiscard]] QVariantList panes() const;
     [[nodiscard]] int paneCount() const { return static_cast<int>(panes_.size()); }
@@ -135,7 +140,15 @@ class BrowseWorkspaceController final : public QObject {
     void probeSingleProjectSubfolders(const QString& path);
     void sortProjectsByPinned();
 
+    struct DispatchGuard {
+        QMutex mutex;
+        BrowseWorkspaceController* target = nullptr;
+    };
+
     ImageLoader* loader_ = nullptr;
+    std::shared_ptr<DispatchGuard> dispatchGuard_;
+    std::shared_ptr<std::atomic_bool> cancelled_;
+    QThreadPool probePool_;
     void followFolderChange(const QString& before, const QString& after);
     QFileSystemWatcher* expandedWatcher_ = nullptr;
     QSet<QString> dirtyFolders_;

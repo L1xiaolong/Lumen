@@ -219,14 +219,21 @@ void readExr(QFile& file, ImageMetadata& metadata) {
          {QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "File flags")), QStringLiteral("0x%1").arg(version & ~255u, 0, 16), {}}}};
     const auto index = metadata.embeddedProperties.size();
     metadata.embeddedProperties.append(std::move(container));
+    constexpr int kMaximumExrParts = 256;
+    constexpr int kMaximumExrAttributesPerPart = 4096;
     int parts = 0;
     for (;;) {
+        if (parts >= kMaximumExrParts)
+            throw std::runtime_error("OpenEXR part count exceeds the metadata read limit");
         auto name = exrName(file, maxName);
         if (multipart && name.isEmpty()) break;
         Group part{QStringLiteral("exr-part-%1").arg(parts), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR header")), {}, {}, parts > 0};
         Group channels{QStringLiteral("exr-channels-%1").arg(parts), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR channels")), {}, {}, parts > 0};
         QString partName;
+        int attributeCount = 0;
         while (!name.isEmpty()) {
+            if (++attributeCount > kMaximumExrAttributesPerPart)
+                throw std::runtime_error("OpenEXR attribute count exceeds the metadata read limit");
             const auto type = exrName(file, maxName);
             const auto length = file.read(4);
             if (type.isEmpty() || length.size() != 4) throw std::runtime_error("Incomplete OpenEXR attribute");
@@ -347,12 +354,14 @@ void addJxlColor(const JxlDecoder* decoder, ImageMetadata& metadata) {
 }
 
 void addJxlBoxes(QFile& file, ImageMetadata& metadata) {
+    constexpr int kMaximumJxlBoxes = 512;
     Group group{QStringLiteral("jxl-boxes"), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL container boxes")), {}, {}, true};
     file.seek(0);
     int index = 0;
-    while (file.size() - file.pos() >= 8) {
+    while (index < kMaximumJxlBoxes && file.size() - file.pos() >= 8) {
         const auto offset = file.pos();
         const auto header = file.read(8);
+        if (header.size() != 8) break;
         quint64 size = qFromBigEndian<quint32>(header.constData());
         qint64 headerSize = 8;
         if (size == 1) {
@@ -365,8 +374,11 @@ void addJxlBoxes(QFile& file, ImageMetadata& metadata) {
         }
         if (size < static_cast<quint64>(headerSize) || size > static_cast<quint64>(file.size() - offset)) break;
         QString type = contentText(QByteArrayView(header).sliced(4));
-        if (type == QStringLiteral("brob") && size >= static_cast<quint64>(headerSize + 4))
-            type += QStringLiteral(" · ") + contentText(file.read(4));
+        if (type == QStringLiteral("brob") && size >= static_cast<quint64>(headerSize + 4)) {
+            const auto brobType = file.read(4);
+            if (brobType.size() != 4) break;
+            type += QStringLiteral(" · ") + contentText(brobType);
+        }
         group.properties.append(Property{QStringLiteral("%1 · %2").arg(++index).arg(type),
             QStringLiteral("%1 B · @ %2").arg(size).arg(offset), {}});
         if (!file.seek(offset + static_cast<qint64>(size))) break;

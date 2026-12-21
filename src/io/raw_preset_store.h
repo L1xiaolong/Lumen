@@ -20,6 +20,7 @@ struct RawFilenameRule {
 
 class RawPresetStore final {
   public:
+    static void preload();
     [[nodiscard]] static std::optional<RawImageParameters> loadForFile(const QString& path);
     [[nodiscard]] static std::optional<RawImageParameters> storedForFile(const QString& path);
     static void saveForFile(const QString& path, const std::optional<RawImageParameters>& parameters);

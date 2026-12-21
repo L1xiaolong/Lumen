@@ -159,6 +159,23 @@ function New-WindowsInstaller {
         Remove-Item -LiteralPath $installerPath -Force
     }
 
+    $manifestPath = Join-Path $StageDir "install-manifest.txt"
+    if (Test-Path -LiteralPath $manifestPath) {
+        Remove-Item -LiteralPath $manifestPath -Force
+    }
+    $stageRoot = (Resolve-Path -LiteralPath $StageDir).Path.TrimEnd('\', '/')
+    $manifestLines = New-Object System.Collections.Generic.List[string]
+    Get-ChildItem -LiteralPath $stageRoot -Recurse -File | ForEach-Object {
+        $rel = $_.FullName.Substring($stageRoot.Length + 1)
+        $manifestLines.Add("F|$rel")
+    }
+    Get-ChildItem -LiteralPath $stageRoot -Recurse -Directory |
+        Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
+        $rel = $_.FullName.Substring($stageRoot.Length + 1)
+        $manifestLines.Add("D|$rel")
+    }
+    [System.IO.File]::WriteAllLines($manifestPath, $manifestLines, [System.Text.UTF8Encoding]::new($false))
+
     Write-Host "Creating Windows installer with $makeNsis"
     & $makeNsis /V3 "/DSTAGE_DIR=$StageDir" "/DOUTPUT_FILE=$installerPath" `
         "/DAPP_VERSION=$Version" "/DAPP_ICON=$iconPath" $nsisScript

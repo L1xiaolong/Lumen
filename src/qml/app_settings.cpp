@@ -2,6 +2,7 @@
 #include "qml/app_settings.h"
 #include "platform/platform_shortcuts.h"
 #include "core/display_color_space.h"
+#include "core/ed25519_verify.h"
 #include "io/encoded_color_management.h"
 #include "io/qt_image_decoder.h"
 #ifdef MVPVIEW_HAS_SPARKLE
@@ -38,7 +39,15 @@
 #include <QTimer>
 #include <QVersionNumber>
 
+#include <algorithm>
 #include <utility>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <softpub.h>
+#include <wincrypt.h>
+#include <wintrust.h>
+#endif
 
 #ifndef MVPVIEW_GITHUB_REPOSITORY
 #define MVPVIEW_GITHUB_REPOSITORY ""
@@ -46,11 +55,100 @@
 #ifndef MVPVIEW_UPDATE_MIRROR_HOST
 #define MVPVIEW_UPDATE_MIRROR_HOST ""
 #endif
+#ifndef MVPVIEW_UPDATE_PUBLIC_KEY
+#define MVPVIEW_UPDATE_PUBLIC_KEY ""
+#endif
 
 namespace mvpview {
 namespace {
 constexpr auto kDefaultRepositorySlug = "L1xiaolong/Lumen";
 constexpr auto kDownloadPage = "https://lumen-image-viewer.pages.dev/#download";
+constexpr qint64 kMaximumUpdateInstallerBytes = 200LL * 1024 * 1024;
+
+QByteArray updatePublicKey() {
+    const QByteArray encoded = QByteArray(MVPVIEW_UPDATE_PUBLIC_KEY).trimmed();
+    if (encoded.isEmpty()) return {};
+    const auto decoded = QByteArray::fromBase64Encoding(
+        encoded, QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded || decoded.decoded.size() != 32) return {};
+    return decoded.decoded;
+}
+
+QByteArray canonicalUpdateSignaturePayload(const QString& tag, const QString& assetName,
+                                           qint64 size, const QString& sha256Hex) {
+    return QStringLiteral("Lumen-Update-v1\n%1\n%2\n%3\n%4\n")
+        .arg(tag, assetName, QString::number(size), sha256Hex.toLower())
+        .toUtf8();
+}
+
+void cleanupUpdateDirectory(const QString& updateDirectory, const QString& keepFilePath = {}) {
+    if (updateDirectory.isEmpty()) return;
+    QDir dir(updateDirectory);
+    if (!dir.exists()) return;
+    const QString keepCanonical = keepFilePath.isEmpty() ? QString{} : QFileInfo(keepFilePath).absoluteFilePath();
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::NoSymLinks);
+    for (const QFileInfo& entry : entries) {
+        if (!keepCanonical.isEmpty() && entry.absoluteFilePath() == keepCanonical) continue;
+        QFile::remove(entry.absoluteFilePath());
+    }
+}
+
+#ifdef Q_OS_WIN
+bool hasTrustedAuthenticodeSignature(const QString& filePath) {
+    const std::wstring widePath = QDir::toNativeSeparators(filePath).toStdWString();
+    WINTRUST_FILE_INFO fileInfo{};
+    fileInfo.cbStruct = sizeof(fileInfo);
+    fileInfo.pcwszFilePath = widePath.c_str();
+    WINTRUST_DATA trustData{};
+    trustData.cbStruct = sizeof(trustData);
+    trustData.dwUIChoice = WTD_UI_NONE;
+    trustData.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trustData.dwUnionChoice = WTD_CHOICE_FILE;
+    trustData.pFile = &fileInfo;
+    trustData.dwStateAction = WTD_STATEACTION_VERIFY;
+    trustData.dwProvFlags = WTD_SAFER_FLAG;
+    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(nullptr, &policy, &trustData);
+    trustData.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(nullptr, &policy, &trustData);
+    return status == ERROR_SUCCESS;
+}
+
+bool verifyWindowsAuthenticodeIfRequired(const QString& candidatePath) {
+    // Defense in depth: if the running executable carries a trusted Authenticode signature,
+    // require the downloaded installer to carry one as well.
+    if (!hasTrustedAuthenticodeSignature(QCoreApplication::applicationFilePath())) return true;
+    return hasTrustedAuthenticodeSignature(candidatePath);
+}
+#endif
+
+bool verifyCommittedInstallerFile(const QString& filePath, const QString& tag,
+                                  const QString& assetName, qint64 expectedSize,
+                                  const QString& expectedSha256,
+                                  const QByteArray& signature,
+                                  bool requireCryptographicSignature) {
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const qint64 actualSize = file.size();
+    if (actualSize <= 0 || actualSize > kMaximumUpdateInstallerBytes) return false;
+    if (expectedSize > 0 && actualSize != expectedSize) return false;
+
+    QCryptographicHash hasher(QCryptographicHash::Sha256);
+    if (!hasher.addData(&file)) return false;
+    const QString actualSha256 = QString::fromLatin1(hasher.result().toHex());
+    if (actualSha256 != expectedSha256) return false;
+
+    const QByteArray publicKey = updatePublicKey();
+    if (requireCryptographicSignature || (!publicKey.isEmpty() && !signature.isEmpty())) {
+        if (publicKey.size() != 32 || signature.size() != 64) return false;
+        const QByteArray payload = canonicalUpdateSignaturePayload(tag, assetName, actualSize, actualSha256);
+        if (!verifyEd25519Signature(publicKey, payload, signature)) return false;
+    }
+#ifdef Q_OS_WIN
+    if (!verifyWindowsAuthenticodeIfRequired(filePath)) return false;
+#endif
+    return true;
+}
 
 QString updateMirrorHost() {
     const QString configured = QString::fromUtf8(MVPVIEW_UPDATE_MIRROR_HOST).trimmed();
@@ -333,6 +431,10 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
         if (QVersionNumber::compare(QVersionNumber::fromString(applicationVersion()),
                                     QVersionNumber::fromString(pendingVersion)) >= 0) {
             installedUpdateVersion_ = applicationVersion();
+            const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+            if (!cacheRoot.isEmpty()) {
+                cleanupUpdateDirectory(QDir(cacheRoot).filePath(QStringLiteral("updates")));
+            }
         } else {
             updateState_ = QStringLiteral("error");
             latestVersion_ = pendingVersion;
@@ -720,9 +822,19 @@ bool AppSettings::canStartUpdate() const {
     return canUseSparkle() || canDownloadInstaller();
 }
 
+bool AppSettings::hasVerifiedUpdateSignature() const {
+    if (installerSignatureVerified_) return true;
+#ifndef NDEBUG
+    if (qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL") && updatePublicKey().isEmpty()) {
+        return true;
+    }
+#endif
+    return false;
+}
+
 bool AppSettings::canInstallUpdate() const {
 #ifdef Q_OS_WIN
-    return canDownloadInstaller() && isInstalledWindowsCopy();
+    return canDownloadInstaller() && isInstalledWindowsCopy() && hasVerifiedUpdateSignature();
 #else
     return canUseSparkle();
 #endif
@@ -742,8 +854,11 @@ void AppSettings::checkForUpdates(bool showDetails) {
     cancelUpdateRequested_ = false;
     installerUrl_.clear();
     macAppcastUrl_.clear();
+    installerTag_.clear();
     installerAssetName_.clear();
     expectedInstallerSha256_.clear();
+    expectedInstallerSignature_.clear();
+    installerSignatureVerified_ = false;
     installerAssetSize_ = 0;
     updateError_.clear();
     releaseNotes_.clear();
@@ -852,12 +967,34 @@ void AppSettings::finishUpdateCheck(const QByteArray& releaseData, bool fromCos)
             const QRegularExpressionMatch digestMatch = sha256DigestPattern.match(
                 asset.value(QStringLiteral("digest")).toString());
             const qint64 size = asset.value(QStringLiteral("size")).toInteger();
-            if (!digestMatch.hasMatch() || !isAllowedUpdateUrl(downloadUrl) || (fromCos && size <= 0))
+            if (!digestMatch.hasMatch() || !isAllowedUpdateUrl(downloadUrl) ||
+                size < 0 || size > kMaximumUpdateInstallerBytes || (fromCos && size <= 0))
                 continue;
+            const QString sha256Hex = digestMatch.captured(1).toLower();
+            QByteArray decodedSignature;
+            bool signatureVerified = false;
+            const QByteArray rawSig =
+                asset.value(QStringLiteral("ed25519_signature")).toString().trimmed().toLatin1();
+            if (!rawSig.isEmpty()) {
+                const auto parsedSig = QByteArray::fromBase64Encoding(
+                    rawSig, QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
+                if (parsedSig && parsedSig.decoded.size() == 64) {
+                    decodedSignature = parsedSig.decoded;
+                    const QByteArray publicKey = updatePublicKey();
+                    if (publicKey.size() == 32 && size > 0) {
+                        const QByteArray payload =
+                            canonicalUpdateSignaturePayload(tag, name, size, sha256Hex);
+                        signatureVerified = verifyEd25519Signature(publicKey, payload, decodedSignature);
+                    }
+                }
+            }
+            installerTag_ = tag;
             installerAssetName_ = name;
             installerUrl_ = downloadUrl;
             installerAssetSize_ = size;
-            expectedInstallerSha256_ = digestMatch.captured(1).toLower();
+            expectedInstallerSha256_ = sha256Hex;
+            expectedInstallerSignature_ = std::move(decodedSignature);
+            installerSignatureVerified_ = signatureVerified;
         }
     }
     setUpdateState(QStringLiteral("available"), version, url);
@@ -922,6 +1059,11 @@ void AppSettings::beginInstallerDownload() {
         failUpdate(QCoreApplication::translate("UpdateErrors", "Could not create the update folder."));
         return;
     }
+    cleanupUpdateDirectory(updateDirectory);
+    if (!isAllowedUpdateUrl(installerUrl_) || installerAssetSize_ > kMaximumUpdateInstallerBytes) {
+        failUpdate(QCoreApplication::translate("UpdateErrors", "The update download URL or size is not allowed."));
+        return;
+    }
     const QString targetPath = QDir(updateDirectory).filePath(installerAssetName_);
     updateFile_ = std::make_unique<QSaveFile>(targetPath);
     if (!updateFile_->open(QIODevice::WriteOnly)) {
@@ -943,10 +1085,26 @@ void AppSettings::beginInstallerDownload() {
     request.setTransferTimeout(60'000);
     QNetworkReply* reply = networkManager_->get(request);
     activeUpdateReply_ = reply;
-    connect(reply, &QIODevice::readyRead, this, [this, reply] {
+    connect(reply, &QNetworkReply::redirected, this, [this, reply](const QUrl& redirectUrl) {
+        if (!isAllowedUpdateUrl(redirectUrl)) {
+            updateError_ = QCoreApplication::translate(
+                "UpdateErrors", "The update redirect target is not on an allowed host.");
+            reply->abort();
+        }
+    });
+    const qint64 maximumAllowedBytes = installerAssetSize_ > 0
+        ? std::min(installerAssetSize_, kMaximumUpdateInstallerBytes)
+        : kMaximumUpdateInstallerBytes;
+    connect(reply, &QIODevice::readyRead, this, [this, reply, maximumAllowedBytes] {
         const QByteArray chunk = reply->readAll();
         if (chunk.isEmpty() || !updateFile_ || !updateHash_)
             return;
+        if (chunk.size() > maximumAllowedBytes - downloadedBytes_) {
+            updateError_ = QCoreApplication::translate(
+                "UpdateErrors", "The installer exceeded the expected download size limit.");
+            reply->abort();
+            return;
+        }
         if (updateFile_->write(chunk) != chunk.size()) {
             updateError_ = QCoreApplication::translate("UpdateErrors", "Could not save the installer. Details: %1").arg(updateFile_->errorString());
             reply->abort();
@@ -964,7 +1122,7 @@ void AppSettings::beginInstallerDownload() {
                 }
                 emit updateStateChanged();
             });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, targetPath] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, targetPath, updateDirectory] {
         if (activeUpdateReply_ == reply)
             activeUpdateReply_.clear();
         const auto deleteReply = qScopeGuard([reply] { reply->deleteLater(); });
@@ -984,11 +1142,23 @@ void AppSettings::beginInstallerDownload() {
             return;
         }
         setUpdateState(QStringLiteral("verifying"), latestVersion_, releaseUrl_);
-        if (!updateFile_ || !updateHash_ ||
+        const QString actualSha256 = updateHash_ ? QString::fromLatin1(updateHash_->result().toHex()) : QString{};
+        if (!updateFile_ || !updateHash_ || downloadedBytes_ <= 0 ||
+            downloadedBytes_ > kMaximumUpdateInstallerBytes ||
             (installerAssetSize_ > 0 && downloadedBytes_ != installerAssetSize_) ||
-            QString::fromLatin1(updateHash_->result().toHex()) != expectedInstallerSha256_) {
+            actualSha256 != expectedInstallerSha256_) {
             failUpdate(QCoreApplication::translate("UpdateErrors", "The installer failed SHA-256 verification. Download it again."));
             return;
+        }
+        const QByteArray publicKey = updatePublicKey();
+        if (!publicKey.isEmpty() && canInstallUpdate()) {
+            const QByteArray payload = canonicalUpdateSignaturePayload(
+                installerTag_, installerAssetName_, downloadedBytes_, actualSha256);
+            if (!verifyEd25519Signature(publicKey, payload, expectedInstallerSignature_)) {
+                failUpdate(QCoreApplication::translate(
+                    "UpdateErrors", "The installer failed cryptographic signature verification."));
+                return;
+            }
         }
         if (!updateFile_->commit()) {
             failUpdate(QCoreApplication::translate("UpdateErrors", "Could not save the installer. Details: %1").arg(updateFile_->errorString()));
@@ -996,6 +1166,15 @@ void AppSettings::beginInstallerDownload() {
         }
         updateFile_.reset();
         updateHash_.reset();
+#ifdef Q_OS_WIN
+        if (!verifyWindowsAuthenticodeIfRequired(targetPath)) {
+            QFile::remove(targetPath);
+            failUpdate(QCoreApplication::translate(
+                "UpdateErrors", "The installer failed Windows code-signature verification."));
+            return;
+        }
+#endif
+        cleanupUpdateDirectory(updateDirectory, targetPath);
         downloadedUpdatePath_ = targetPath;
         updateDownloadProgress_ = 100;
         setUpdateState(canInstallUpdate() ? QStringLiteral("ready") : QStringLiteral("downloaded"),
@@ -1018,11 +1197,17 @@ void AppSettings::cancelUpdateDownload() {
 
 void AppSettings::openDownloadedUpdate() {
     if (updateState_ != QStringLiteral("downloaded")) return;
-    const bool exists = QFileInfo(downloadedUpdatePath_).isFile();
+    if (!verifyCommittedInstallerFile(downloadedUpdatePath_, installerTag_, installerAssetName_,
+                                      installerAssetSize_, expectedInstallerSha256_,
+                                      expectedInstallerSignature_, false)) {
+        failUpdate(QCoreApplication::translate(
+            "UpdateErrors", "The downloaded installer failed verification. Download it again."));
+        return;
+    }
 #ifdef Q_OS_WIN
-    const bool opened = exists && QProcess::startDetached(downloadedUpdatePath_, {});
+    const bool opened = QProcess::startDetached(downloadedUpdatePath_, {});
 #else
-    const bool opened = exists && QDesktopServices::openUrl(QUrl::fromLocalFile(downloadedUpdatePath_));
+    const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(downloadedUpdatePath_));
 #endif
     if (!opened)
         failUpdate(QCoreApplication::translate("UpdateErrors", "Could not open the downloaded installer. Try downloading it again."));
@@ -1035,8 +1220,21 @@ void AppSettings::installPreparedUpdate() {
     setUpdateState(QStringLiteral("installing"), latestVersion_, releaseUrl_);
     macUpdate_->install();
 #elif defined(Q_OS_WIN)
-    if (!isInstalledWindowsCopy() || !QFileInfo(downloadedUpdatePath_).isFile() ||
-        !QProcess::startDetached(downloadedUpdatePath_,
+    const bool requireSignature =
+#ifndef NDEBUG
+        !qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL") || !updatePublicKey().isEmpty();
+#else
+        true;
+#endif
+    if (!isInstalledWindowsCopy() || !hasVerifiedUpdateSignature() ||
+        !verifyCommittedInstallerFile(downloadedUpdatePath_, installerTag_, installerAssetName_,
+                                      installerAssetSize_, expectedInstallerSha256_,
+                                      expectedInstallerSignature_, requireSignature)) {
+        failUpdate(QCoreApplication::translate(
+            "UpdateErrors", "The update installer could not be verified. Download it again."));
+        return;
+    }
+    if (!QProcess::startDetached(downloadedUpdatePath_,
                                  {QStringLiteral("/S"),
                                   QStringLiteral("/UPDATEPID=%1").arg(QCoreApplication::applicationPid())})) {
         failUpdate(QCoreApplication::translate("UpdateErrors", "Could not start the update installer. Try again."));
@@ -1073,16 +1271,38 @@ void AppSettings::clearDownloadedUpdate() {
 }
 
 bool AppSettings::isAllowedUpdateUrl(const QUrl& url) const {
-    if (!url.isValid() || url.host().isEmpty())
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty())
         return false;
-    if (url.scheme() == QStringLiteral("https"))
-        return true;
 #ifndef NDEBUG
-    return qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL") &&
-           url.scheme() == QStringLiteral("http");
-#else
-    return false;
+    if (qEnvironmentVariableIsSet("MVPVIEW_UPDATE_API_URL")) {
+        const QUrl custom(qEnvironmentVariable("MVPVIEW_UPDATE_API_URL"));
+        if (custom.isValid() &&
+            url.scheme().compare(custom.scheme(), Qt::CaseInsensitive) == 0 &&
+            url.host().compare(custom.host(), Qt::CaseInsensitive) == 0 &&
+            url.port() == custom.port()) {
+            return true;
+        }
+    }
 #endif
+    if (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) != 0)
+        return false;
+    if (url.port() != -1 && url.port() != 443)
+        return false;
+
+    const QString host = url.host().toLower();
+    if (host == QStringLiteral("github.com") ||
+        host == QStringLiteral("api.github.com") ||
+        host == QStringLiteral("objects.githubusercontent.com") ||
+        host == QStringLiteral("release-assets.githubusercontent.com")) {
+        return true;
+    }
+    const QString downloadHost = QUrl(QLatin1String(kDownloadPage)).host().toLower();
+    if (!downloadHost.isEmpty() && host == downloadHost)
+        return true;
+    const QString mirrorHost = updateMirrorHost().toLower();
+    if (!mirrorHost.isEmpty() && host == mirrorHost)
+        return true;
+    return false;
 }
 
 void AppSettings::openRepository() const {

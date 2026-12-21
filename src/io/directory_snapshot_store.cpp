@@ -11,8 +11,10 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QReadLocker>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QWriteLocker>
 
 #include <algorithm>
 
@@ -65,8 +67,14 @@ DirectorySnapshotStore::DirectorySnapshotStore(QString rootDirectory)
     writePool_.setExpiryTimeout(10'000);
 }
 
+DirectorySnapshotStore::~DirectorySnapshotStore() {
+    writePool_.clear();
+    writePool_.waitForDone();
+}
+
 std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
     const QString& directory) const {
+    const QReadLocker lock(&ioLock_);
     QFile file(pathForDirectory(directory));
     if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
     QDataStream stream(&file);
@@ -129,6 +137,7 @@ void DirectorySnapshotStore::saveAsync(const QString& directory,
     const QString target = pathForDirectory(directory);
     const QString storedDirectory = QDir::cleanPath(directory);
     writePool_.start([this, target, storedDirectory, files] {
+        const QWriteLocker lock(&ioLock_);
         QDir().mkpath(rootDirectory_);
         QSaveFile output(target);
         if (!output.open(QIODevice::WriteOnly)) {

@@ -17,6 +17,8 @@
 namespace mvpview {
 namespace {
 
+constexpr UINT kStopPreviewMessage = WM_APP + 1;
+
 struct Surface {
     QImage pixels;
     COLORREF background;
@@ -57,6 +59,10 @@ struct Surface {
             if (message == WM_KEYDOWN && !(GetKeyState(VK_CONTROL) & 0x8000)) {
                 if (key == VK_LEFT || key == VK_PRIOR) { --self->navigation; return 0; }
                 if (key == VK_RIGHT || key == VK_NEXT || key == VK_SPACE) { ++self->navigation; return 0; }
+            }
+            if (message == kStopPreviewMessage) {
+                ShowWindow(window, SW_HIDE);
+                return 0;
             }
             if (message == WM_CLOSE || message == WM_LBUTTONDBLCLK ||
                 (message == WM_KEYDOWN && key == VK_ESCAPE)) {
@@ -148,11 +154,24 @@ void WindowsStartupPreview::start(const QString& path) {
         type.lpszClassName = L"LumenStartupPreview";
         if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
         const auto title = QFileInfo(path).fileName().toStdWString();
-        const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, title.c_str(),
-            WS_POPUP, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
-            nullptr, nullptr, type.hInstance, &surface);
+        // Keep the preview as an independent unowned topmost window. Linking a cross-thread
+        // GWLP_HWNDPARENT attaches thread input queues and deadlocks DestroyWindow() against
+        // worker_.join() on the GUI thread.
+        const HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, type.lpszClassName,
+            title.c_str(), WS_POPUP, rect.left, rect.top, rect.right - rect.left,
+            rect.bottom - rect.top, nullptr, nullptr, type.hInstance, &surface);
         if (!window) return;
-        const auto cleanup = qScopeGuard([&] { DestroyWindow(window); });
+        {
+            std::lock_guard lock(windowMutex_);
+            window_ = reinterpret_cast<std::uintptr_t>(window);
+        }
+        const auto cleanup = qScopeGuard([&] {
+            {
+                std::lock_guard lock(windowMutex_);
+                window_ = 0;
+            }
+            DestroyWindow(window);
+        });
         QImage image;
         std::vector<QByteArray> retireAfterPaint;
         try {
@@ -175,19 +194,13 @@ void WindowsStartupPreview::start(const QString& path) {
         if (surface.pixels.isNull() || stop.stop_requested()) return;
         const BOOL disable = TRUE;
         DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &disable, sizeof(disable));
-        SetWindowPos(window, HWND_TOP, 0, 0, 0, 0,
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         UpdateWindow(window);
         GdiFlush();
         if (!owner_.load()) SetForegroundWindow(window);
         retireAfterPaint.clear();
-        bool owned = false;
         while (!stop.stop_requested() && !dismissed_) {
-            if (!owned && owner_.load()) {
-                // Keep the image over its own Qt window until the GPU frame arrives.
-                SetWindowLongPtrW(window, GWLP_HWNDPARENT, LONG_PTR(owner_.load()));
-                owned = true;
-            }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 8, QS_ALLINPUT);
             MSG msg{};
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -195,6 +208,7 @@ void WindowsStartupPreview::start(const QString& path) {
                 DispatchMessageW(&msg);
             }
         }
+        ShowWindow(window, SW_HIDE);
         if (!dismissed_) DwmFlush();
     };
     try {
@@ -206,11 +220,15 @@ void WindowsStartupPreview::start(const QString& path) {
 }
 
 void WindowsStartupPreview::attach(QWindow* window) {
-    if (running()) owner_ = quintptr(window->winId());
+    if (window && running()) owner_ = quintptr(window->winId());
 }
 
 void WindowsStartupPreview::finish() {
     worker_.request_stop();
+    std::lock_guard lock(windowMutex_);
+    if (window_ != 0) {
+        PostMessageW(reinterpret_cast<HWND>(window_), kStopPreviewMessage, 0, 0);
+    }
 }
 
 void WindowsStartupPreview::shutdown() {

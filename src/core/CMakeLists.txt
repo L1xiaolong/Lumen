@@ -7,6 +7,8 @@ qt_add_library(mvpview_core STATIC
     display_color_space.cpp
     display_histogram.h
     display_histogram.cpp
+    ed25519_verify.h
+    ed25519_verify.cpp
     histogram_sampling.h
     comparison_pixel_probe.h
     comparison_pixel_probe.cpp

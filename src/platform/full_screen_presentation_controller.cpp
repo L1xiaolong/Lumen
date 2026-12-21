@@ -1,11 +1,11 @@
 #include "platform/full_screen_presentation_controller.h"
 
+#include <QGuiApplication>
 #include <QScreen>
 #include <QWindow>
 
 #ifdef Q_OS_MACOS
 #include <AppKit/AppKit.h>
-#include <QGuiApplication>
 #endif
 
 namespace mvpview {
@@ -21,12 +21,19 @@ FullScreenPresentationController::~FullScreenPresentationController() { setActiv
 
 void FullScreenPresentationController::prepare(QWindow* window) {
     window_ = window;
-    const QRect bounds = window->screen()->geometry();
-    window->setGeometry(bounds);
-    // Cocoa can constrain the initial native window rectangle when Qt creates the surface.
-    // Reapply the exact screen bounds through Qt before showing the window.
-    window->create();
-    window->setGeometry(bounds);
+    if (!window) return;
+    QScreen* screen = window->screen();
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (screen) {
+        const QRect bounds = screen->geometry();
+        window->setGeometry(bounds);
+        // Cocoa can constrain the initial native window rectangle when Qt creates the surface.
+        // Reapply the exact screen bounds through Qt before showing the window.
+        window->create();
+        window->setGeometry(bounds);
+    } else {
+        window->create();
+    }
     emit windowPrepared(window);
 }
 
@@ -57,8 +64,12 @@ void FullScreenPresentationController::setActive(bool active) {
     // window stays in ordinary composited presentation. The screen clips the extra
     // pixels away, so the visible result is identical.
     if (active && !window_.isNull()) {
-        const QRect bounds = window_->screen()->geometry();
-        window_->setGeometry(bounds.adjusted(-1, -1, 1, 1));
+        QScreen* screen = window_->screen();
+        if (!screen) screen = QGuiApplication::primaryScreen();
+        if (screen) {
+            const QRect bounds = screen->geometry();
+            window_->setGeometry(bounds.adjusted(-1, -1, 1, 1));
+        }
     }
 #else
     Q_UNUSED(active);

@@ -94,6 +94,7 @@ ImageLoader::ImageLoader(std::shared_ptr<const IImageDecoder> decoder, QObject* 
     : QObject(parent), decoder_(std::move(decoder)),
       diskCache_(diskCache ? std::move(diskCache) : std::make_shared<ThumbnailDiskCache>()) {
     Q_ASSERT(decoder_);
+    RawPresetStore::preload();
     const auto cacheObserver = [ledger = cacheAccounting_](const ImageFramePtr& frame, bool added) {
         PixelStorageFootprint footprint; frame->appendPixelStorage(footprint);
         ledger->adjust(footprint, added);

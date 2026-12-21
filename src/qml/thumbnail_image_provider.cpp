@@ -68,8 +68,12 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
         // Qt creates responses on its image-reader thread, but the loader and
         // callbacks run on the GUI thread. Keep deletion on that same thread:
         // QPointer alone cannot protect a GUI callback from concurrent deletion.
-        moveToThread(loader->thread());
-        QMetaObject::invokeMethod(this, [this] { start(); }, Qt::QueuedConnection);
+        if (loader) {
+            moveToThread(loader->thread());
+            QMetaObject::invokeMethod(this, [this] { start(); }, Qt::QueuedConnection);
+        } else {
+            QMetaObject::invokeMethod(this, [this] { finish(); }, Qt::QueuedConnection);
+        }
     }
 
     QQuickTextureFactory* textureFactory() const override {

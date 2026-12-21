@@ -552,6 +552,7 @@ class Renderer final : public QQuickRhiItemRenderer {
 
     void updateDetailTextures(QRhiCommandBuffer* commandBuffer) {
         QRhiResourceUpdateBatch* updates = nullptr;
+        std::vector<QImage> pinnedImages;
         bool rebind = false;
         for (int index = 0; index < kMaximumImages; ++index) {
             auto& slot = slots_[size_t(index)];
@@ -576,6 +577,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             const bool replace = !slot.detail || slot.detail->format() != upload.format ||
                 slot.detail->pixelSize() != image.size();
             if (ensureTexture(slot.detail, upload.format, image.size())) {
+                // Keep float QImage buffers alive across non-owning fromRawData() uploads until
+                // resourceUpdate() consumes the batch below.
+                pinnedImages.push_back(image);
                 if (!updates) updates = rhi_->nextResourceUpdateBatch();
                 updates->uploadTexture(slot.detail.get(), QRhiTextureUploadDescription(
                     QRhiTextureUploadEntry(0, 0, upload.description)));
@@ -652,6 +656,7 @@ class Renderer final : public QQuickRhiItemRenderer {
 
     void rebuildResources(QRhiCommandBuffer* commandBuffer) {
         auto* updates = rhi_->nextResourceUpdateBatch();
+        std::vector<QImage> pinnedImages;
         const bool compositeRequested = presentationMode_ != 0 && frames_.size() == 2;
         for (int index = 0; index < preparedSlotCount_; ++index) {
             if (!slotDirty_[static_cast<std::size_t>(index)]) continue;
@@ -693,6 +698,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                     return;
                 }
             }
+            // Pin the owning QImage until commandBuffer->resourceUpdate(updates) completes so
+            // non-owning float uploads never dangle after the loop iteration ends.
+            pinnedImages.push_back(encoded);
             updates->uploadTexture(
                 slot.encoded.get(),
                 QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload.description)));

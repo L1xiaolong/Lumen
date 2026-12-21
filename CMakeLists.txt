@@ -10,6 +10,8 @@ set(MVPVIEW_GITHUB_REPOSITORY "L1xiaolong/Lumen" CACHE STRING
     "GitHub owner/repository used for project links and fork updates")
 set(MVPVIEW_UPDATE_MIRROR_HOST "" CACHE STRING
     "Optional HTTPS host serving /latest/release.json and mirrored installers")
+set(MVPVIEW_UPDATE_PUBLIC_KEY "" CACHE STRING
+    "Base64-encoded 32-byte Ed25519 public key used to verify in-app update installers")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

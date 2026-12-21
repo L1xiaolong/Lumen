@@ -9,6 +9,7 @@
 #include "qml/raster_viewport.h"
 
 #include <QModelIndex>
+#include <QMutex>
 #include <QObject>
 #include <QStringList>
 #include <QUrl>
@@ -351,8 +352,16 @@ class BrowseController final : public QObject {
                            bool restoringOriginal = false);
     void refreshTransformedPaths(const QStringList& paths);
 
+    struct DispatchGuard {
+        QMutex mutex;
+        BrowseController* target = nullptr;
+    };
+
     ImageLoader* loader_ = nullptr;
+    std::shared_ptr<DispatchGuard> dispatchGuard_;
     QThreadPool transformPool_;
+    QThreadPool networkPool_;
+    QThreadPool transferPool_;
     bool transformBusy_ = false;
     DirectoryScanner* scanner_ = nullptr;
     ThumbnailModel* thumbnailModel_ = nullptr;

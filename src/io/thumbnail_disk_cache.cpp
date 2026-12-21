@@ -93,7 +93,7 @@ bool ThumbnailDiskCache::store(const QString& key, const QImage& image,
     // Cooperating processes hold this lock through validation, repair and publication.
     // Never delete a partial file while another writer is still filling it.
     QLockFile entryLock(pathForKey(key) + QStringLiteral(".lock"));
-    entryLock.setStaleLockTime(0); // A slow but live writer must never lose its lock.
+    entryLock.setStaleLockTime(30'000); // Recover cleanly after a crashed writer.
     if (!entryLock.tryLock(0)) return false;
     if (!readCacheImage(path, format).isNull()) return true;
     if (QFile::exists(path) && !QFile::remove(path)) return false;
@@ -149,6 +149,16 @@ void ThumbnailDiskCache::trimIfNeeded() const {
     constexpr qint64 maximumBytes = 512LL * 1024 * 1024;
     const QMutexLocker lock(&trimMutex_);
     QDir directory(rootDirectory_);
+    // Reclaim orphaned .lock files left behind by crashed writers.
+    const QDateTime staleLockCutoff = QDateTime::currentDateTimeUtc().addSecs(-60);
+    const QFileInfoList lockFiles = directory.entryInfoList(
+        {QStringLiteral("*.lock")}, QDir::Files, QDir::Time | QDir::Reversed);
+    for (const QFileInfo& lockInfo : lockFiles) {
+        if (lockInfo.lastModified().toUTC() >= staleLockCutoff) continue;
+        QLockFile orphanLock(lockInfo.absoluteFilePath());
+        orphanLock.setStaleLockTime(30'000);
+        if (orphanLock.tryLock(0)) orphanLock.unlock();
+    }
     QFileInfoList files = directory.entryInfoList(
         {QStringLiteral("*.png"), QStringLiteral("*.jpg")}, QDir::Files | QDir::Readable,
         QDir::Time | QDir::Reversed);
@@ -158,6 +168,11 @@ void ThumbnailDiskCache::trimIfNeeded() const {
     const qint64 targetBytes = maximumBytes * 9 / 10;
     for (const QFileInfo& file : std::as_const(files)) {
         if (totalBytes <= targetBytes) break;
+        const QString entryLockPath =
+            file.absolutePath() + QLatin1Char('/') + file.completeBaseName() + QStringLiteral(".lock");
+        QLockFile entryLock(entryLockPath);
+        entryLock.setStaleLockTime(30'000);
+        if (!entryLock.tryLock(0)) continue;
         const qint64 size = file.size();
         if (QFile::remove(file.absoluteFilePath())) totalBytes -= size;
     }

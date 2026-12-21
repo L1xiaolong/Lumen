@@ -5,6 +5,7 @@
 #include "core/yuv_plane_view.h"
 #include <QColorSpace>
 #include <QColorTransform>
+#include <QCoreApplication>
 #include <QScopeGuard>
 #include <QSemaphore>
 #include <QThread>
@@ -14,6 +15,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <optional>
 
 namespace mvpview {
@@ -97,6 +100,8 @@ struct DisplayAccumulator {
 
 // Shared across analyses: comparing several images cannot create a pool per image.
 // tryStart never queues work, so analysis cannot block behind another analysis's helpers.
+// Owned by an application-scoped lifetime (cleaned up on aboutToQuit / qAddPostRoutine)
+// so QThreadPool is never destroyed at process exit after QCoreApplication.
 class HistogramPool : public QThreadPool {
   public:
     HistogramPool() {
@@ -105,6 +110,49 @@ class HistogramPool : public QThreadPool {
         setThreadPriority(QThread::LowPriority);
     }
 };
+
+struct HistogramPoolHolder {
+    std::mutex mutex;
+    std::shared_ptr<HistogramPool> pool;
+    QCoreApplication* owner = nullptr;
+    bool shuttingDown = false;
+};
+
+HistogramPoolHolder& histogramPoolHolder() {
+    static HistogramPoolHolder holder;
+    return holder;
+}
+
+void shutdownHistogramPool() {
+    std::shared_ptr<HistogramPool> pool;
+    {
+        auto& holder = histogramPoolHolder();
+        std::lock_guard lock(holder.mutex);
+        holder.shuttingDown = true;
+        pool = std::move(holder.pool);
+    }
+    if (pool) {
+        pool->clear();
+        pool->waitForDone();
+    }
+}
+
+std::shared_ptr<HistogramPool> acquireHistogramPool() {
+    auto* app = QCoreApplication::instance();
+    if (!app) return {};
+    auto& holder = histogramPoolHolder();
+    std::lock_guard lock(holder.mutex);
+    if (holder.owner != app) {
+        holder.owner = app;
+        holder.shuttingDown = false;
+        holder.pool.reset();
+        QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { shutdownHistogramPool(); });
+        qAddPostRoutine(shutdownHistogramPool);
+    }
+    if (holder.shuttingDown) return {};
+    if (!holder.pool) holder.pool = std::make_shared<HistogramPool>();
+    return holder.pool;
+}
 
 template <typename PixelReader>
 bool accumulateRawHistogram(DisplayAccumulator& total, const QRect& region,
@@ -142,10 +190,13 @@ bool accumulateRawHistogram(DisplayAccumulator& total, const QRect& region,
         stopped.store(true, std::memory_order_relaxed);
         finished.acquire(running);
     });
+    std::shared_ptr<HistogramPool> pool;
     if (qint64(columns) * rows >= 1'000'000 && QThread::idealThreadCount() >= 4) {
-        static HistogramPool pool;
+        pool = acquireHistogramPool();
+    }
+    if (pool) {
         for (auto& helper : helpers) {
-            if (!pool.tryStart([&, target = &helper] {
+            if (!pool->tryStart([&, target = &helper] {
                     process(*target, false);
                     finished.release();
                 })) break;

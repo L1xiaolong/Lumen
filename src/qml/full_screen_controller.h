@@ -6,10 +6,11 @@
 
 #include <QCache>
 #include <QHash>
-
+#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 
@@ -49,6 +50,7 @@ class FullScreenController final : public QObject {
 
   public:
     explicit FullScreenController(ImageLoader* loader, QObject* parent = nullptr);
+    ~FullScreenController() override;
 
     [[nodiscard]] QStringList paths() const { return paths_; }
     [[nodiscard]] int currentIndex() const { return currentIndex_; }
@@ -120,7 +122,14 @@ class FullScreenController final : public QObject {
     void requestFullFrame(const QString& path, quint64 generation);
     void refreshCanvas(bool resetView);
 
+    struct DispatchGuard {
+        QMutex mutex;
+        FullScreenController* target = nullptr;
+    };
+
     ImageLoader* loader_ = nullptr;
+    std::shared_ptr<DispatchGuard> dispatchGuard_;
+    QThreadPool backgroundPool_;
     QPointer<QmlImageCanvas> canvas_;
     QPointer<PanoramaCanvas> panorama_;
     QCache<QString, PanoramaInfo> panoramaProbes_{96};

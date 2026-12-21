@@ -42,7 +42,7 @@ qt_add_executable(LumenQml
 if(WIN32)
     target_sources(LumenQml PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h
         windows_startup_preview.cpp windows_startup_preview.h)
-    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32 shell32 gdi32 dwmapi)
+    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32 shell32 gdi32 dwmapi wintrust crypt32)
     # Keep the MinGW COFF symbol table out of the file launched by Explorer.
     # Preserve the matching symbols next to the development binary for GDB.
     string(TOLOWER "${CMAKE_BUILD_TYPE}" lumen_build_type)
@@ -240,6 +240,7 @@ target_compile_definitions(LumenQml PRIVATE
     MVPVIEW_PROJECT_VERSION="${PROJECT_VERSION}"
     MVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY}"
     MVPVIEW_UPDATE_MIRROR_HOST="${MVPVIEW_UPDATE_MIRROR_HOST}"
+    MVPVIEW_UPDATE_PUBLIC_KEY="${MVPVIEW_UPDATE_PUBLIC_KEY}"
 )
 target_link_libraries(LumenQml PRIVATE
     mvpview_browser_backend

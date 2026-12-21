@@ -12,6 +12,7 @@
 #include <QLockFile>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QSysInfo>
 #include <QThread>
 #include <QTimeZone>
@@ -96,27 +97,37 @@ bool hasDump(const QString& dir) {
     for (const auto& path : regularFiles(dir)) if (validDump(path)) return true;
     return false;
 }
-QJsonObject dumpSummary(const QString& dir) {
-    for (const auto& path : regularFiles(dir)) {
+QJsonObject dumpSummaryFromFiles(const QStringList& paths, QSet<QString>* validDumpPaths = nullptr) {
+    QJsonObject firstSummary;
+    for (const auto& path : paths) {
         if (!validDump(path)) continue;
+        if (validDumpPaths) validDumpPaths->insert(path);
+        if (!firstSummary.isEmpty()) continue;
         QFile file(path); if (!file.open(QIODevice::ReadOnly)) continue;
         const auto header = file.read(32);
         if (header.size() != 32) continue;
         QJsonObject result{{"captured", QDateTime::fromSecsSinceEpoch(qFromLittleEndian<quint32>(header.constData() + 20), QTimeZone::UTC).toString(Qt::ISODateWithMs)}};
         const quint32 count = qFromLittleEndian<quint32>(header.constData() + 8);
         const quint32 directory = qFromLittleEndian<quint32>(header.constData() + 12);
+        bool ok = true;
         for (quint32 i = 0; i < count; ++i) {
-            file.seek(directory + i * 12); const auto entry = file.read(12);
-            if (entry.size() != 12) return {};
+            if (!file.seek(qint64(directory) + qint64(i) * 12)) { ok = false; break; }
+            const auto entry = file.read(12);
+            if (entry.size() != 12) { ok = false; break; }
             if (qFromLittleEndian<quint32>(entry.constData()) != 6) continue;
-            file.seek(qFromLittleEndian<quint32>(entry.constData() + 8)); const auto exception = file.read(32);
-            if (exception.size() != 32) return {};
+            if (!file.seek(qFromLittleEndian<quint32>(entry.constData() + 8))) { ok = false; break; }
+            const auto exception = file.read(32);
+            if (exception.size() != 32) { ok = false; break; }
             result.insert(QStringLiteral("thread"), qint64(qFromLittleEndian<quint32>(exception.constData())));
             result.insert(QStringLiteral("exceptionCode"), QString::number(qFromLittleEndian<quint32>(exception.constData() + 8), 16));
         }
-        return result;
+        if (ok) firstSummary = std::move(result);
+        if (!validDumpPaths && !firstSummary.isEmpty()) break;
     }
-    return {};
+    return firstSummary;
+}
+QJsonObject dumpSummary(const QString& dir) {
+    return dumpSummaryFromFiles(regularFiles(dir));
 }
 qint64 sizeOf(const QString& dir) {
     qint64 total = 0;
@@ -140,8 +151,11 @@ void messageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString
     }
     {
         std::shared_lock lock(globalMutex);
-        if (current) current->record(level, ctx.category ? ctx.category : "qt", QStringLiteral("qt.message"),
-                                     {{QStringLiteral("message"), redact(message)}}, level >= Level::Warning);
+        if (current) {
+            current->record(level, ctx.category ? ctx.category : "qt", QStringLiteral("qt.message"),
+                            {{QStringLiteral("message"), redact(message)}}, level >= Level::Warning);
+            if (type == QtFatalMsg) current->flush(2000);
+        }
     }
     // Preserve debugger/console output; the previous handler is never invoked under our locks.
     if (oldHandler) oldHandler(type, ctx, message);
@@ -168,15 +182,19 @@ QString redact(QString text) {
     static const QRegularExpression email(QStringLiteral(R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)"));
     static const QRegularExpression bearer(QStringLiteral(R"((?i)\bbearer\s+[A-Za-z0-9._~+/=-]+)"));
     static const QRegularExpression secret(QStringLiteral(R"((?i)\b(token|authorization|password|passwd|secret|api[_-]?key|access[_-]?key|cookie)\s*[:=]\s*\S+)"));
-    static const QRegularExpression win(QStringLiteral(R"((?:[a-zA-Z]:[\\/]|\\\\)[^\r\n"'<>]+)"));
+    static const QRegularExpression quotedWinPath(QStringLiteral(R"((?<=["'])(?:[a-zA-Z]:[\\/]|\\\\)[^"'<>\r\n]+(?=["']))"));
     static const QRegularExpression quotedUnixPath(QStringLiteral(R"((?<=["'])/(?:[^"'<>\r\n]+)(?=["']))"));
-    static const QRegularExpression unixPath(QStringLiteral(R"((?<!\w)/(?:[^\s"'<>]+))"));
+    static const QRegularExpression winPath(QStringLiteral(
+        R"((?:[a-zA-Z]:[\\/]|\\\\)(?:(?:[^\s"'<>:;/\\]++(?:[ \t]+(?![/\\])[^\s"'<>:;/\\]++)*+)[/\\])*+(?:(?:[^\s"'<>:;/\\]+(?:[ \t]+(?![/\\])[^\s"'<>:;/\\]+){0,6}?)\.[A-Za-z0-9]{1,8}(?=$|[\s:,;)\]])|[^\s"'<>:;,()\[\]/\\]++))"));
+    static const QRegularExpression unixPath(QStringLiteral(
+        R"((?<!\w)/(?:(?:[^\s"'<>:;/\\]++(?:[ \t]+(?![/\\])[^\s"'<>:;/\\]++)*+)/)*+(?:(?:[^\s"'<>:;/\\]+(?:[ \t]+(?![/\\])[^\s"'<>:;/\\]+){0,6}?)\.[A-Za-z0-9]{1,8}(?=$|[\s:,;)\]])|[^\s"'<>:;,()\[\]/\\]++))"));
     text.replace(url, QStringLiteral("<url>"));
     text.replace(email, QStringLiteral("<email>"));
     text.replace(bearer, QStringLiteral("<secret>"));
     text.replace(secret, QStringLiteral("<secret>"));
-    text.replace(win, QStringLiteral("<path>"));
+    text.replace(quotedWinPath, QStringLiteral("<path>"));
     text.replace(quotedUnixPath, QStringLiteral("<path>"));
+    text.replace(winPath, QStringLiteral("<path>"));
     text.replace(unixPath, QStringLiteral("<path>"));
     return text.left(4096);
 }
@@ -324,12 +342,16 @@ void Service::configure(bool enabled, Level level) {
     auto& d = *impl_;
     // Even a session started with both switches off can enable ordinary logging at runtime.
     if (enabled && !d.sessionLock) {
-        QDir().mkpath(d.dir);
+        if (!QDir().mkpath(d.dir)) d.fail(QStringLiteral("Cannot create diagnostics directory"));
+        QFile::setPermissions(d.options.root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QFile::setPermissions(d.dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         d.sessionLock = std::make_unique<QLockFile>(d.dir + QStringLiteral("/active.lock"));
         d.sessionLock->setStaleLockTime(0);
         if (!d.sessionLock->tryLock()) d.fail(QStringLiteral("Cannot lock diagnostics session"));
-        save(d.dir + QStringLiteral("/session.json"), json({{"session", d.id}, {"started", now()},
+        const QString sessionPath = d.dir + QStringLiteral("/session.json");
+        save(sessionPath, json({{"session", d.id}, {"started", now()},
              {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID}}));
+        QFile::setPermissions(sessionPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     }
     d.level.store(level); d.enabled.store(enabled);
 }
@@ -525,10 +547,11 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
             }
         }
         const auto cutoff = days > 0 ? QDateTime::currentDateTimeUtc().addDays(-days) : QDateTime{};
-        const auto captured = dumpSummary(info.absoluteFilePath());
+        auto paths = regularFiles(info.absoluteFilePath());
+        QSet<QString> validDumpPaths;
+        const auto captured = dumpSummaryFromFiles(paths, &validDumpPaths);
         const auto capturedAt = QDateTime::fromString(captured.value(QStringLiteral("captured")).toString(), Qt::ISODateWithMs);
         const bool dumpInRange = !cutoff.isValid() || (capturedAt.isValid() && capturedAt >= cutoff);
-        auto paths = regularFiles(info.absoluteFilePath());
         QDateTime latest;
         for (const auto& path : paths) {
             const auto file = QFileInfo(path);
@@ -540,14 +563,24 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
         int partialRecords = 0;
         const QString dest = destination + QLatin1Char('/') + info.fileName();
         if (!QDir().mkpath(dest)) return QStringLiteral("Cannot create export snapshot");
+        const QDir sessionDir(info.absoluteFilePath());
         for (const auto& path : paths) {
             if (cancelled()) return QStringLiteral("Export cancelled");
             const QString name = QFileInfo(path).fileName();
-            const bool dump = validDump(path);
+            const bool dump = validDumpPaths.contains(path);
             if (name == QStringLiteral("breadcrumbs.bin")) {
-                std::lock_guard crumbLock(d.crumbMutex);
-                QFile file(path); if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("Cannot read breadcrumbs");
-                const QByteArray bytes = file.readAll();
+                QByteArray bytes;
+                if (currentSession && d.mapped) {
+                    // Snapshot the live memory-mapped ring quickly, then release crumbMutex
+                    // before JSON parsing, sorting, or disk I/O so logging never stalls.
+                    bytes.resize(slotSize * slotCount);
+                    std::lock_guard crumbLock(d.crumbMutex);
+                    std::memcpy(bytes.data(), d.mapped, static_cast<size_t>(bytes.size()));
+                } else {
+                    QFile file(path);
+                    if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("Cannot read breadcrumbs");
+                    bytes = file.readAll();
+                }
                 QList<QJsonObject> records;
                 for (int i = 0; i + slotSize <= bytes.size(); i += slotSize) {
                     QByteArray slot = bytes.mid(i, slotSize); const auto nul = slot.indexOf('\0'); if (nul >= 0) slot.truncate(nul);
@@ -574,17 +607,19 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
                 output.close();
                 if (output.error() != QFileDevice::NoError) return QStringLiteral("Cannot complete log snapshot");
             } else if (name == QStringLiteral("session.json") || name == QStringLiteral("closed.json") || (includeDumps && dump && dumpInRange)) {
-                if (!QFile::copy(path, dest + QLatin1Char('/') + name)) return QStringLiteral("Cannot copy diagnostic snapshot");
+                const QString relative = sessionDir.relativeFilePath(path);
+                const QString targetPath = dest + QLatin1Char('/') + relative;
+                if (!QDir().mkpath(QFileInfo(targetPath).absolutePath()) ||
+                    !QFile::copy(path, targetPath)) return QStringLiteral("Cannot copy diagnostic snapshot");
             }
         }
-        const bool crashDumpAvailable = hasDump(info.absoluteFilePath());
-        const auto crashSummary = dumpSummary(info.absoluteFilePath());
+        const bool crashDumpAvailable = !validDumpPaths.isEmpty();
         const auto metadata = readObject(info.absoluteFilePath() + QStringLiteral("/session.json"));
         const bool cleanExit = QFileInfo::exists(info.absoluteFilePath() + QStringLiteral("/closed.json"));
         const QByteArray summaryBytes = json({{"session", info.fileName()},
                   {"version", metadata.value(QStringLiteral("version"))},
                   {"build", metadata.value(QStringLiteral("build"))},
-                  {"crashDumpAvailable", crashDumpAvailable}, {"crash", crashSummary}, {"dumpIncluded", includeDumps && dumpInRange && !captured.isEmpty()}, {"partialLogRecordsSkipped", partialRecords},
+                  {"crashDumpAvailable", crashDumpAvailable}, {"crash", captured}, {"dumpIncluded", includeDumps && dumpInRange && !captured.isEmpty()}, {"partialLogRecordsSkipped", partialRecords},
                   {"active", currentSession && !cleanExit}, {"cleanExit", cleanExit}});
         // The snapshot is private until export finishes, so these files need no
         // atomic rename or temporary sibling for every retained session.
