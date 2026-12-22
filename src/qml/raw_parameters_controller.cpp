@@ -63,6 +63,21 @@ RawParametersController::RawParametersController(ImageLoader* loader, QObject* p
     changeTimer_->setSingleShot(true);
     changeTimer_->setInterval(150);
     connect(changeTimer_, &QTimer::timeout, this, &RawParametersController::applyEditedParameters);
+    connect(loader_, &ImageLoader::rawPresetsChanged, this, [this] {
+        refreshPresets();
+        if (!selectedPreset_.isEmpty() && !presetNames_.contains(selectedPreset_))
+            selectedPreset_.clear();
+        if (!updatingSelf_ && !path_.isEmpty() &&
+            RawPresetStore::isHeaderlessImage(path_) && !loader_->rawParameters(path_)) {
+            loadPath(path_);
+            return;
+        }
+        emit stateChanged();
+    });
+    connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& changedPath) {
+        if (updatingSelf_ || path_.isEmpty() || changedPath != path_) return;
+        loadPath(path_);
+    });
     refreshPresets();
 }
 
@@ -143,7 +158,9 @@ void RawParametersController::setValue(const QString& key, const QVariant& value
 void RawParametersController::resetRockchipProcessing() {
     if (!rockchipRaw()) return;
     changeTimer_->stop();
+    updatingSelf_ = true;
     loader_->setRawParameters(path_, std::nullopt);
+    updatingSelf_ = false;
     loadPath(path_);
 }
 
@@ -178,7 +195,9 @@ QString RawParametersController::savePreset(const QString& requestedName,
     if (name.isEmpty()) return tr("Enter a preset name.");
     if (!RawPresetStore::saveNamedPreset(name, parameters()))
         return tr("The parameters are incomplete or invalid. Check them and try again.");
+    updatingSelf_ = true;
     loader_->invalidateRawPresets();
+    updatingSelf_ = false;
     refreshPresets();
     selectedPreset_ = name;
     emit stateChanged();
@@ -195,7 +214,9 @@ QString RawParametersController::deleteSelectedPreset() {
     const QString name = selectedPreset_;
     if (!RawPresetStore::removeNamedPreset(name))
         return tr("Unable to delete preset: %1. Try again.").arg(name);
+    updatingSelf_ = true;
     loader_->invalidateRawPresets();
+    updatingSelf_ = false;
     selectedPreset_.clear();
     refreshPresets();
     emit stateChanged();
@@ -216,11 +237,13 @@ QString RawParametersController::applyToFolder() {
     const QFileInfoList candidates = source.dir().entryInfoList(
         QDir::Files | QDir::Readable | QDir::NoDotAndDotDot, QDir::Name);
     int appliedCount = 0;
+    updatingSelf_ = true;
     for (const QFileInfo& candidate : candidates) {
         if (candidate.suffix().compare(source.suffix(), Qt::CaseInsensitive) != 0) continue;
         loader_->setRawParameters(candidate.absoluteFilePath(), value);
         ++appliedCount;
     }
+    updatingSelf_ = false;
     emit parametersApplied(path_);
     emit notificationRequested(
         tr("Parameters applied to %1 %2 file(s) in this folder")
@@ -297,7 +320,9 @@ void RawParametersController::applyEditedParameters() {
             tr("RAW/YUV parameters do not describe one complete frame"), true);
         return;
     }
+    updatingSelf_ = true;
     loader_->setRawParameters(path_, value);
+    updatingSelf_ = false;
     baseParameters_ = value;
     emit parametersApplied(path_);
 }

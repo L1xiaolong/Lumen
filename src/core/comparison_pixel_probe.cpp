@@ -1,4 +1,5 @@
 #include "core/comparison_pixel_probe.h"
+#include "core/bayer_image_renderer.h"
 #include "core/color_conversion.h"
 
 #include <QtCore/qfloat16.h>
@@ -166,87 +167,12 @@ QColor yuvDisplayColor(const RawImageParameters& parameters, const RawPlaneAcces
     return QColor::fromRgb(toByte(rgb[0]), toByte(rgb[1]), toByte(rgb[2]));
 }
 
-// Demosaiced RAW values before display encoding: black level removal, white balance, and the
-// colour correction matrix, kept in normalized units so callers can report them in RAW units.
-std::array<double, 3> bayerLinearRgb(const RawImageParameters& parameters,
-                                     const RawPlaneAccessor& accessor,
-                                     const BayerPlaneSample& center) {
-    const int white = parameters.whiteLevel > parameters.blackLevel
-                          ? parameters.whiteLevel
-                          : parameters.maximumSampleValue();
-    const auto normalized = [&parameters, &accessor, white](const QPoint& pixel) {
-        const auto sample = accessor.bayerAtSourcePixel(pixel);
-        if (!sample || white <= parameters.blackLevel)
-            return 0.0;
-        return std::clamp((sample->value - parameters.blackLevel) /
-                              static_cast<double>(white - parameters.blackLevel),
-                          0.0, 1.0);
-    };
-    std::array<double, 3> sums{};
-    std::array<int, 3> counts{};
-    const int radius = bayerSampleBlockSize(parameters.bayerSampling);
-    for (int dy = -radius; dy <= radius; ++dy) {
-        for (int dx = -radius; dx <= radius; ++dx) {
-            const QPoint samplePixel(
-                std::clamp(center.sourcePixel.x() + dx, 0, parameters.size.width() - 1),
-                std::clamp(center.sourcePixel.y() + dy, 0, parameters.size.height() - 1));
-            const auto channel =
-                RawPlaneAccessor::channelAtSourcePixel(parameters.bayerPattern, samplePixel,
-                                                       parameters.bayerSampling);
-            const int channelIndex = channel == BayerSampleChannel::Red
-                                         ? 0
-                                     : channel == BayerSampleChannel::Blue ? 2
-                                                                          : 1;
-            sums[static_cast<std::size_t>(channelIndex)] += normalized(samplePixel);
-            ++counts[static_cast<std::size_t>(channelIndex)];
-        }
-    }
-    std::array<double, 3> balanced{};
-    for (std::size_t channel = 0; channel < balanced.size(); ++channel) {
-        balanced[channel] = counts[channel] > 0
-                                ? sums[channel] / counts[channel] *
-                                      parameters.whiteBalanceGains[channel]
-                                : 0.0;
-    }
-    std::array<double, 3> corrected{};
-    for (std::size_t output = 0; output < corrected.size(); ++output) {
-        double correctedValue = 0.0;
-        for (std::size_t input = 0; input < balanced.size(); ++input) {
-            correctedValue +=
-                parameters.colorCorrectionMatrix[output * 3 + input] * balanced[input];
-        }
-        corrected[output] = std::clamp(correctedValue, 0.0, 1.0);
-    }
-    return corrected;
-}
-
-QColor bayerDisplayColor(const RawImageParameters& parameters,
-                         const RawPlaneAccessor& accessor,
-                         const BayerPlaneSample& center) {
-    if (!parameters.demosaic) {
-        const auto sample = accessor.bayerAtSourcePixel(center.sourcePixel);
-        const double normalized =
-            sample && parameters.maximumSampleValue() > 0
-                ? sample->value / static_cast<double>(parameters.maximumSampleValue())
-                : 0.0;
-        const int encoded = toByte(normalized);
-        if (!parameters.colorRendering) return QColor::fromRgb(encoded, encoded, encoded);
-        switch (sample ? sample->channel : center.channel) {
-        case BayerSampleChannel::Red:
-            return QColor::fromRgb(encoded, 0, 0);
-        case BayerSampleChannel::GreenRedRow:
-        case BayerSampleChannel::GreenBlueRow:
-            return QColor::fromRgb(0, encoded, 0);
-        case BayerSampleChannel::Blue:
-            return QColor::fromRgb(0, 0, encoded);
-        }
-        return {};
-    }
-    const auto corrected = bayerLinearRgb(parameters, accessor, center);
-    const auto encoded = [&parameters](double value) {
-        return toByte(std::pow(value, 1.0 / parameters.displayGamma));
-    };
-    return QColor::fromRgb(encoded(corrected[0]), encoded(corrected[1]), encoded(corrected[2]));
+// Shared with the Bayer CPU renderer and histogram analyzer so highlight limiting
+// and display colour space conversion stay aligned across display, probe, and readouts.
+BayerEvaluatedPixel evaluatedBayerPixel(const RawImageParameters& parameters,
+                                        const RawPlaneAccessor& accessor,
+                                        const BayerPlaneSample& center) {
+    return evaluateBayerPixel(accessor, parameters, center.sourcePixel);
 }
 
 } // namespace
@@ -400,11 +326,13 @@ ComparisonPixelSample ComparisonPixelProbe::sampleAtDisplayPixel(const ImageFram
             if (result.bayer) {
                 result.sourcePixel = result.bayer->sourcePixel;
                 if (!renderedBitmap) {
-                    result.displayColor = bayerDisplayColor(*frame.rawParameters, rawAccessor, *result.bayer);
+                    const auto evaluated = evaluatedBayerPixel(*frame.rawParameters, rawAccessor, *result.bayer);
+                    result.displayColor = QColor::fromRgb(evaluated.displayBytes[0],
+                                                          evaluated.displayBytes[1],
+                                                          evaluated.displayBytes[2]);
                     if (frame.rawParameters->demosaic) {
                         result.sourceRgbText = sourceRgbValueText(
-                            bayerLinearRgb(*frame.rawParameters, rawAccessor, *result.bayer),
-                            sourceSampleMaximum(*frame.rawParameters));
+                            evaluated.linearSrgb, sourceSampleMaximum(*frame.rawParameters));
                     }
                 }
             }

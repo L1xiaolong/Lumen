@@ -97,9 +97,16 @@ inline bool possibleHeader(const uchar* p, int shift) {
         return false;
     int sum = 0;
     const int codes = 4 + ((header >> 13) & 15);
-    quint64 lengths = qFromLittleEndian<quint64>(p + 2) >> (shift + 1);
+    // 19 * 3 = 57 bits start at bit (17 + shift) = byte 2, bit (1 + shift).
+    // When shift == 7 (bitOffset == 8), bit 56 lives in p[10] bit 0; stitch it in
+    // so valid dynamic Huffman headers with HCLEN == 15 are never truncated.
+    const int bitOffset = shift + 1;
+    quint64 lengths = qFromLittleEndian<quint64>(p + 2) >> bitOffset;
+    if (bitOffset > 7) {
+        lengths |= static_cast<quint64>(p[10]) << (64 - bitOffset);
+    }
     for (int i = 0; i < codes; ++i, lengths >>= 3) {
-        if (const int bits = lengths & 7) sum += 128 >> bits;
+        if (const int bits = static_cast<int>(lengths & 7)) sum += 128 >> bits;
         if (sum > 128) return false;
     }
     return sum == 128;

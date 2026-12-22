@@ -61,6 +61,7 @@ class CompareController final : public QObject {
     Q_INVOKABLE void closeSession();
     Q_INVOKABLE void reload();
     void reloadImage(const QString& path);
+    void applyFileMove(const QString& source, const QString& destination);
     void applyFileUndo(const QString& previousPath, const QString& restoredPath);
     Q_INVOKABLE void setPresentationMode(int mode);
     Q_INVOKABLE void setSplitAmount(qreal amount);
@@ -117,7 +118,9 @@ class CompareController final : public QObject {
     QVector<ImageFramePtr> frames_;
     QStringList errors_;
     QVector<quint64> generations_;
+    quint64 nextGeneration_ = 0;
     QPointer<QmlImageCanvas> canvas_;
+    QMetaObject::Connection canvasProbeConnection_;
     std::array<RasterPixelProbe, 4> pixelProbes_;
     int pixelSourceSlot_ = -1;
     QPoint pixelSourcePoint_;
@@ -133,6 +136,7 @@ class CompareController final : public QObject {
     int revision_ = 0;
     int histogramRevision_ = 0;
     QVector<quint64> histogramGenerations_;
+    quint64 nextHistogramGeneration_ = 0;
     QVector<bool> histogramRequested_;
     QVector<QVariantMap> displayHistograms_;
     QVector<LoadHandle> histogramHandles_;

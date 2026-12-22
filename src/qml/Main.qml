@@ -76,7 +76,7 @@ ApplicationWindow {
     readonly property bool anyModalVisible: modalVisible || pageModalVisible
     property var pendingComparePaths: []
     property int pendingSettingsSection: 0
-    property var settingsReturnFocus: null
+    property Item settingsReturnFocus: null
     function openCompare(paths) {
         pendingComparePaths = paths
         showingCompare = true
@@ -164,6 +164,9 @@ ApplicationWindow {
             window.hide()
         }
         fullScreenPage.forceActiveFocus()
+        if (!fullScreenPage.imageLoading &&
+                (fullScreenPage.imageError.length > 0 || fullScreenController.rawParametersRequired))
+            fullScreenTransitioning = false
     }
 
     function openFullScreen(paths, initialIndex, sourcePane) {
@@ -456,6 +459,10 @@ ApplicationWindow {
                     if (imageError.length > 0)
                         window.fullScreenTransitioning = false
                 }
+                onImageLoadingChanged: {
+                    if (!imageLoading && (imageError.length > 0 || controller.rawParametersRequired))
+                        window.fullScreenTransitioning = false
+                }
             }
         }
     }
@@ -527,8 +534,12 @@ ApplicationWindow {
                 settingsController: appSettings
                 onUpdateDetailsRequested: updateDialog.open()
                 onClosed: {
-                    if (window.settingsReturnFocus)
-                        window.settingsReturnFocus.forceActiveFocus()
+                    const target = window.settingsReturnFocus
+                    window.settingsReturnFocus = null
+                    if (target && target.visible && target.enabled && target.parent)
+                        target.forceActiveFocus()
+                    else if (window.browsePage && window.browsePage.visible)
+                        window.browsePage.forceActiveFocus()
                 }
                 diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
             }

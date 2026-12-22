@@ -71,6 +71,7 @@ class RawParametersController final : public QObject {
     QTimer* changeTimer_ = nullptr;
     QString path_;
     bool layoutAvailable_ = false;
+    bool updatingSelf_ = false;
     RawImageParameters baseParameters_;
     QVariantMap values_;
     QStringList presetNames_;

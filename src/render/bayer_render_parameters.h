@@ -20,7 +20,10 @@ enum class BayerRaw16Storage {
 //   0 = MIPI RAW10 (R8), 1 = MIPI RAW12 (R8),
 //   2 = RAW16 byte pairs (R8), 3 = RAW16 normalized (R16), 4 = RAW16 byte pairs (RG8).
 // whiteBalance.w carries the display mode: -1 = CFA grayscale, 0 = CFA false colour, 1 = demosaic RGB.
-[[nodiscard]] std::array<float, 28>
+// displayGamut maps CCM-corrected linear sRGB into the active display colour space primaries.
+// displayColorParams.x carries the DisplayTransfer enum, .y is 1.0 when targeting a wide-gamut
+// display space (non-sRGB).
+[[nodiscard]] std::array<float, 44>
 makeBayerRenderUniformData(const RawImageParameters& parameters,
                            BayerRaw16Storage raw16Storage = BayerRaw16Storage::BytePairsR8);
 

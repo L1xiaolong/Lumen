@@ -12,6 +12,8 @@ ApplicationWindow {
     required property var viewerClipboard
     readonly property var imageCanvas: canvas.item
     readonly property Item presentationOverlay: Overlay.overlay
+    property var pendingContextMenuPosition: null
+    property bool pendingOpenFilePicker: false
 
     flags: Qt.Window | Qt.FramelessWindowHint
     title: viewerController.fileName || qsTr("Lumen")
@@ -51,10 +53,14 @@ ApplicationWindow {
             onContextMenuRequested: function(position) {
                 if (controls.item)
                     return
+                viewer.pendingContextMenuPosition = position
                 controls.asynchronous = false
                 controls.active = true
-                if (controls.item)
-                    controls.item.showContextMenuAt(position)
+                if (controls.item) {
+                    const pos = viewer.pendingContextMenuPosition
+                    viewer.pendingContextMenuPosition = null
+                    controls.item.showContextMenuAt(pos)
+                }
             }
         }
     }
@@ -70,6 +76,15 @@ ApplicationWindow {
             item.forceActiveFocus()
             if (viewer.viewerController.rawParametersRequired)
                 item.editRawParameters()
+            if (viewer.pendingContextMenuPosition !== null) {
+                const pos = viewer.pendingContextMenuPosition
+                viewer.pendingContextMenuPosition = null
+                item.showContextMenuAt(pos)
+            }
+            if (viewer.pendingOpenFilePicker) {
+                viewer.pendingOpenFilePicker = false
+                item.openFilePickerRequested()
+            }
         }
     }
 
@@ -113,10 +128,13 @@ ApplicationWindow {
         enabled: viewer.visible && !controls.item
         sequences: [StandardKey.Open]
         onActivated: {
+            viewer.pendingOpenFilePicker = true
             controls.asynchronous = false
             controls.active = true
-            if (controls.item)
+            if (controls.item) {
+                viewer.pendingOpenFilePicker = false
                 controls.item.openFilePickerRequested()
+            }
         }
     }
     Shortcut {
@@ -133,6 +151,8 @@ ApplicationWindow {
     onVisibleChanged: {
         if (visible)
             return
+        viewer.pendingContextMenuPosition = null
+        viewer.pendingOpenFilePicker = false
         loadingIndicator.active = false
         if (controls.status === Loader.Loading)
             controls.active = false

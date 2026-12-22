@@ -9,7 +9,13 @@ Rectangle {
     readonly property color plotFillColor: "#40E8ECEF"
     readonly property color plotStrokeColor: "#E6F4F4F6"
     readonly property color gridColor: "#14FFFFFF"
-    property var histogramData: root.controller ? root.controller.histogram(root.slot) : ({})
+    readonly property var histogramData: {
+        const rev = root.controller ? root.controller.histogramRevision : 0
+        const paths = root.controller ? root.controller.paths : []
+        void rev
+        void paths
+        return root.controller ? root.controller.histogram(root.slot) : ({})
+    }
     readonly property bool isLoading: !!root.controller && root.controller.slotLoading(root.slot)
     readonly property bool hasBins: {
         const channels = histogramData && histogramData.channels ? histogramData.channels : []
@@ -25,9 +31,9 @@ Rectangle {
     clip: true
 
     function refreshHistogram() {
-        histogramData = root.controller ? root.controller.histogram(root.slot) : ({})
         graph.requestPaint()
     }
+    onHistogramDataChanged: graph.requestPaint()
 
     function request() {
         if (root.controller)

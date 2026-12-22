@@ -1,5 +1,7 @@
 #include "diagnostics/diagnostics.h"
+#include "qml/app_settings.h"
 #include "qml/browse_controller.h"
+#include "qml/file_catalog_bus.h"
 
 #include "core/comparison_pixel_probe.h"
 #include "core/format_utils.h"
@@ -127,6 +129,15 @@ QString resizeTargetError(const QSize& size, const std::optional<RawImageParamet
         return resizeDimensionsError();
     if (raw && raw->isYuv() && (size.width() % 2 != 0 || size.height() % 2 != 0))
         return QCoreApplication::translate("FileOperations", "YUV 4:2:0 output dimensions must be even.");
+    if (raw && !raw->isYuv()) {
+        const int alignment = bayerSampleBlockSize(raw->bayerSampling) * 2;
+        if (size.width() < alignment || size.height() < alignment ||
+            size.width() % alignment != 0 || size.height() % alignment != 0) {
+            return QCoreApplication::translate(
+                "FileOperations",
+                "Bayer RAW output dimensions must be multiples of %1.").arg(alignment);
+        }
+    }
     return {};
 }
 
@@ -151,6 +162,87 @@ void notifyTransformAvailability() {
             ++it;
         }
     }
+}
+
+constexpr int kMaxSavedScrollPositions = 12;
+
+// Shared ordered LRU across all browse panes (GUI thread only) so multi-pane
+// instances merge their scroll history cleanly and evict the least-recently-used
+// folder instead of clobbering each other or erasing arbitrary hash buckets.
+struct SharedViewportScrollLru {
+    QList<QPair<QString, qreal>> entries;
+    bool loaded = false;
+
+    void ensureLoaded(const QSettings& settings) {
+        if (loaded) return;
+        loaded = true;
+        const QVariantList ordered =
+            settings.value(QStringLiteral("browser/scrollPositionsLru")).toList();
+        for (const QVariant& item : ordered) {
+            const QVariantMap map = item.toMap();
+            const QString path = map.value(QStringLiteral("path")).toString();
+            const qreal offset = map.value(QStringLiteral("offset")).toReal();
+            if (!path.isEmpty() && offset > 0) touch(path, offset, /*appendTail=*/true);
+        }
+        if (entries.isEmpty()) {
+            const QVariantMap legacy =
+                settings.value(QStringLiteral("browser/scrollPositions")).toMap();
+            for (auto it = legacy.constBegin(); it != legacy.constEnd(); ++it) {
+                const qreal offset = it.value().toReal();
+                if (!it.key().isEmpty() && offset > 0) touch(it.key(), offset, /*appendTail=*/true);
+            }
+        }
+    }
+
+    void touch(const QString& directory, qreal offset, bool appendTail = false) {
+        if (directory.isEmpty() || offset <= 0) return;
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            if (entries[i].first == directory) {
+                entries.removeAt(i);
+                break;
+            }
+        }
+        if (appendTail) {
+            if (entries.size() < kMaxSavedScrollPositions) entries.append({directory, offset});
+        } else {
+            entries.prepend({directory, offset});
+            while (entries.size() > kMaxSavedScrollPositions) entries.removeLast();
+        }
+    }
+
+    qreal lookupAndTouch(const QString& directory) {
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            if (entries[i].first == directory) {
+                const auto entry = entries.takeAt(i);
+                entries.prepend(entry);
+                return entry.second;
+            }
+        }
+        return 0;
+    }
+
+    void persist() const {
+        if (AppSettings::softwareCacheDeletionRequested()) return;
+        QVariantList ordered;
+        ordered.reserve(entries.size());
+        QVariantMap legacy;
+        for (const auto& [path, offset] : entries) {
+            if (path.isEmpty() || offset <= 0) continue;
+            ordered.append(QVariantMap{
+                {QStringLiteral("path"), path},
+                {QStringLiteral("offset"), offset},
+            });
+            legacy.insert(path, offset);
+        }
+        QSettings settings;
+        settings.setValue(QStringLiteral("browser/scrollPositionsLru"), ordered);
+        settings.setValue(QStringLiteral("browser/scrollPositions"), legacy);
+    }
+};
+
+SharedViewportScrollLru& sharedViewportScrollLru() {
+    static SharedViewportScrollLru lru;
+    return lru;
 }
 
 void recordUndoOperation(UndoKind kind, UndoItems items) {
@@ -498,6 +590,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     filterTimer_->setInterval(100);
     connect(filterTimer_, &QTimer::timeout, this, [this] {
         filterModel_->setFilterFixedString(filterText_);
+        setStatusText(selectionStatusText());
     });
     refreshTimer_ = new QTimer(this);
     refreshDeadlineTimer_ = new QTimer(this);
@@ -540,12 +633,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     while (recentLocations_.size() > 12) recentLocations_.removeLast();
     gridCellWidth_ = std::clamp(settings.value(QStringLiteral("browser/qmlGridCellWidth"), 144).toInt(),
                                 144, 320);
-    const QVariantMap savedScrollPositions =
-        settings.value(QStringLiteral("browser/scrollPositions")).toMap();
-    for (auto it = savedScrollPositions.constBegin(); it != savedScrollPositions.constEnd(); ++it) {
-        const qreal offset = it.value().toReal();
-        if (offset > 0) viewportScrollPositions_.insert(it.key(), offset);
-    }
+    sharedViewportScrollLru().ensureLoaded(settings);
     settings.remove(QStringLiteral("browser/qmlInspectorVisible"));
     detailsColumnWidths_ = settings.value(QStringLiteral("browser/detailsColumnWidths")).toMap();
     const int savedSortMode = settings.value(QStringLiteral("browser/sortMode"), 0).toInt();
@@ -840,6 +928,12 @@ void BrowseController::clearDirectory() {
     navigationHistory_.clear();
     navigationHistoryIndex_ = -1;
     confirmedHistoryIndex_ = -1;
+    if (!filterText_.isEmpty()) {
+        filterTimer_->stop();
+        filterText_.clear();
+        filterModel_->setFilterFixedString({});
+        emit filterTextChanged();
+    }
     if (!filterText_.isEmpty()) {
         filterTimer_->stop();
         filterText_.clear();
@@ -1282,9 +1376,15 @@ void BrowseController::setFilterText(const QString& text) {
         return;
     }
     filterText_ = normalized;
+    if (filterText_.isEmpty()) {
+        filterTimer_->stop();
+        filterModel_->setFilterFixedString({});
+        emit filterTextChanged();
+        setStatusText(selectionStatusText());
+        return;
+    }
     filterTimer_->start();
     emit filterTextChanged();
-    setStatusText(selectionStatusText());
 }
 
 void BrowseController::setFormatFilter(const QString& filter) {
@@ -1716,9 +1816,13 @@ void BrowseController::batchRename(const QStringList& paths, const QVariantMap& 
             if (error.isEmpty()) {
                 recordUndoOperation(UndoKind::Rename, std::move(items));
                 self->loader_->invalidatePaths(plan.sources + plan.targets);
-                for (qsizetype i = 0; i < plan.targets.size(); ++i)
-                    if (plan.sources[i] != plan.targets[i] && QFileInfo(plan.targets[i]).isDir())
+                for (qsizetype i = 0; i < plan.targets.size(); ++i) {
+                    if (plan.sources[i] == plan.targets[i]) continue;
+                    if (QFileInfo(plan.targets[i]).isDir())
                         emit self->folderRelocated(plan.sources[i], plan.targets[i]);
+                    else
+                        FileCatalogBus::instance().publishMoved(plan.sources[i], plan.targets[i]);
+                }
                 if (!plan.targets.isEmpty() && self->currentDirectory_ == QFileInfo(plan.targets.first()).absolutePath())
                     self->updateSelection(plan.targets);
             }
@@ -1757,6 +1861,7 @@ QString BrowseController::renameSelectedTo(const QString& requestedName) {
     }
     diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("rename.complete"), context, true);
     if (QFileInfo(destination).isDir()) emit folderRelocated(source.absoluteFilePath(), destination);
+    else FileCatalogBus::instance().publishMoved(source.absoluteFilePath(), destination);
     updateSelection({destination});
     rescanCurrentDirectory();
     setStatusText(QCoreApplication::translate("BrowseController", "Renamed to %1").arg(newName));
@@ -1793,11 +1898,16 @@ QString BrowseController::moveSelectedToTrashConfirmed() {
     diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("trash.begin"), {{"operation", operation}, {"count", requestedCount}}, true);
     QStringList failures;
     QStringList directories;
-    for (const auto& path : std::as_const(selectedPaths_))
+    QStringList filesToTrash;
+    for (const auto& path : std::as_const(selectedPaths_)) {
         if (QFileInfo(path).isDir()) directories.append(path);
+        else filesToTrash.append(path);
+    }
     const int trashed = trashFilesWithUndo(selectedPaths_, failures);
     for (const auto& path : directories)
         if (!QFileInfo::exists(path)) emit folderRelocated(path, {});
+    for (const auto& path : filesToTrash)
+        if (!QFileInfo::exists(path)) FileCatalogBus::instance().publishRemoved(path);
     clearSelection();
     rescanCurrentDirectory();
     if (!failures.isEmpty()) {
@@ -2137,9 +2247,13 @@ void BrowseController::applyHistory(bool redo) {
                 for (const auto& pair : changes) {
                     const auto& before = redo ? pair.second : pair.first;
                     const auto& after = redo ? pair.first : pair.second;
-                    if (redo && (kind == UndoKind::Move || kind == UndoKind::Trash) && !before.isEmpty() && !QFileInfo(after).isDir())
+                    if (redo && (kind == UndoKind::Move || kind == UndoKind::Trash) && !before.isEmpty() && !QFileInfo(after).isDir()) {
                         emit self->fileMoved(before, after);
+                        if (after.isEmpty()) FileCatalogBus::instance().publishRemoved(before);
+                        else FileCatalogBus::instance().publishMoved(before, after);
+                    }
                     emit self->filePathUndone(before, after);
+                    FileCatalogBus::instance().publishUndone(before, after);
                 }
                 for (auto* pane : std::as_const(transformObservers))
                     if (directories.contains(pane->currentDirectory_)) pane->rescanCurrentDirectory();
@@ -2244,6 +2358,8 @@ bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObjec
                     if (!result.editedPaths.isEmpty())
                         pane->refreshTransformedPaths(result.editedPaths);
                 }
+                for (const QString& editedPath : std::as_const(result.editedPaths))
+                    FileCatalogBus::instance().publishEdited(editedPath);
             } else if (!restored.isEmpty()) {
                 QStringList affected;
                 QSet<QString> directories;
@@ -2271,6 +2387,14 @@ bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObjec
                     result.pathChanges.append({before, after});
                 }
                 if (safeLoader) safeLoader->invalidatePaths(affected);
+                for (const auto& pair : std::as_const(result.pathChanges)) {
+                    if (redo && (kind == UndoKind::Move || kind == UndoKind::Trash) &&
+                        !pair.first.isEmpty() && !QFileInfo(pair.second).isDir()) {
+                        if (pair.second.isEmpty()) FileCatalogBus::instance().publishRemoved(pair.first);
+                        else FileCatalogBus::instance().publishMoved(pair.first, pair.second);
+                    }
+                    FileCatalogBus::instance().publishUndone(pair.first, pair.second);
+                }
                 for (auto* pane : std::as_const(transformObservers)) {
                     if (directories.contains(pane->currentDirectory_))
                         pane->rescanCurrentDirectory();
@@ -2405,6 +2529,7 @@ void BrowseController::refreshTransformedPaths(const QStringList& paths) {
             setGalleryPath(path);
         }
         emit imageTransformed(path);
+        FileCatalogBus::instance().publishEdited(path);
     }
     rescanCurrentDirectory();
 }
@@ -2718,6 +2843,12 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     }
     emit currentDirectoryChanged();
     emit navigationStateChanged();
+    if (!filterText_.isEmpty()) {
+        filterTimer_->stop();
+        filterText_.clear();
+        filterModel_->setFilterFixedString({});
+        emit filterTextChanged();
+    }
     if (formatFilter_ != QStringLiteral("all")) {
         formatFilter_ = QStringLiteral("all");
         filterModel_->setFormatFilter(formatFilter_);
@@ -2819,6 +2950,7 @@ void BrowseController::retranslate() {
 void BrowseController::rememberViewportScroll(qreal offset) {
     if (currentDirectory_.isEmpty() || offset <= 0) return;
     viewportScrollPositions_.insert(currentDirectory_, offset);
+    sharedViewportScrollLru().touch(currentDirectory_, offset);
 }
 
 qreal BrowseController::consumeSavedViewportScroll() {
@@ -2828,8 +2960,9 @@ qreal BrowseController::consumeSavedViewportScroll() {
     if (!startupScrollRestorePending_ || currentDirectory_ != startupScrollRestoreDirectory_) {
         return -1;
     }
-    const qreal offset = viewportScrollPositions_.value(currentDirectory_, 0);
+    const qreal offset = sharedViewportScrollLru().lookupAndTouch(currentDirectory_);
     if (offset <= 0) return -1;
+    viewportScrollPositions_.insert(currentDirectory_, offset);
     startupScrollRestorePending_ = false;
     diagnostics::event(diagnostics::Level::Info, diagnostics::browse(),
         QStringLiteral("directory.scroll_restored"),
@@ -2838,16 +2971,7 @@ qreal BrowseController::consumeSavedViewportScroll() {
 }
 
 void BrowseController::persistViewportScrollPositions() {
-    // Keep the map bounded like the recent-folders list so settings cannot grow without end.
-    while (viewportScrollPositions_.size() > 12) {
-        viewportScrollPositions_.erase(viewportScrollPositions_.begin());
-    }
-    QVariantMap stored;
-    for (auto it = viewportScrollPositions_.constBegin();
-         it != viewportScrollPositions_.constEnd(); ++it) {
-        stored.insert(it.key(), it.value());
-    }
-    QSettings().setValue(QStringLiteral("browser/scrollPositions"), stored);
+    sharedViewportScrollLru().persist();
 }
 
 void BrowseController::setScanning(bool scanning) {
@@ -3084,12 +3208,20 @@ void BrowseController::runTransfer(const QStringList& paths, bool move, const QS
                 if (fromClipboard && move && !result.cancelled && !result.skipped && result.conflict.isEmpty() &&
                     result.errors.isEmpty() && FileClipboard::contents().paths == paths) FileClipboard::clear();
                 QSet<QString> affected{target};
-                if (!result.replaced.isEmpty()) self->loader_->invalidatePaths(result.replaced.keys());
+                if (!result.replaced.isEmpty()) {
+                    const QStringList replacedKeys = result.replaced.keys();
+                    self->loader_->invalidatePaths(replacedKeys);
+                    for (const QString& replacedPath : replacedKeys)
+                        FileCatalogBus::instance().publishEdited(replacedPath);
+                }
                 if (move) {
                     for (const auto& [source, destination] : result.completed) {
                         affected.insert(QFileInfo(source).absolutePath());
                         if (QFileInfo(destination).isDir()) emit self->folderRelocated(source, destination);
-                        else emit self->fileMoved(source, destination);
+                        else {
+                            emit self->fileMoved(source, destination);
+                            FileCatalogBus::instance().publishMoved(source, destination);
+                        }
                     }
                 }
                 if (self->currentDirectory_ == target && !result.destinationPaths.isEmpty())

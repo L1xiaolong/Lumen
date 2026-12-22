@@ -1,5 +1,6 @@
 #include "core/display_histogram.h"
 
+#include "core/bayer_image_renderer.h"
 #include "core/color_conversion.h"
 #include "core/raw_plane_access.h"
 #include "core/yuv_plane_view.h"
@@ -332,55 +333,13 @@ class YuvHistogramConverter {
 
 std::array<int, 3> displayBayerRgbAt(const RawPlaneAccessor& accessor,
                                      const RawImageParameters& parameters,
-                                     const QPoint& displayPixel) {
+                                     const QPoint& displayPixel,
+                                     DisplayColorSpace targetSpace) {
     const auto center = accessor.bayerAtDisplayPixel(displayPixel);
     if (!center) return {};
-    const int white = parameters.whiteLevel > parameters.blackLevel
-                          ? parameters.whiteLevel
-                          : parameters.maximumSampleValue();
-    auto normalized = [&](const QPoint& sourcePixel) {
-        const auto sample = accessor.bayerAtSourcePixel(sourcePixel);
-        if (!sample || white <= parameters.blackLevel) return 0.0;
-        return std::clamp((sample->value - parameters.blackLevel) /
-                              static_cast<double>(white - parameters.blackLevel),
-                          0.0, 1.0);
-    };
-    // The unified histogram always reconstructs RGB, even when the canvas shows CFA false colour.
-
-    std::array<double, 3> sums{};
-    std::array<int, 3> counts{};
-    const QRect sourceBounds(QPoint{}, parameters.size);
-    const int radius = bayerSampleBlockSize(parameters.bayerSampling);
-    for (int dy = -radius; dy <= radius; ++dy) {
-        for (int dx = -radius; dx <= radius; ++dx) {
-            const QPoint point(std::clamp(center->sourcePixel.x() + dx, 0, sourceBounds.right()),
-                               std::clamp(center->sourcePixel.y() + dy, 0, sourceBounds.bottom()));
-            const BayerSampleChannel channel =
-                RawPlaneAccessor::channelAtSourcePixel(parameters.bayerPattern, point,
-                                                       parameters.bayerSampling);
-            const int index = channel == BayerSampleChannel::Red
-                                  ? 0
-                                  : channel == BayerSampleChannel::Blue ? 2 : 1;
-            sums[static_cast<std::size_t>(index)] += normalized(point);
-            ++counts[static_cast<std::size_t>(index)];
-        }
-    }
-    std::array<double, 3> balanced{};
-    for (std::size_t channel = 0; channel < balanced.size(); ++channel) {
-        balanced[channel] =
-            counts[channel] > 0
-                ? sums[channel] / counts[channel] * parameters.whiteBalanceGains[channel] : 0.0;
-    }
-    std::array<int, 3> result{};
-    for (std::size_t output = 0; output < result.size(); ++output) {
-        double corrected = 0.0;
-        for (std::size_t input = 0; input < balanced.size(); ++input) {
-            corrected += parameters.colorCorrectionMatrix[output * 3 + input] * balanced[input];
-        }
-        result[output] = toByte(std::pow(std::clamp(corrected, 0.0, 1.0),
-                                         1.0 / parameters.displayGamma));
-    }
-    return result;
+    // The unified histogram always reconstructs RGB (including highlight limiting and target
+    // display gamut), even when the canvas shows CFA false colour.
+    return evaluateBayerPixel(accessor, parameters, center->sourcePixel, targetSpace, true).displayBytes;
 }
 
 QRect pixelRegion(const QSize& size, const QRectF& normalizedRegion) {
@@ -405,8 +364,10 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
                                    qint64 maximumSamples, bool nativeRgb = false,
                                    const std::function<bool()>& cancelled = {}, bool lumaOnly = false) {
     DisplayHistogram result;
+    const auto* planes = frame.planeBufferSet();
+    const bool renderFromDisplayImage = planes && planes->renderFromDisplayImage;
     const RawPlaneAccessor rawAccessor(frame);
-    if (rawAccessor.isValid() && frame.rawParameters) {
+    if (rawAccessor.isValid() && frame.rawParameters && !renderFromDisplayImage) {
         if (nativeRgb || !frame.rawParameters->hasValidDisplayTransform() ||
             (!rawAccessor.isYuv() && (rawAccessor.sourceSize().width() < 2 ||
                                       rawAccessor.sourceSize().height() < 2))) return {};
@@ -421,14 +382,15 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         const auto [sampleColumns, sampleRows] =
             detail::histogramGridCounts(result.analyzedRegion.width(), result.analyzedRegion.height(),
                              maximumSamples);
+        const DisplayColorSpace targetSpace = currentDisplayColorSpace();
         std::optional<YuvHistogramConverter> yuv;
         if (rawAccessor.isYuv())
-            yuv.emplace(frame, currentDisplayColorSpace(),
+            yuv.emplace(frame, targetSpace,
                         qint64(sampleColumns) * sampleRows >= 1'000'000);
         if (!accumulateRawHistogram(total, result.analyzedRegion, sampleColumns, sampleRows,
                 [&](const QPoint& pixel) {
                     return yuv ? yuv->rgbAt(pixel)
-                               : displayBayerRgbAt(rawAccessor, *frame.rawParameters, pixel);
+                               : displayBayerRgbAt(rawAccessor, *frame.rawParameters, pixel, targetSpace);
                 }, cancelled, lumaOnly)) return {};
         result.sampledPixelCount = total.count;
         if (!lumaOnly) {
@@ -473,7 +435,7 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
     QImage converted;
     const bool indexed = source->format() == QImage::Format_Indexed8;
     const auto palette = source->colorTable();
-    if (!indexed && source->format() != targetFormat &&
+    if (!tiles && !indexed && source->format() != targetFormat &&
         !(targetFormat == QImage::Format_RGBA8888 &&
           source->format() == QImage::Format_RGBX8888)) {
         converted = source->convertToFormat(targetFormat);

@@ -469,21 +469,9 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         while (browseController.paneCount() < initialFileManagerCount)
             browseController.addFileManagerPane();
         auto& compareController = *new mvpview::CompareController(&loader, &workspaceObjects);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::imageTransformed,
-                         &compareController, &mvpview::CompareController::reloadImage);
         auto& imagePropertiesController = *new mvpview::ImagePropertiesController(&loader, &workspaceObjects);
         auto& fullScreenPropertiesController = *new mvpview::ImagePropertiesController(&loader, &workspaceObjects);
         auto& fullScreenController = *new mvpview::FullScreenController(&loader, &workspaceObjects);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::fileMoved,
-                         &fullScreenController, &mvpview::FullScreenController::applyFileMove);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
-                         &fullScreenController, &mvpview::FullScreenController::applyFileUndo);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
-                         &compareController, &mvpview::CompareController::applyFileUndo);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::imageTransformed,
-                         &fullScreenController, [&fullScreenController](const QString& path) {
-            if (fullScreenController.currentPath() == path) fullScreenController.reload();
-        });
         auto& fullScreenPresentation = *new mvpview::FullScreenPresentationController;
         fullScreenPresentation.setParent(&workspaceObjects);
         auto& rawParametersController = *new mvpview::RawParametersController(&loader, &workspaceObjects);
@@ -492,12 +480,6 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
                          &mvpview::FullScreenController::reload);
         QObject::connect(&appSettings, &mvpview::AppSettings::colorDisplayChanged, &compareController,
                          &mvpview::CompareController::reload);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::fileMoved,
-                         &viewer, &mvpview::StandaloneViewer::applyFileMove);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::filePathUndone,
-                         &viewer, &mvpview::StandaloneViewer::applyFileUndo);
-        QObject::connect(&browseController, &mvpview::BrowseWorkspaceController::imageTransformed,
-                         &viewer, &mvpview::StandaloneViewer::reloadIfCurrent);
         auto& windowChrome = *new mvpview::WindowChromeController(&workspaceObjects);
         engine.rootContext()->setContextProperty(QStringLiteral("windowChrome"), &windowChrome);
         QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
@@ -957,8 +939,7 @@ int main(int argc, char* argv[]) {
 #endif
     if (!mvpview::migrateLegacySettings())
         qWarning("Could not finish migrating legacy settings to Lumen");
-    mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
-        QStringLiteral("settings.migrated"), mvpview::diagnostics::startupContext(), true);
+    const qint64 migrationElapsedMs = mvpview::diagnostics::startupElapsedMs();
     int result = 0;
     {
         const QSettings diagnosticSettings;
@@ -968,6 +949,8 @@ int main(int argc, char* argv[]) {
         diagnosticOptions.crashEnabled = diagnosticSettings.value(QStringLiteral("diagnostics/crashReportingEnabled"), true).toBool();
         diagnosticOptions.level = mvpview::diagnostics::parseLevel(diagnosticSettings.value(QStringLiteral("diagnostics/logLevel"), QStringLiteral("Info")).toString());
         mvpview::diagnostics::Service diagnosticService(diagnosticOptions);
+        mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
+            QStringLiteral("settings.migrated"), {{QStringLiteral("elapsedMs"), migrationElapsedMs}}, true);
         mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(), QStringLiteral("application.start"),
             mvpview::diagnostics::startupContext(), true);
         result = runApplication(argc, argv, diagnosticService, launch);

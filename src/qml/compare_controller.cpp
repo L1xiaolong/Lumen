@@ -1,6 +1,7 @@
 #include "diagnostics/diagnostics.h"
 #include "qml/browse_controller.h"
 #include "qml/compare_controller.h"
+#include "qml/file_catalog_bus.h"
 #include "qml/qml_image_canvas.h"
 
 #include "core/comparison_pixel_probe.h"
@@ -83,9 +84,23 @@ CompareController::CompareController(ImageLoader* loader, QObject* parent)
     }
     if (loader_) {
         connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
-            if (RawImageDecoder::isRockchipRaw(path)) reloadImage(path);
+            reloadImage(path);
+        });
+        connect(loader_, &ImageLoader::rawPresetsChanged, this, [this] {
+            for (const QString& path : std::as_const(paths_)) {
+                if (RawPresetStore::isHeaderlessImage(path) && !loader_->rawParameters(path)) {
+                    reloadImage(path);
+                }
+            }
         });
     }
+    auto& bus = FileCatalogBus::instance();
+    connect(&bus, &FileCatalogBus::fileMoved, this, &CompareController::applyFileMove);
+    connect(&bus, &FileCatalogBus::fileRemoved, this, [this](const QString& path) {
+        applyFileMove(path, {});
+    });
+    connect(&bus, &FileCatalogBus::fileEdited, this, &CompareController::reloadImage);
+    connect(&bus, &FileCatalogBus::fileUndone, this, &CompareController::applyFileUndo);
     automaticFullLoadTimer_.setSingleShot(true);
     automaticFullLoadTimer_.setInterval(250);
     connect(&automaticFullLoadTimer_, &QTimer::timeout, this,
@@ -166,13 +181,15 @@ void CompareController::setPaths(const QStringList& requested) {
     paths_ = bounded;
     frames_.fill({}, paths_.size());
     errors_.fill({}, paths_.size());
-    generations_.fill(0, paths_.size());
+    generations_.resize(paths_.size());
+    for (quint64& generation : generations_) generation = ++nextGeneration_;
     for (const auto& handle : metadataHandles_) handle.cancel();
     metadataHandles_.fill({}, paths_.size());
     metadata_.fill({}, paths_.size());
     for (const auto& handle : histogramHandles_) handle.cancel();
     histogramHandles_.fill({}, paths_.size());
-    histogramGenerations_.fill(0, paths_.size());
+    histogramGenerations_.resize(paths_.size());
+    for (quint64& generation : histogramGenerations_) generation = ++nextHistogramGeneration_;
     histogramRequested_.fill(false, paths_.size());
     displayHistograms_.fill({}, paths_.size());
     previewHandles_.fill({}, paths_.size());
@@ -222,6 +239,15 @@ void CompareController::reloadImage(const QString& path) {
     requestFrame(static_cast<int>(slot), path);
 }
 
+void CompareController::applyFileMove(const QString& source, const QString& destination) {
+    const qsizetype slot = paths_.indexOf(source);
+    if (slot < 0) return;
+    QStringList paths = paths_;
+    if (destination.isEmpty()) paths.removeAt(slot);
+    else paths[slot] = destination;
+    setPaths(paths);
+}
+
 void CompareController::applyFileUndo(const QString& previousPath, const QString& restoredPath) {
     const qsizetype slot = paths_.indexOf(previousPath);
     if (slot < 0) return;
@@ -235,7 +261,8 @@ void CompareController::requestFrame(int slot, const QString& path) {
     if (!loader_) return;
     std::optional<RawImageParameters> rawParameters = loader_->rawParameters(path);
     const QString suffix = QFileInfo(path).suffix().toLower();
-    const quint64 generation = ++generations_[slot];
+    const quint64 generation = ++nextGeneration_;
+    generations_[slot] = generation;
     const qreal dpr = canvas_ && canvas_->window() ? canvas_->window()->devicePixelRatio() : 1.0;
     const int slotCount = std::max(1, static_cast<int>(paths_.size()));
     QSize previewSize = canvas_ ? QSize(qRound(canvas_->width() * dpr / slotCount),
@@ -359,6 +386,7 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
         loader_->setRawParameters(path, *updatedRaw);
     reloadImage(path);
     emit imageTransformed(path);
+    FileCatalogBus::instance().publishEdited(path);
     return {};
 }
 
@@ -480,11 +508,16 @@ void CompareController::actualPixelsAll() {
 void CompareController::attachCanvas(QObject* object) {
     auto* canvas = qobject_cast<QmlImageCanvas*>(object);
     if (!canvas) return;
+    if (canvas_ == canvas) {
+        refreshCanvas(-1, false);
+        return;
+    }
+    if (canvasProbeConnection_) disconnect(canvasProbeConnection_);
     canvas_ = canvas;
     canvas_->setSampleRasterOnHover(false);
     // Hovering a RAW/YUV preview promotes it to the full decode so the readout can show exact
     // source samples, exactly like the gallery probe does.
-    connect(canvas_, &QmlImageCanvas::pixelProbeFullResolutionRequested, this, [this](int slot) {
+    canvasProbeConnection_ = connect(canvas_, &QmlImageCanvas::pixelProbeFullResolutionRequested, this, [this](int slot) {
         requestFullFrame(slot, LoadCategory::Interactive);
     });
     refreshCanvas(-1, true);
@@ -562,7 +595,8 @@ void CompareController::requestHistogram(int slot) {
     if (existing.value(QStringLiteral("valid")).toBool() ||
         existing.value(QStringLiteral("loading")).toBool()) return;
     displayHistograms_[slot] = {{QStringLiteral("loading"), true}};
-    const quint64 generation = ++histogramGenerations_[slot];
+    const quint64 generation = ++nextHistogramGeneration_;
+    histogramGenerations_[slot] = generation;
     const ImageFramePtr frame = frames_.at(slot);
     const QPointer<CompareController> self(this);
     histogramHandles_[slot] = loader_->requestAnalysis([frame](const auto& cancelled) {
@@ -588,7 +622,7 @@ void CompareController::completeHistogram(int slot, quint64 generation, QVariant
 void CompareController::clearHistograms(int slot) {
     if (slot < 0 || slot >= frames_.size()) return;
     histogramHandles_[slot].cancel();
-    ++histogramGenerations_[slot];
+    histogramGenerations_[slot] = ++nextHistogramGeneration_;
     displayHistograms_[slot] = {};
     ++histogramRevision_;
     emit histogramChanged(slot);

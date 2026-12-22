@@ -418,7 +418,7 @@ QImage quickJpegPreview(const QString& path, bool autoOrient, const PanoramaCanc
     const auto source = reader.size();
     const int edge = std::max(source.width(), source.height());
     if (edge > 32768 || qint64(source.width()) * source.height() > 200000000) return {};
-    const auto metadata = readHeaderMetadata(path);
+    const auto metadata = readHeaderMetadata(path, true);
     if (cancelled() || metadata.tags.contains(QStringLiteral("ProjectionType"))) return {};
     const int scale = edge > 3600 ? 8 : edge > 1600 ? 4 : edge > 800 ? 2 : 1;
     QImage image;
@@ -431,17 +431,23 @@ QImage quickJpegPreview(const QString& path, bool autoOrient, const PanoramaCanc
             if (cancelled() || !reader.read(image.scanLine(y))) return {};
         if (!reader.finish()) return {};
     }
-    if (!autoOrient) return image;
-    switch (metadata.orientation) {
-    case 2: return image.flipped(Qt::Horizontal);
-    case 3: return image.flipped(Qt::Horizontal | Qt::Vertical);
-    case 4: return image.flipped(Qt::Vertical);
-    case 5: return image.transformed(QTransform(0, 1, 1, 0, 0, 0));
-    case 6: return image.transformed(QTransform().rotate(90));
-    case 7: return image.transformed(QTransform(0, -1, -1, 0, 0, 0));
-    case 8: return image.transformed(QTransform().rotate(270));
-    default: return image;
+    const QColorSpace colorSpace = metadata.profile.isEmpty()
+        ? QColorSpace{}
+        : QColorSpace::fromIccProfile(metadata.profile);
+    if (autoOrient) {
+        switch (metadata.orientation) {
+        case 2: image = image.flipped(Qt::Horizontal); break;
+        case 3: image = image.flipped(Qt::Horizontal | Qt::Vertical); break;
+        case 4: image = image.flipped(Qt::Vertical); break;
+        case 5: image = image.transformed(QTransform(0, 1, 1, 0, 0, 0)); break;
+        case 6: image = image.transformed(QTransform().rotate(90)); break;
+        case 7: image = image.transformed(QTransform(0, -1, -1, 0, 0, 0)); break;
+        case 8: image = image.transformed(QTransform().rotate(270)); break;
+        default: break;
+        }
     }
+    if (colorSpace.isValid()) image.setColorSpace(colorSpace);
+    return image;
 }
 
 bool hasPanoramaDimensions(QSize size) {

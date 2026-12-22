@@ -147,6 +147,7 @@ class QmlImageCanvas : public QQuickRhiItem {
                       bool synchronizeViews = true);
     void notifyNavigationChanged();
     void refreshRasterViewports();
+    void updateColorBufferFormat();
     void handleItemGeometryChanged();
     void attachHoverWindow(QWindow* window);
     void updateHoverPolling();

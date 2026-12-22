@@ -241,19 +241,19 @@ Item {
     } }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Space"; onActivated: root.controller.showNext() }
     Shortcut {
-        enabled: root.imageShortcutsEnabled && root.frameCount > 1
+        enabled: root.imageShortcutsEnabled && root.frameCount > 1 && !root.panoramaActive
         sequences: ["Up", "["]
         onActivated: root.controller.showFrame(root.frameIndex - 1)
     }
     Shortcut {
-        enabled: root.imageShortcutsEnabled && root.frameCount > 1
+        enabled: root.imageShortcutsEnabled && root.frameCount > 1 && !root.panoramaActive
         sequences: ["Down", "]"]
         onActivated: root.controller.showFrame(root.frameIndex + 1)
     }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitImage() }
     Shortcut { enabled: root.imageShortcutsEnabled && !root.panoramaActive; sequence: "1"; onActivated: root.controller.actualPixels() }
-    Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "Up"; onActivated: root.panoramaCanvas.turn(0, 1) }
-    Shortcut { enabled: root.imageShortcutsEnabled && !!root.panoramaCanvas; sequence: "Down"; onActivated: root.panoramaCanvas.turn(0, -1) }
+    Shortcut { enabled: root.imageShortcutsEnabled && root.panoramaActive && !!root.panoramaCanvas; sequence: "Up"; onActivated: root.panoramaCanvas.turn(0, 1) }
+    Shortcut { enabled: root.imageShortcutsEnabled && root.panoramaActive && !!root.panoramaCanvas; sequence: "Down"; onActivated: root.panoramaCanvas.turn(0, -1) }
     Shortcut {
         enabled: root.imageShortcutsEnabled
         sequences: ["+", "="]

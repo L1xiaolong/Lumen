@@ -53,13 +53,40 @@ QString cacheKey(const ImageMetadata& metadata) {
         .arg(metadata.modifiedAt.toMSecsSinceEpoch());
 }
 
+void mergeCamera(std::optional<ImageMetadata::Camera>& target,
+                 const std::optional<ImageMetadata::Camera>& cached) {
+    if (!cached) return;
+    if (!target) {
+        target = cached;
+        return;
+    }
+    ImageMetadata::Camera merged = *cached;
+    const auto& existing = *target;
+    if (merged.sensorSize.isEmpty()) merged.sensorSize = existing.sensorSize;
+    if (merged.make.isEmpty()) merged.make = existing.make;
+    if (merged.model.isEmpty()) merged.model = existing.model;
+    if (merged.lens.isEmpty()) merged.lens = existing.lens;
+    if (merged.software.isEmpty()) merged.software = existing.software;
+    if (!merged.capturedAt.isValid()) merged.capturedAt = existing.capturedAt;
+    if (merged.exposureSeconds <= 0.0) merged.exposureSeconds = existing.exposureSeconds;
+    if (merged.aperture <= 0.0) merged.aperture = existing.aperture;
+    if (merged.focalLengthMm <= 0.0) merged.focalLengthMm = existing.focalLengthMm;
+    if (merged.iso <= 0) merged.iso = existing.iso;
+    if (merged.exposureProgram.isEmpty()) merged.exposureProgram = existing.exposureProgram;
+    if (merged.meteringMode.isEmpty()) merged.meteringMode = existing.meteringMode;
+    if (merged.exposureCompensation.isEmpty()) merged.exposureCompensation = existing.exposureCompensation;
+    if (merged.flash.isEmpty()) merged.flash = existing.flash;
+    if (merged.gps.isEmpty()) merged.gps = existing.gps;
+    target = std::move(merged);
+}
+
 void applyCached(const CachedMetadata& cached, ImageMetadata& metadata) {
     metadata.metadataReaderName = cached.readerName;
     metadata.metadataReaderVersion = cached.readerVersion;
     metadata.metadataWarning = cached.warning;
     metadata.sourceOrientation = cached.orientation;
     metadata.gpsMetadataPresent = cached.gpsPresent;
-    metadata.camera = cached.camera;
+    mergeCamera(metadata.camera, cached.camera);
     metadata.descriptive = cached.descriptive;
     metadata.embeddedProperties = cached.properties;
 }
@@ -331,7 +358,18 @@ void mapCamera(const Exiv2::ExifData& exif, const Exiv2::XmpData& xmp, ImageMeta
     camera.exposureSeconds = numericValue(exif, Exiv2::ExifKey("Exif.Photo.ExposureTime"));
     camera.aperture = numericValue(exif, Exiv2::ExifKey("Exif.Photo.FNumber"));
     camera.focalLengthMm = numericValue(exif, Exiv2::ExifKey("Exif.Photo.FocalLength"));
-    const double iso = numericValue(exif, Exiv2::ExifKey("Exif.Photo.ISOSpeedRatings"));
+    double iso = numericValue(exif, Exiv2::ExifKey("Exif.Photo.ISOSpeedRatings"));
+    if (iso <= 0.0 || iso >= 65535.0) {
+        for (const char* fallbackKey : {"Exif.Photo.RecommendedExposureIndex",
+                                        "Exif.Photo.ISOSpeed",
+                                        "Exif.Photo.StandardOutputSensitivity"}) {
+            const double candidate = numericValue(exif, Exiv2::ExifKey(fallbackKey));
+            if (candidate > 0.0 && (iso <= 0.0 || candidate > iso)) {
+                iso = candidate;
+                break;
+            }
+        }
+    }
     camera.iso = iso > 0.0 && iso <= std::numeric_limits<int>::max() ? static_cast<int>(std::lround(iso)) : 0;
     camera.exposureProgram = exposureProgramText(
         static_cast<int>(numericValue(exif, Exiv2::ExifKey("Exif.Photo.ExposureProgram"))));
@@ -357,7 +395,8 @@ void mapCamera(const Exiv2::ExifData& exif, const Exiv2::XmpData& xmp, ImageMeta
         if (camera.iso <= 0) camera.iso = source.iso;
     }
     if (!camera.make.isEmpty() || !camera.model.isEmpty() || !camera.lens.isEmpty() ||
-        !camera.software.isEmpty() || camera.capturedAt.isValid() || camera.exposureSeconds > 0.0 ||
+        !camera.software.isEmpty() || !camera.sensorSize.isEmpty() || camera.capturedAt.isValid() ||
+        camera.exposureSeconds > 0.0 ||
         camera.aperture > 0.0 || camera.focalLengthMm > 0.0 || camera.iso > 0 ||
         !camera.exposureProgram.isEmpty() || !camera.meteringMode.isEmpty() ||
         !camera.exposureCompensation.isEmpty() || !camera.flash.isEmpty() ||

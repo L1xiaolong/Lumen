@@ -13,6 +13,7 @@ qt_add_executable(LumenQml
     window_chrome_controller.cpp
     app_settings.h
     app_settings.cpp
+    file_catalog_bus.h
     browse_controller.h
     browse_controller.cpp
     browse_workspace_controller.h

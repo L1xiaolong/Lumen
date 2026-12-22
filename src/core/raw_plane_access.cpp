@@ -216,7 +216,8 @@ bool RawPlaneAccessor::validatePlane(int index, int rows, qsizetype minimumRowBy
     const PlaneBuffer& plane = storage_->planes.at(index);
     qsizetype planeEnd = 0;
     if (!checkedPlaneEnd(plane, storage_->storage.size(), planeEnd) ||
-        plane.stride < minimumRowBytes || rows > plane.byteSize / plane.stride) {
+        plane.stride < minimumRowBytes || plane.byteSize < minimumRowBytes ||
+        static_cast<qsizetype>(rows - 1) > (plane.byteSize - minimumRowBytes) / plane.stride) {
         return false;
     }
     const qsizetype required = static_cast<qsizetype>(rows - 1) * plane.stride + minimumRowBytes;

@@ -1,4 +1,5 @@
 #include "render/bayer_render_parameters.h"
+#include "core/color_conversion.h"
 
 namespace mvpview {
 namespace {
@@ -18,9 +19,9 @@ float shaderFormat(RawPixelFormat format, BayerRaw16Storage raw16Storage) {
 
 } // namespace
 
-std::array<float, 28> makeBayerRenderUniformData(const RawImageParameters& parameters,
+std::array<float, 44> makeBayerRenderUniformData(const RawImageParameters& parameters,
                                                  BayerRaw16Storage raw16Storage) {
-    std::array<float, 28> values{};
+    std::array<float, 44> values{};
     values[0] = static_cast<float>(parameters.size.width());
     values[1] = static_cast<float>(parameters.size.height());
     values[2] = static_cast<float>(bayerSampleBlockSize(parameters.bayerSampling));
@@ -49,6 +50,21 @@ std::array<float, 28> makeBayerRenderUniformData(const RawImageParameters& param
                 static_cast<float>(parameters.colorCorrectionMatrix[row * 3 + column]);
         }
     }
+
+    const DisplayColorSpace displaySpace = currentDisplayColorSpace();
+    const auto gamutMatrix =
+        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(displaySpace));
+    for (std::size_t column = 0; column < 3; ++column) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            values[28 + column * 4 + row] =
+                static_cast<float>(gamutMatrix[row * 3 + column]);
+        }
+    }
+    static_assert(static_cast<int>(DisplayTransfer::Srgb) == 0, "Shader contract");
+    static_assert(static_cast<int>(DisplayTransfer::AdobeGamma1998) == 1, "Shader contract");
+    static_assert(static_cast<int>(DisplayTransfer::Bt2020) == 2, "Shader contract");
+    values[40] = static_cast<float>(displayTransfer(displaySpace));
+    values[41] = displaySpace != DisplayColorSpace::Srgb ? 1.0F : 0.0F;
     return values;
 }
 

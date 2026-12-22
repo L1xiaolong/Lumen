@@ -720,8 +720,8 @@ void PanoramaCanvas::turn(int horizontal, int vertical) {
 void PanoramaCanvas::drag(double x, double y) {
     if (!std::isfinite(x) || !std::isfinite(y)) return;
     const auto lens = lensTangents();
-    changeDirection(yaw_ - x * qRadiansToDegrees(2 * lens.x()) / std::max(1.0, width()),
-                    pitch_ + y * qRadiansToDegrees(2 * lens.y()) / std::max(1.0, height()));
+    changeDirection(yaw_ - x * qRadiansToDegrees(2.0 * std::atan(lens.x())) / std::max(1.0, width()),
+                    pitch_ + y * qRadiansToDegrees(2.0 * std::atan(lens.y())) / std::max(1.0, height()));
 }
 
 void PanoramaCanvas::zoom(double steps) {

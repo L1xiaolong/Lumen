@@ -3,6 +3,7 @@ import QtQuick
 ImageCanvas {
     id: root
     property var controller: null
+    property var attachedController: null
     property var settingsController: null
     property bool pixelValueEnabled: true
     signal contextMenuRequested(point position)
@@ -14,14 +15,14 @@ ImageCanvas {
     smoothDisplay: !settingsController || settingsController.smoothDisplay === undefined
                    ? true : settingsController.smoothDisplay
 
-    onControllerChanged: {
-        if (controller)
+    function attachIfNeeded() {
+        if (controller && controller !== attachedController) {
+            attachedController = controller
             controller.attachCanvas(root)
+        }
     }
-    Component.onCompleted: {
-        if (controller)
-            controller.attachCanvas(root)
-    }
+    onControllerChanged: attachIfNeeded()
+    Component.onCompleted: attachIfNeeded()
 
     // Open after the right click finishes without taking the canvas's mouse grab.
     TapHandler {

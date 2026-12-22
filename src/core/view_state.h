@@ -22,6 +22,9 @@ struct ViewState {
 
 class ViewTransform final {
   public:
+    static constexpr double kMinimumZoom = 0.0001;
+    static constexpr double kMaximumZoom = 64.0;
+
     [[nodiscard]] static double fitScale(const QSize& imageSize, const QSize& viewportSize);
     [[nodiscard]] static QPointF widgetToImage(const QPointF& widgetPoint,
                                                const QSizeF& viewportSize, const QSize& imageSize,

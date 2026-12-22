@@ -34,7 +34,14 @@ AppMenu {
     AppMenuItem {
         objectName: "brandMenuSettingsAction"
         text: qsTr("Settings…")
-        shortcutText: PlatformInfo.shortcut("⌘,", "Ctrl+,")
+        shortcutText: {
+            if (!root.settingsController)
+                return PlatformInfo.shortcut("⌘,", "Ctrl+,")
+            const rev = root.settingsController.shortcutsRevision
+            void rev
+            const sequence = root.settingsController.shortcutFor("settings")
+            return sequence ? root.settingsController.nativeShortcutText(sequence) : ""
+        }
         onTriggered: root.settingsRequested(0)
     }
     AppMenuItem {

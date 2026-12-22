@@ -187,16 +187,20 @@ QString writeEncoded(const QString& path, const QImage& image) {
     QByteArray encodedImage;
     QBuffer encodedBuffer(&encodedImage);
     if (!encodedBuffer.open(QIODevice::WriteOnly)) return encodedBuffer.errorString();
-    QImageWriter writer(&encodedBuffer, QFileInfo(path).suffix().toLatin1());
+    const QByteArray writerFormat =
+        suffix == QStringLiteral("dib") ? QByteArrayLiteral("bmp") : suffix.toLatin1();
+    QImageWriter writer(&encodedBuffer, writerFormat);
     writer.setQuality(95);
     if (!writer.write(outputImage)) {
         return writer.errorString();
     }
     encodedBuffer.close();
-    if (const QString metadataError =
-            MetadataWriter::copyForImageTransform(path, encodedImage, outputImage.size());
-        !metadataError.isEmpty()) {
-        return metadataError;
+    if (writerFormat != QByteArrayLiteral("bmp")) {
+        if (const QString metadataError =
+                MetadataWriter::copyForImageTransform(path, encodedImage, outputImage.size());
+            !metadataError.isEmpty()) {
+            return metadataError;
+        }
     }
 
     QSaveFile output(path);
@@ -416,25 +420,28 @@ QByteArray packFrame(const RawPlanes& planes, const RawImageParameters& paramete
 }
 
 std::vector<quint16> resizeBayer(const std::vector<quint16>& mosaic, const QSize& source,
-                                 const QSize& target, int maximum) {
+                                 const QSize& target, int maximum,
+                                 BayerSampling sampling = BayerSampling::Standard2x2) {
     std::vector<quint16> result(static_cast<std::size_t>(target.width()) *
                                 static_cast<std::size_t>(target.height()));
-    // Interpolate each of the four CFA sites independently to preserve the Bayer mosaic.
-    for (int row = 0; row < 2; ++row) {
-        for (int column = 0; column < 2; ++column) {
-            const int sw = (source.width() + 1 - column) / 2;
-            const int sh = (source.height() + 1 - row) / 2;
-            const int tw = (target.width() + 1 - column) / 2;
-            const int th = (target.height() + 1 - row) / 2;
+    // Interpolate each CFA phase site independently to preserve the Bayer mosaic.
+    const int period = bayerSampleBlockSize(sampling) * 2;
+    for (int row = 0; row < period; ++row) {
+        for (int column = 0; column < period; ++column) {
+            const int sw = (source.width() + period - 1 - column) / period;
+            const int sh = (source.height() + period - 1 - row) / period;
+            const int tw = (target.width() + period - 1 - column) / period;
+            const int th = (target.height() + period - 1 - row) / period;
+            if (sw <= 0 || sh <= 0 || tw <= 0 || th <= 0) continue;
             std::vector<quint16> site(static_cast<std::size_t>(sw) * static_cast<std::size_t>(sh));
             for (int y = 0; y < sh; ++y)
                 for (int x = 0; x < sw; ++x)
                     site[planeIndex(x, y, sw)] =
-                        mosaic[planeIndex(x * 2 + column, y * 2 + row, source.width())];
+                        mosaic[planeIndex(x * period + column, y * period + row, source.width())];
             const auto scaled = resizePlane(site, sw, sh, tw, th, maximum);
             for (int y = 0; y < th; ++y)
                 for (int x = 0; x < tw; ++x)
-                    result[planeIndex(x * 2 + column, y * 2 + row, target.width())] =
+                    result[planeIndex(x * period + column, y * period + row, target.width())] =
                         scaled[planeIndex(x, y, tw)];
         }
     }
@@ -451,7 +458,8 @@ QString transformRockchipRaw(const QString& path, std::optional<QSize> size,
                 target.bayerPattern = rotatedBayerPattern(source.bayerPattern, source.bayerSampling,
                                                          source.size.width(), source.size.height(), *turn);
             } else {
-                planes.first = resizeBayer(planes.first, source.size, target.size, source.maximumSampleValue());
+                planes.first = resizeBayer(planes.first, source.size, target.size,
+                                           source.maximumSampleValue(), source.bayerSampling);
             }
             return packFrame(planes, target);
         });
@@ -480,6 +488,17 @@ QString transformRaw(const QString& path, RawImageParameters sourceParameters,
         (inputSize - sourceParameters.headerOffset) / sourceFrameSize;
     if (frameCount <= 0) return QCoreApplication::translate("FileOperations", "Cannot read a complete RAW/YUV frame with these parameters. Check the file and layout parameters.");
 
+    if (!turn && !sourceParameters.isYuv()) {
+        const int alignment = bayerSampleBlockSize(sourceParameters.bayerSampling) * 2;
+        if (targetSize.width() < alignment || targetSize.height() < alignment ||
+            (targetSize.width() % alignment) != 0 || (targetSize.height() % alignment) != 0) {
+            return QCoreApplication::translate(
+                "FileOperations",
+                "Bayer RAW output dimensions must be even (multiples of %1).")
+                .arg(alignment);
+        }
+    }
+
     RawImageParameters targetParameters = sourceParameters;
     targetParameters.size = targetSize;
     targetParameters.rowStride = 0;
@@ -507,14 +526,15 @@ QString transformRaw(const QString& path, RawImageParameters sourceParameters,
                 planes.second = rotatePlane(planes.second, (sw + 1) / 2, (sh + 1) / 2, *turn);
                 planes.third = rotatePlane(planes.third, (sw + 1) / 2, (sh + 1) / 2, *turn);
             }
-        } else {
+        } else if (sourceParameters.isYuv()) {
             planes.first = resizePlane(planes.first, sw, sh, tw, th, maximum);
-            if (sourceParameters.isYuv()) {
-                planes.second = resizePlane(planes.second, (sw + 1) / 2, (sh + 1) / 2,
-                                            (tw + 1) / 2, (th + 1) / 2, maximum);
-                planes.third = resizePlane(planes.third, (sw + 1) / 2, (sh + 1) / 2,
-                                           (tw + 1) / 2, (th + 1) / 2, maximum);
-            }
+            planes.second = resizePlane(planes.second, (sw + 1) / 2, (sh + 1) / 2,
+                                        (tw + 1) / 2, (th + 1) / 2, maximum);
+            planes.third = resizePlane(planes.third, (sw + 1) / 2, (sh + 1) / 2,
+                                       (tw + 1) / 2, (th + 1) / 2, maximum);
+        } else {
+            planes.first = resizeBayer(planes.first, sourceParameters.size, targetSize, maximum,
+                                       sourceParameters.bayerSampling);
         }
         const QByteArray output = packFrame(planes, targetParameters);
         if (saved.write(output) != output.size()) return saved.errorString();
@@ -529,10 +549,38 @@ QString transformRaw(const QString& path, RawImageParameters sourceParameters,
     return {};
 }
 
+bool isAnimatedPngFile(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    if (file.read(8) != QByteArrayLiteral("\x89PNG\r\n\x1a\n")) return false;
+    while (!file.atEnd()) {
+        const QByteArray header = file.read(8);
+        if (header.size() != 8) return false;
+        const quint32 length =
+            (static_cast<quint32>(static_cast<uchar>(header.at(0))) << 24) |
+            (static_cast<quint32>(static_cast<uchar>(header.at(1))) << 16) |
+            (static_cast<quint32>(static_cast<uchar>(header.at(2))) << 8) |
+            static_cast<quint32>(static_cast<uchar>(header.at(3)));
+        const QByteArrayView type(header.constData() + 4, 4);
+        if (type == "acTL") return true;
+        if (type == "IDAT" || type == "IEND") return false;
+        if (!file.seek(file.pos() + static_cast<qint64>(length) + 4)) return false;
+    }
+    return false;
+}
+
 QString loadEncoded(const QString& path, QImage& image) {
-    QImageReader reader(path);
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    QImageReader reader = suffix == QStringLiteral("dib")
+        ? QImageReader(path, QByteArrayLiteral("bmp"))
+        : QImageReader(path);
+    reader.setDecideFormatFromContent(true);
     if (QtImageDecoder::isDisabledFormat(reader.format()))
         return QCoreApplication::translate("FileOperations", "This image format is read-only.");
+    if (reader.imageCount() > 1 ||
+        (reader.format().compare("png", Qt::CaseInsensitive) == 0 && isAnimatedPngFile(path))) {
+        return QCoreApplication::translate("FileOperations", "Multi-frame and animated images are read-only.");
+    }
     reader.setAutoTransform(true);
     image = reader.read();
     return image.isNull() ? reader.errorString() : QString{};
@@ -560,30 +608,50 @@ QStringList ImageTransformer::companionPaths(const QString& path) {
 QString ImageTransformer::ensureBackup(const QString& path) {
     if (canRestore(path)) return {};
     if (!QFileInfo::exists(path)) return QCoreApplication::translate("FileOperations", "The selected image no longer exists.");
-    if (!QFile::copy(path, backupPath(path))) return QCoreApplication::translate("FileOperations", "Unable to create the original backup. Choose another location and try again.");
+    // Self-heal any orphaned or partial backup artifacts left by an interrupted edit.
+    const QString backup = backupPath(path);
+    const QString manifestPath = backupManifestPath(path);
+    QFile::remove(backup);
+    QFile::remove(manifestPath);
+    QFile::remove(RawPresetStore::sidecarPath(backup));
+
+    QFile sourceFile(path);
+    if (!sourceFile.open(QIODevice::ReadOnly))
+        return QCoreApplication::translate("FileOperations", "Unable to create the original backup. Choose another location and try again.");
+    QSaveFile savedBackup(backup);
+    if (!savedBackup.open(QIODevice::WriteOnly) ||
+        !copyBytes(sourceFile, savedBackup, sourceFile.size()).isEmpty() ||
+        !savedBackup.commit()) {
+        savedBackup.cancelWriting();
+        return QCoreApplication::translate("FileOperations", "Unable to create the original backup. Choose another location and try again.");
+    }
+    sourceFile.close();
+
     QJsonObject manifest;
     const QString rawSidecar = RawPresetStore::sidecarPath(path);
     if (QFile sidecar(rawSidecar); sidecar.open(QIODevice::ReadOnly))
         manifest.insert(QStringLiteral("rawSidecar"),
                         QString::fromLatin1(sidecar.readAll().toBase64()));
     manifest.insert(QStringLiteral("hadRawSidecar"), QFileInfo::exists(rawSidecar));
-    QSaveFile saved(backupManifestPath(path));
+    QSaveFile saved(manifestPath);
     if (!saved.open(QIODevice::WriteOnly) ||
         saved.write(QJsonDocument(manifest).toJson(QJsonDocument::Compact)) < 0 ||
         !saved.commit()) {
-        QFile::remove(backupPath(path));
+        QFile::remove(backup);
         return QCoreApplication::translate("FileOperations", "Unable to save restore information. Choose another location and try again.");
     }
     return {};
 }
 
 bool ImageTransformer::supportsEditing(const QString& path) {
-    const auto suffix = QFileInfo(path).suffix().toLower();
-#ifdef LUMEN_MULTIFRAME_TIFF
-    // In-place edits would collapse TIFF directories and can lose GeoTIFF tags.
-    if (suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff")) return false;
-#endif
-    return !JxlExrDecoder::supportsPath(path) && !QtImageDecoder::isDisabledFormat(suffix.toLatin1());
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (suffix.isEmpty() || QtImageDecoder::isDisabledFormat(suffix.toLatin1())) return false;
+    // Strict whitelist: never allow in-place destructive editing of Camera RAW,
+    // multi-frame sequences (APNG/MPO/GIF/WebP/TIFF/DICOM), or JXL/EXR containers.
+    return suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg") ||
+           suffix == QStringLiteral("png") || suffix == QStringLiteral("bmp") ||
+           suffix == QStringLiteral("dib") || suffix == QStringLiteral("raw") ||
+           suffix == QStringLiteral("yuv") || suffix == QStringLiteral("rkraw");
 }
 
 QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,

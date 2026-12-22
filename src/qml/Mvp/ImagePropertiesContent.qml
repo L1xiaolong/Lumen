@@ -71,12 +71,17 @@ Rectangle {
     function openExport() {
         if (!controller || !hasItem || controller.directory) return
         controller.requestHistogram(1)
+        const targetUrl = controller.suggestedExportTargetUrl()
         let folder = controller.suggestedExportFolder()
         if (!folder || folder.toString().length === 0)
             folder = StandardPaths.writableLocation(StandardPaths.PicturesLocation)
         propertiesExportDialog.currentFolder = folder
-        propertiesExportDialog.selectedFile = propertiesExportDialog.currentFolder
-                + "/" + controller.suggestedExportFileName()
+        if (targetUrl && targetUrl.toString().length > 0) {
+            propertiesExportDialog.selectedFile = targetUrl
+        } else {
+            const base = folder.toString().replace(/\/+$/, "")
+            propertiesExportDialog.selectedFile = base + "/" + controller.suggestedExportFileName()
+        }
         propertiesExportDialog.open()
     }
 

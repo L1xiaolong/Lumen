@@ -415,6 +415,7 @@ QImage quickPngPreview([[maybe_unused]] const DecodeRequest& request,
         return {};
     }
     const QSize source(static_cast<int>(rawWidth), static_cast<int>(rawHeight));
+    const QColorSpace colorSpace = pngColorSpace(png, info);
     // Large RGB and RGBA rasters store an RGBA overview after the native
     // rows. Read that suffix directly without mapping the full raster.
     if (source.width() > 4096 || source.height() > 4096) {
@@ -427,13 +428,18 @@ QImage quickPngPreview([[maybe_unused]] const DecodeRequest& request,
             if (cached.open(QIODevice::ReadOnly) && cached.size() == offset + bytes && cached.seek(offset) &&
                 request.prepareAllocation(bytes)) {
                 QImage image(size, QImage::Format_RGBA8888);
-                if (!image.isNull() && cached.read(reinterpret_cast<char*>(image.bits()), bytes) == bytes)
-                    return sampleRaster(image, image.rect(), boundedSize(source, {1024, 1024}));
+                if (!image.isNull() && cached.read(reinterpret_cast<char*>(image.bits()), bytes) == bytes) {
+                    QImage preview = sampleRaster(image, image.rect(), boundedSize(source, {1024, 1024}));
+                    if (colorSpace.isValid()) preview.setColorSpace(colorSpace);
+                    return preview;
+                }
             }
         }
     }
-    return streamPngOverview(request, file, source, boundedSize(source, {1024, 1024}),
-                             type == PNG_COLOR_TYPE_RGB ? 3 : 4, retireAfterPaint);
+    QImage preview = streamPngOverview(request, file, source, boundedSize(source, {1024, 1024}),
+                                       type == PNG_COLOR_TYPE_RGB ? 3 : 4, retireAfterPaint);
+    if (!preview.isNull() && colorSpace.isValid()) preview.setColorSpace(colorSpace);
+    return preview;
 #else
     return {};
 #endif

@@ -4,6 +4,7 @@ ImageCanvas {
     id: root
 
     property var controller: null
+    property var attachedController: null
     property var settingsController: null
 
     presentationMode: controller ? controller.presentationMode : 0
@@ -14,14 +15,14 @@ ImageCanvas {
     smoothDisplay: !settingsController || settingsController.smoothDisplay === undefined
                    ? true : settingsController.smoothDisplay
 
-    onControllerChanged: {
-        if (controller)
+    function attachIfNeeded() {
+        if (controller && controller !== attachedController) {
+            attachedController = controller
             controller.attachCanvas(root)
+        }
     }
-    Component.onCompleted: {
-        if (controller)
-            controller.attachCanvas(root)
-    }
+    onControllerChanged: attachIfNeeded()
+    Component.onCompleted: attachIfNeeded()
     onCompareAmountChanged: {
         if (controller)
             controller.setSplitAmount(root.compareAmount)

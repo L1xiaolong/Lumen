@@ -33,6 +33,7 @@ Dialog {
         ignoreUnknownSignals: true
         function onTransformFinished(summary, errors) {
             if (!root.awaitingResize) return
+            awaitingUnlockTimer.stop()
             root.awaitingResize = false
             if (errors.length === 0) {
                 root.close()
@@ -44,6 +45,35 @@ Dialog {
                 root.errorText = errors[0]
             }
         }
+        function onTransformBusyChanged() {
+            if (root.awaitingResize && root.controller && !root.controller.transformBusy)
+                awaitingUnlockTimer.restart()
+        }
+    }
+    Timer {
+        id: awaitingUnlockTimer
+        interval: 300
+        onTriggered: {
+            if (root.awaitingResize && (!root.controller || !root.controller.transformBusy)) {
+                root.awaitingResize = false
+                root.errorText = qsTr("Resize operation was interrupted. Please try again.")
+            }
+        }
+    }
+    Timer {
+        id: resizeSafetyTimer
+        interval: 60000
+        running: root.awaitingResize
+        onTriggered: {
+            if (root.awaitingResize && (!root.controller || !root.controller.transformBusy)) {
+                root.awaitingResize = false
+                root.errorText = qsTr("Resize did not complete. Please try again.")
+            }
+        }
+    }
+    onClosed: {
+        awaitingUnlockTimer.stop()
+        awaitingResize = false
     }
 
     modal: true
@@ -64,6 +94,7 @@ Dialog {
         sourceHeight = Number(size.height || 0)
         percentageMode = batch
         keepAspectRatio = true
+        awaitingResize = false
         errorText = ""
         resultSummary = ""
         resultDetails = ""
@@ -420,7 +451,7 @@ Dialog {
             text: root.batch && !root.percentageMode && root.keepAspectRatio
                   ? qsTr("Fit each image within these dimensions. Originals are updated in place (undoable).")
                   : qsTr("Interpolation: bicubic · Updates original in place (undoable)")
-            color: root.errorText.length > 0 ? Theme.danger : Theme.mutedInk
+            color: Theme.mutedInk
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             font.family: Theme.uiFont

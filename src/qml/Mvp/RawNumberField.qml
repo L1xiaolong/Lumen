@@ -13,6 +13,7 @@ TextField {
     property int decimals: 0
     property real minimumValue: 0
     property real maximumValue: 1000000000
+    property string lastCommittedKey: ""
 
     function formattedValue() {
         return decimals > 0 ? Number(parameterValue).toFixed(decimals)
@@ -22,6 +23,10 @@ TextField {
         if (!acceptableInput || !controller ||
                 (editingPath.length > 0 && editingPath !== controller.path))
             return
+        const commitKey = controller.path + "|" + text
+        if (commitKey === lastCommittedKey)
+            return
+        lastCommittedKey = commitKey
         const number = Number(text)
         if (listIndex >= 0)
             controller.setListValue(parameterKey, listIndex, number)
@@ -46,7 +51,14 @@ TextField {
     font.family: Theme.monoFont
     font.pixelSize: 12
     validator: decimals > 0 ? doubleValidator : integerValidator
-    onActiveFocusChanged: if (activeFocus) editingPath = controller ? controller.path : ""
+    onParameterValueChanged: lastCommittedKey = ""
+    onTextEdited: lastCommittedKey = ""
+    onActiveFocusChanged: {
+        if (activeFocus) {
+            editingPath = controller ? controller.path : ""
+            lastCommittedKey = ""
+        }
+    }
     onEditingFinished: commit()
     onAccepted: commit()
     Keys.onEscapePressed: function(event) {

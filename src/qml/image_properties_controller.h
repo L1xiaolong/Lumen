@@ -59,6 +59,7 @@ class ImagePropertiesController final : public QObject {
     // {ok, path} on success or {ok, error} on failure.
     Q_INVOKABLE QString suggestedExportFileName() const;
     Q_INVOKABLE QUrl suggestedExportFolder() const;
+    Q_INVOKABLE QUrl suggestedExportTargetUrl() const;
     Q_INVOKABLE QVariantMap exportProperties(const QUrl& target);
 
   signals:

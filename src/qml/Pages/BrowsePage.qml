@@ -910,7 +910,7 @@ Rectangle {
                                 root.controller.navigateForward();
                                 return;
                             }
-                            if (mouse.button === Qt.RightButton) {
+                            if (mouse.button === Qt.RightButton && galleryWorkspace.currentPreviewPath.length > 0) {
                                 if (root.controller.selectedPaths.indexOf(galleryWorkspace.currentPreviewPath) < 0)
                                     root.controller.selectPath(galleryWorkspace.currentPreviewPath);
                                 galleryWorkspace.contextPath = galleryWorkspace.currentPreviewPath;
@@ -1553,7 +1553,7 @@ Rectangle {
             paneIndex: 0
             iconPrefix: root.iconPrefix
             contentInteractionEnabled: root.contentInteractionEnabled
-            onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+            onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
         }
     }
 
@@ -1599,7 +1599,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: rightPane
@@ -1612,7 +1612,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
             }
         }
     }
@@ -1660,7 +1660,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneB
@@ -1673,7 +1673,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneC
@@ -1686,7 +1686,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
             }
         }
     }
@@ -1780,7 +1780,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: topRight
@@ -1793,7 +1793,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
                 }
             }
             SplitView {
@@ -1844,7 +1844,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: bottomRight
@@ -1857,7 +1857,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
                 }
             }
         }

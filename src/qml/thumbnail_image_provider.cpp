@@ -10,21 +10,37 @@
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QMutexLocker>
 #include <QPainter>
 #include <QPointer>
 #include <QQuickTextureFactory>
+#include <QSettings>
+#include <QStyleHints>
 #include <QThread>
 #include <QUrl>
 #include <QUrlQuery>
 
 namespace mvpview {
 namespace {
-QImage placeholder(const QString& text, const QSize& size) {
+bool useDarkPlaceholder(const QUrlQuery& query) {
+    const QString requested = query.queryItemValue(QStringLiteral("theme")).trimmed().toLower();
+    if (requested == QStringLiteral("dark")) return true;
+    if (requested == QStringLiteral("light")) return false;
+    const QString theme = QSettings().value(QStringLiteral("ui/theme"), QStringLiteral("system"))
+                              .toString().trimmed().toLower();
+    if (theme == QStringLiteral("dark")) return true;
+    if (theme == QStringLiteral("light")) return false;
+    if (const auto* hints = QGuiApplication::styleHints())
+        return hints->colorScheme() == Qt::ColorScheme::Dark;
+    return false;
+}
+
+QImage placeholder(const QString& text, const QSize& size, bool darkTheme) {
     QImage image(size.expandedTo(QSize(160, 120)), QImage::Format_RGBA8888);
-    image.fill(QColor(QStringLiteral("#E8EBEB")));
+    image.fill(QColor(darkTheme ? QStringLiteral("#25272C") : QStringLiteral("#E8EBEB")));
     QPainter painter(&image);
-    painter.setPen(QColor(QStringLiteral("#69747D")));
+    painter.setPen(QColor(darkTheme ? QStringLiteral("#A8B0BA") : QStringLiteral("#69747D")));
     painter.drawText(image.rect().adjusted(12, 12, -12, -12), Qt::AlignCenter | Qt::TextWordWrap,
                      text);
     return image;
@@ -103,22 +119,23 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
         if (!loader_) { finish(); return; }
         const QString path = QUrl::fromPercentEncoding(
             id_.section(QLatin1Char('?'), 0, 0).toUtf8());
+        const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
         std::optional<RawImageParameters> parameters = loader_->rawParameters(path);
         const QPointer<ThumbnailImageResponse> self(this);
-        const bool galleryFull = id_.contains(QStringLiteral("purpose=gallery-full"));
-        const bool navigation = id_.contains(QStringLiteral("purpose=navigation"));
+        const QString purposeValue = query.queryItemValue(QStringLiteral("purpose"));
+        const bool galleryFull = purposeValue == QStringLiteral("gallery-full");
+        const bool navigation = purposeValue == QStringLiteral("navigation");
         std::optional<int> navigationFrame;
         if (navigation) {
-            const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
             bool hasFrameIndex = false;
             const int frameIndex = query.queryItemValue(QStringLiteral("frame")).toInt(&hasFrameIndex);
             if (hasFrameIndex && frameIndex >= 0) navigationFrame = frameIndex;
         }
-        const bool galleryThumbnail = id_.contains(QStringLiteral("purpose=gallery-thumbnail"));
-        const bool galleryPreview = !galleryFull && !galleryThumbnail && id_.contains(QStringLiteral("purpose=gallery"));
+        const bool galleryThumbnail = purposeValue == QStringLiteral("gallery-thumbnail");
+        const bool galleryPreview = purposeValue == QStringLiteral("gallery");
         const LoadCategory category = galleryFull || galleryPreview || galleryThumbnail
                                           ? LoadCategory::Interactive
-                                          : id_.contains(QStringLiteral("priority=near"))
+                                          : query.queryItemValue(QStringLiteral("priority")) == QStringLiteral("near")
                                                 ? LoadCategory::NearViewport
                                                 : LoadCategory::VisibleThumbnail;
         const DecodePurpose purpose = galleryFull
@@ -157,18 +174,21 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::decode(),
                 QStringLiteral("thumbnail.first_ready"), mvpview::diagnostics::startupContext(), true);
         }
+        const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
         if (image.isNull()) {
-            image = placeholder(result.rawParametersRequired ? result.error
-                                                             : QStringLiteral("Preview unavailable"),
-                                requestedSize_);
+            image = placeholder(
+                result.rawParametersRequired
+                    ? result.error
+                    : QCoreApplication::translate("ThumbnailImageProvider", "Preview unavailable"),
+                requestedSize_, useDarkPlaceholder(query));
         }
-        const auto shape = QStringView(id_).mid(id_.lastIndexOf(u'&') + 1);
-        if (shape == u"shape=list") {
+        const QString shape = query.queryItemValue(QStringLiteral("shape"));
+        if (shape == QStringLiteral("list")) {
             image = roundThumbnail(image, QSizeF(18, 18), 2.0);
-        } else if (shape.startsWith(u"shape=grid")) {
-            image = roundThumbnail(image, QSizeF(160, 120), 4.0, shape.endsWith(u"-fill"));
-        } else if (shape.startsWith(u"shape=strip")) {
-            image = roundThumbnail(image, QSizeF(114, 72), 4.0, shape.endsWith(u"-fill"));
+        } else if (shape.startsWith(QStringLiteral("grid"))) {
+            image = roundThumbnail(image, QSizeF(160, 120), 4.0, shape.endsWith(QStringLiteral("-fill")));
+        } else if (shape.startsWith(QStringLiteral("strip"))) {
+            image = roundThumbnail(image, QSizeF(114, 72), 4.0, shape.endsWith(QStringLiteral("-fill")));
         }
         {
             const QMutexLocker lock(&mutex_);
@@ -197,9 +217,10 @@ ThumbnailImageProvider::ThumbnailImageProvider(ImageLoader* loader) : loader_(lo
 
 QQuickImageResponse* ThumbnailImageProvider::requestImageResponse(const QString& id,
                                                                   const QSize& requestedSize) {
-    const bool galleryFull = id.contains(QStringLiteral("purpose=gallery-full"));
-    const bool galleryThumbnail = id.contains(QStringLiteral("purpose=gallery-thumbnail"));
-    const bool galleryPreview = !galleryFull && !galleryThumbnail && id.contains(QStringLiteral("purpose=gallery"));
+    const QUrlQuery query(id.section(QLatin1Char('?'), 1));
+    const QString purposeValue = query.queryItemValue(QStringLiteral("purpose"));
+    const bool galleryFull = purposeValue == QStringLiteral("gallery-full");
+    const bool galleryPreview = purposeValue == QStringLiteral("gallery");
     const QSize target = galleryFull
                              ? QSize{}
                              : galleryPreview ? requestedSize.boundedTo(QSize(2048, 2048))

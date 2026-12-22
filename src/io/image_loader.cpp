@@ -661,6 +661,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
             QMetaObject::invokeMethod(
                 self,
                 [self, completion = [self, resultReservation, result = std::move(result), key, keyPrefix, decoderIdentity, purpose = request.purpose,
+                 frameIndex = request.frameIndex.value_or(0),
                  obsoletePreviewPrefixes, coveringPreviewPrefixes, coveringFullPrefix,
                  headerlessKey, presetRevision, rockchip,
                  sourcePath = request.path, generation, activeConsumers, diskHit, metadataOnly = bool(request.metadataSource),
@@ -717,7 +718,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                                 self->previewCache_.erase(prefix + suffix);
                         }
 
-                        if (purpose == DecodePurpose::Thumbnail) {
+                        if (purpose == DecodePurpose::Thumbnail && frameIndex == 0) {
                             const QSize sourceSize = result.frame->metadata.sourceSize.isValid()
                                                          ? result.frame->metadata.sourceSize
                                                          : result.frame->descriptor.size;

@@ -353,6 +353,9 @@ Item {
             id: centerGroup
             readonly property real minX: leftGroup.x + leftGroup.width + 10
             readonly property real maxX: rightGroup.x - 10
+            readonly property real availableWidth: Math.max(0, maxX - minX)
+            width: Math.min(implicitWidth, availableWidth)
+            clip: width < implicitWidth
             x: Math.max(minX, Math.min(maxX - width, (parent.width - root.captionButtonsWidth - width) / 2))
             anchors.verticalCenter: parent.verticalCenter
             spacing: 6
@@ -1160,12 +1163,12 @@ Item {
     }
 
     Shortcut {
-        enabled: root.visible && !root.hasBlockingModal && !!root.comparisonCanvas
+        enabled: root.imageShortcutsEnabled && !!root.comparisonCanvas
         sequences: ["+", "="]
         onActivated: root.comparisonCanvas.zoomBy(1.25, root.selectedSlot)
     }
     Shortcut {
-        enabled: root.visible && !root.hasBlockingModal && !!root.comparisonCanvas
+        enabled: root.imageShortcutsEnabled && !!root.comparisonCanvas
         sequence: "-"
         onActivated: root.comparisonCanvas.zoomBy(0.8, root.selectedSlot)
     }

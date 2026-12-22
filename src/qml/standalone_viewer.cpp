@@ -1,3 +1,4 @@
+#include "qml/file_catalog_bus.h"
 #include "qml/standalone_viewer.h"
 
 #include "core/platform_path.h"
@@ -150,6 +151,13 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     connect(&settings, &AppSettings::languageChanged,
             &properties_, &ImagePropertiesController::retranslate);
     connect(&settings, &AppSettings::colorDisplayChanged, &controller_, &FullScreenController::reload);
+    auto& bus = FileCatalogBus::instance();
+    connect(&bus, &FileCatalogBus::fileMoved, this, &StandaloneViewer::applyFileMove);
+    connect(&bus, &FileCatalogBus::fileRemoved, this, [this](const QString& path) {
+        applyFileMove(path, {});
+    });
+    connect(&bus, &FileCatalogBus::fileEdited, this, &StandaloneViewer::reloadIfCurrent);
+    connect(&bus, &FileCatalogBus::fileUndone, this, &StandaloneViewer::applyFileUndo);
     connect(&controller_, &FullScreenController::closeRequested, this, &StandaloneViewer::close,
             Qt::QueuedConnection);
     connect(&controller_, &FullScreenController::filesystemChanged, this,

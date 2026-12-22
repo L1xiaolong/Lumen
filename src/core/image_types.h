@@ -169,6 +169,11 @@ struct ImageFrame {
     // Registered after immutable pixel preparation; retained by cache/session/upload owners.
     PixelMemoryOwnership pixelOwnership;
 
+    [[nodiscard]] const PlaneBufferSet* planeBufferSet() const {
+        const auto* planes = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&storage);
+        return planes && *planes ? planes->get() : nullptr;
+    }
+
     [[nodiscard]] const QImage* qImage() const {
         if (const auto* image = std::get_if<QImage>(&storage)) {
             return image;

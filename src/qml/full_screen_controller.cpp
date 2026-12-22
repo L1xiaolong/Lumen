@@ -1,5 +1,6 @@
 #include "diagnostics/diagnostics.h"
 #include "qml/browse_controller.h"
+#include "qml/file_catalog_bus.h"
 #include "qml/full_screen_controller.h"
 
 #include "core/comparison_pixel_probe.h"
@@ -43,6 +44,15 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
         if (RawImageDecoder::isRockchipRaw(path)) loadFlatFrame(frameIndex_);
         else reload();
     });
+    auto& bus = FileCatalogBus::instance();
+    connect(&bus, &FileCatalogBus::fileMoved, this, &FullScreenController::applyFileMove);
+    connect(&bus, &FileCatalogBus::fileRemoved, this, [this](const QString& path) {
+        applyFileMove(path, {});
+    });
+    connect(&bus, &FileCatalogBus::fileEdited, this, [this](const QString& path) {
+        if (!currentPath().isEmpty() && currentPath() == path) reload();
+    });
+    connect(&bus, &FileCatalogBus::fileUndone, this, &FullScreenController::applyFileUndo);
     connect(&fullLoadTimer_, &QTimer::timeout, this, [this] {
         if (!frame_ || fullRequested_ || currentPath().isEmpty()) {
             return;
@@ -419,6 +429,7 @@ QString FullScreenController::renameCurrentTo(const QString& requestedName) {
     if (!BrowseController::renameFileWithUndo(source.absoluteFilePath(), destination, error)) return error;
     paths_[currentIndex_] = destination;
     emit filesystemChanged();
+    FileCatalogBus::instance().publishMoved(source.absoluteFilePath(), destination);
     showIndex(currentIndex_);
     return {};
 }
@@ -431,6 +442,7 @@ QString FullScreenController::moveCurrentToTrash() {
     trashedIndices_.insert(path, currentIndex_);
     removeIndex(currentIndex_);
     emit filesystemChanged();
+    FileCatalogBus::instance().publishRemoved(path);
     return errors.join(QLatin1Char('\n'));
 }
 
@@ -447,9 +459,16 @@ void FullScreenController::removeIndex(int index) {
     }
 }
 
-void FullScreenController::applyFileMove(const QString& source, const QString&) {
+void FullScreenController::applyFileMove(const QString& source, const QString& destination) {
     const auto index = paths_.indexOf(source);
     if (index < 0) return;
+    if (!destination.isEmpty() &&
+        QFileInfo(source).absolutePath() == QFileInfo(destination).absolutePath()) {
+        paths_[index] = destination;
+        if (index == currentIndex_) showIndex(currentIndex_);
+        else emit stateChanged();
+        return;
+    }
     trashedIndices_.insert(source, static_cast<int>(index));
     removeIndex(static_cast<int>(index));
 }

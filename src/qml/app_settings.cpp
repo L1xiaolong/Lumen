@@ -661,7 +661,7 @@ void AppSettings::setCanvasBackground(const QString& background) {
         return;
     canvasBackground_ = normalized;
     QSettings().setValue(QLatin1String(kCanvasBackgroundKey), normalized);
-    emit colorDisplayChanged();
+    emit canvasBackgroundChanged();
 }
 
 void AppSettings::setThumbnailPresentation(const QString& mode) {

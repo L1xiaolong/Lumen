@@ -27,6 +27,8 @@ layout(std140, binding = 7) uniform BayerParameters {
     vec4 levelsAndGamma;
     vec4 whiteBalance;
     mat3 colorCorrection;
+    mat3 displayGamut;
+    vec4 displayColorParams;
 };
 
 layout(std140, binding = 8) uniform SourceParameters {
@@ -188,7 +190,7 @@ vec4 sampleBayer() {
     }
     vec3 balanced = limitBayerHighlights(sums / max(counts, vec3(1.0)), peaks, whiteBalance.rgb);
     vec3 corrected = clamp(colorCorrection * balanced, 0.0, 1.0);
-    return vec4(pow(corrected, vec3(1.0 / levelsAndGamma.z)), 1.0);
+    return vec4(encodeBayerDisplay(corrected, displayGamut, levelsAndGamma.z, displayColorParams), 1.0);
 }
 
 void main() {

@@ -997,7 +997,7 @@ Rectangle {
         }
         Shortcut {
             sequence: "Esc"
-            enabled: root.visible && root.active && searchPopup.visible
+            enabled: root.visible && root.active && searchPopup.visible && !paneSearch.activeFocus
             onActivated: root.closeSearch()
         }
         Timer {

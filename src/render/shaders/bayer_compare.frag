@@ -13,6 +13,8 @@ layout(std140, binding = 3) uniform PrimaryBayerParameters {
     vec4 primaryLevelsAndGamma;
     vec4 primaryWhiteBalance;
     mat3 primaryColorCorrection;
+    mat3 primaryDisplayGamut;
+    vec4 primaryDisplayColorParams;
 };
 layout(std140, binding = 4) uniform CandidateBayerParameters {
     vec4 candidateImageAndStorage;
@@ -20,6 +22,8 @@ layout(std140, binding = 4) uniform CandidateBayerParameters {
     vec4 candidateLevelsAndGamma;
     vec4 candidateWhiteBalance;
     mat3 candidateColorCorrection;
+    mat3 candidateDisplayGamut;
+    vec4 candidateDisplayColorParams;
 };
 layout(std140, binding = 5) uniform CompareParameters {
     vec4 compareParams;       // mode, split position, devicePixelRatio, unused
@@ -198,7 +202,8 @@ vec3 primaryDisplayRgb(vec2 displayUv) {
     }
     vec3 balanced = limitBayerHighlights(sums / max(counts, vec3(1.0)), peaks, primaryWhiteBalance.rgb);
     vec3 corrected = clamp(primaryColorCorrection * balanced, 0.0, 1.0);
-    return pow(corrected, vec3(1.0 / primaryLevelsAndGamma.z));
+    return encodeBayerDisplay(corrected, primaryDisplayGamut, primaryLevelsAndGamma.z,
+                              primaryDisplayColorParams);
 }
 
 vec3 candidateDisplayRgb(vec2 displayUv) {
@@ -241,11 +246,12 @@ vec3 candidateDisplayRgb(vec2 displayUv) {
     }
     vec3 balanced = limitBayerHighlights(sums / max(counts, vec3(1.0)), peaks, candidateWhiteBalance.rgb);
     vec3 corrected = clamp(candidateColorCorrection * balanced, 0.0, 1.0);
-    return pow(corrected, vec3(1.0 / candidateLevelsAndGamma.z));
+    return encodeBayerDisplay(corrected, candidateDisplayGamut, candidateLevelsAndGamma.z,
+                              candidateDisplayColorParams);
 }
 
 void main() {
-    vec2 candidateUv = uv;
+    vec2 candidateUv = uv * comparisonTransform.xy + comparisonTransform.zw;
     bool candidateInside = all(greaterThanEqual(candidateUv, vec2(0.0))) &&
                            all(lessThanEqual(candidateUv, vec2(1.0)));
     vec4 source = vec4(primaryDisplayRgb(uv), 1.0);

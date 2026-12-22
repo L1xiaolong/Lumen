@@ -34,17 +34,20 @@ ViewState SyncGroup::relativelySynchronizedState(const ViewState& previousSource
         && std::isfinite(source.pixelsPerImagePixel)) {
         const double ratio = source.pixelsPerImagePixel / previousSource.pixelsPerImagePixel;
         result.pixelsPerImagePixel =
-            std::clamp(target.pixelsPerImagePixel * ratio, 0.005, 64.0);
+            std::clamp(target.pixelsPerImagePixel * ratio,
+                       ViewTransform::kMinimumZoom, ViewTransform::kMaximumZoom);
         result.fitMode = FitMode::Manual;
     }
     if (syncPan_) {
         // Move the point that was at each viewport's center by the same screen distance.
         // With the shared zoom ratio, this also preserves the cursor anchor across panes.
         const QPointF centerShift = previousSource.normalizedCenter - source.normalizedCenter;
-        const QSizeF displayedSize = QSizeF(sourceImageSize) * source.pixelsPerImagePixel;
-        const QPointF viewportDelta(centerShift.x() * displayedSize.width(),
-                                    centerShift.y() * displayedSize.height());
-        result = ViewTransform::panBy(result, viewportDelta, targetImageSize);
+        if (!qFuzzyIsNull(centerShift.x()) || !qFuzzyIsNull(centerShift.y())) {
+            const QSizeF displayedSize = QSizeF(sourceImageSize) * source.pixelsPerImagePixel;
+            const QPointF viewportDelta(centerShift.x() * displayedSize.width(),
+                                        centerShift.y() * displayedSize.height());
+            result = ViewTransform::panBy(result, viewportDelta, targetImageSize);
+        }
     }
     if (syncRoi_) {
         result.normalizedRoi = source.normalizedRoi;

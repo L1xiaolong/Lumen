@@ -52,7 +52,7 @@ class AppSettings final : public QObject {
     Q_PROPERTY(bool honorExifOrientation READ honorExifOrientation WRITE setHonorExifOrientation
                    NOTIFY colorDisplayChanged)
     Q_PROPERTY(QString canvasBackground READ canvasBackground WRITE setCanvasBackground NOTIFY
-                   colorDisplayChanged)
+                   canvasBackgroundChanged)
     Q_PROPERTY(QString thumbnailPresentation READ thumbnailPresentation WRITE setThumbnailPresentation
                    NOTIFY thumbnailPresentationChanged)
     Q_PROPERTY(bool showThumbnailFormatBadges READ showThumbnailFormatBadges WRITE
@@ -174,6 +174,7 @@ class AppSettings final : public QObject {
     void quitForUpdateRequested();
     void shortcutsChanged();
     void colorDisplayChanged();
+    void canvasBackgroundChanged();
     void thumbnailPresentationChanged();
     void showThumbnailFormatBadgesChanged();
     void smoothDisplayChanged();

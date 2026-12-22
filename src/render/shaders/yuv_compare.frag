@@ -116,7 +116,7 @@ vec3 sampleCandidateCode(vec2 displayUv) {
 }
 
 void main() {
-    vec2 candidateUv = uv;
+    vec2 candidateUv = uv * comparisonTransform.xy + comparisonTransform.zw;
     bool candidateInside = all(greaterThanEqual(candidateUv, vec2(0.0))) &&
                            all(lessThanEqual(candidateUv, vec2(1.0)));
     vec3 primaryCode = samplePrimaryCode(uv);

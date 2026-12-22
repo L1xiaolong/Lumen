@@ -4,6 +4,7 @@
 #include "core/format_utils.h"
 #include "core/raw_plane_access.h"
 #include "core/raw_plane_histogram.h"
+#include "io/camera_raw_decoder.h"
 #include "io/image_loader.h"
 #include "io/sequence_image_codec.h"
 #include "io/jxl_exr_decoder.h"
@@ -268,12 +269,50 @@ QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<
                 {QStringLiteral("floatingPoint"), true}, {QStringLiteral("channels"), channels}};
     }
     QImage image;
+    int bits = 0;
     if (frame.mappedPixels.tiles) {
+        // analyzeNativeRgb() reads native full-resolution pixels via tiles->pixel(point)
+        // across tiles->extent; preserve descriptor bit depth rather than overview depth.
         image = frame.mappedPixels.tiles->overview;
+        bits = std::max(frame.descriptor.validBits,
+                        (image.format() == QImage::Format_Grayscale16 || image.depth() > 32) ? 16 : 8);
     } else if (!frame.mappedPixels.isNull()) {
         image = frame.mappedPixels.image;
-    } else if (frame.frameFileFormat == QStringLiteral("tif") ||
-               frame.frameFileFormat == QStringLiteral("tiff")) {
+    } else if (JxlExrDecoder::supportsPath(path)) {
+        DecodeRequest req(path, DecodePurpose::Full);
+        const DecodeResult decoded = JxlExrDecoder().decode(req);
+        if (decoded.frame) {
+            if (const QImage* qimg = decoded.frame->qImage()) {
+                image = *qimg;
+                bits = decoded.frame->descriptor.validBits;
+            }
+        }
+    } else if (CameraRawDecoder::isAvailable() && CameraRawDecoder().canDecode(path)) {
+        const auto* planes = frame.planeBufferSet();
+        const QSize sourceSize = frame.metadata.sourceSize.isValid() ? frame.metadata.sourceSize : frame.descriptor.size;
+        if (planes && planes->renderFromDisplayImage && !planes->displayImage.isNull() &&
+            (!sourceSize.isValid() || planes->displayImage.size() == sourceSize)) {
+            image = planes->displayImage;
+            bits = frame.descriptor.validBits;
+        } else if (const QImage* qimg = frame.qImage(); qimg && !qimg->isNull() &&
+                   (!sourceSize.isValid() || qimg->size() == sourceSize)) {
+            image = *qimg;
+            bits = frame.descriptor.validBits;
+        } else {
+            DecodeRequest req(path, DecodePurpose::Full);
+            req.requireDisplayImage = true;
+            const DecodeResult decoded = CameraRawDecoder().decode(req);
+            if (decoded.frame) {
+                if (const auto* decodedPlanes = decoded.frame->planeBufferSet();
+                    decodedPlanes && !decodedPlanes->displayImage.isNull()) {
+                    image = decodedPlanes->displayImage;
+                } else if (const QImage* qimg = decoded.frame->qImage()) {
+                    image = *qimg;
+                }
+                bits = decoded.frame->descriptor.validBits;
+            }
+        }
+    } else if (!frame.frameFileFormat.isEmpty() || frame.frameCount > 1) {
         auto sequence = readSequenceImage({path, DecodePurpose::Full, {}, {}, frame.frameIndex});
         image = sequence ? std::move(sequence->pixels) : QImageReader(path).read();
     } else {
@@ -281,9 +320,13 @@ QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<
     }
     if (image.isNull() || cancelled())
         return {{QStringLiteral("valid"), false}, {QStringLiteral("loading"), false}};
-    const int bits = image.format() == QImage::Format_Grayscale16 || image.depth() > 32 ? 16 : 8;
+    if (bits <= 0) {
+        bits = image.format() == QImage::Format_Grayscale16 || image.depth() > 32 ? 16 : 8;
+    } else {
+        bits = bits > 8 ? 16 : 8;
+    }
     ImageFrame native;
-    native.descriptor.size = image.size();
+    native.descriptor.size = frame.mappedPixels.tiles ? frame.mappedPixels.tiles->extent : image.size();
     native.descriptor.validBits = native.descriptor.storageBits = bits;
     native.storage = std::move(image);
     native.mappedPixels = frame.mappedPixels;
@@ -617,6 +660,13 @@ QString ImagePropertiesController::suggestedExportFileName() const {
 QUrl ImagePropertiesController::suggestedExportFolder() const {
     if (path_.isEmpty()) return {};
     return QUrl::fromLocalFile(QFileInfo(path_).absolutePath());
+}
+
+QUrl ImagePropertiesController::suggestedExportTargetUrl() const {
+    if (path_.isEmpty()) return {};
+    const QString fileName = suggestedExportFileName();
+    const QDir folder(QFileInfo(path_).absolutePath());
+    return QUrl::fromLocalFile(fileName.isEmpty() ? folder.absolutePath() : folder.filePath(fileName));
 }
 
 QVariantMap ImagePropertiesController::exportProperties(const QUrl& target) {

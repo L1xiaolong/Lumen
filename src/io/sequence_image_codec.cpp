@@ -1,4 +1,5 @@
 #include "io/sequence_image_codec.h"
+#include "io/qt_image_decoder.h"
 
 #include <QBuffer>
 #include <QCache>
@@ -43,6 +44,56 @@ bool prepare(const DecodeRequest& request, QSize size, qsizetype bytesPerPixel) 
     return !size.isEmpty() && request.prepareAllocation(estimatedPixelBytes(size, bytesPerPixel));
 }
 
+QImage orientImage(QImage image, uint16_t orientation) {
+    switch (orientation) {
+    case 2: return image.flipped(Qt::Horizontal);
+    case 3: return image.flipped(Qt::Horizontal | Qt::Vertical);
+    case 4: return image.flipped(Qt::Vertical);
+    case 5: return image.flipped(Qt::Vertical).transformed(QTransform().rotate(90));
+    case 6: return image.transformed(QTransform().rotate(90));
+    case 7: return image.flipped(Qt::Horizontal).transformed(QTransform().rotate(90));
+    case 8: return image.transformed(QTransform().rotate(270));
+    default: return image;
+    }
+}
+
+#ifdef LUMEN_MULTIFRAME_WEBP
+uint16_t parseExifOrientation(const uint8_t* bytes, std::size_t size) {
+    if (!bytes || size < 8) return 1;
+    if (size >= 6 && std::memcmp(bytes, "Exif\0\0", 6) == 0) {
+        bytes += 6;
+        size -= 6;
+    }
+    if (size < 8) return 1;
+    const bool littleEndian = bytes[0] == 'I' && bytes[1] == 'I';
+    const bool bigEndian = bytes[0] == 'M' && bytes[1] == 'M';
+    if (!littleEndian && !bigEndian) return 1;
+    const auto read16 = [&](std::size_t offset) -> uint16_t {
+        return littleEndian ? qFromLittleEndian<uint16_t>(bytes + offset)
+                            : qFromBigEndian<uint16_t>(bytes + offset);
+    };
+    const auto read32 = [&](std::size_t offset) -> uint32_t {
+        return littleEndian ? qFromLittleEndian<uint32_t>(bytes + offset)
+                            : qFromBigEndian<uint32_t>(bytes + offset);
+    };
+    if (read16(2) != 42) return 1;
+    const uint32_t ifdOffset = read32(4);
+    if (ifdOffset > size || size - ifdOffset < 2) return 1;
+    const uint16_t entryCount = read16(ifdOffset);
+    std::size_t cursor = std::size_t(ifdOffset) + 2;
+    for (uint16_t i = 0; i < entryCount && cursor + 12 <= size; ++i, cursor += 12) {
+        const uint16_t tag = read16(cursor);
+        const uint16_t type = read16(cursor + 2);
+        const uint32_t count = read32(cursor + 4);
+        if (tag == 0x0112 && type == 3 && count >= 1) {
+            const uint16_t orientation = read16(cursor + 8);
+            return orientation >= 1 && orientation <= 8 ? orientation : 1;
+        }
+    }
+    return 1;
+}
+#endif
+
 constexpr QByteArrayView pngSignature("\x89PNG\r\n\x1a\n", 8);
 
 quint32 read32(QByteArrayView bytes, qsizetype index = 0) {
@@ -77,12 +128,14 @@ std::optional<SequenceImage> readApng(const DecodeRequest& request) {
     const int index = request.frameIndex.value_or(0);
     QByteArray header;
     QByteArray sharedChunks;
+    QByteArray pendingFrameHeader;
     QByteArray framePng;
     QImage canvas;
     PngFrame frame;
     QSize canvasSize;
     int count = 0;
     int current = -1;
+    bool frameHeaderPending = false;
     bool hasCompressedData = false;
     bool seenIdat = false;
     quint32 sequence = 0;
@@ -163,15 +216,23 @@ std::optional<SequenceImage> readApng(const DecodeRequest& request) {
                      quint8(data.at(25))};
             ++current;
             hasCompressedData = false;
-            QByteArray frameHeader = header;
-            qToBigEndian(width, frameHeader.data());
-            qToBigEndian(height, frameHeader.data() + 4);
-            framePng = pngSignature.toByteArray();
-            appendPngChunk(framePng, "IHDR", frameHeader);
-            framePng.append(sharedChunks);
+            pendingFrameHeader = header;
+            qToBigEndian(width, pendingFrameHeader.data());
+            qToBigEndian(height, pendingFrameHeader.data() + 4);
+            framePng.clear();
+            frameHeaderPending = true;
         } else if (type == "IDAT" || type == "fdAT") {
-            if (current < 0 || (type == "fdAT" && (data.size() < 4 || read32(data) != sequence++)) ||
-                framePng.size() + data.size() > chunkLimit) break;
+            if (current < 0 || (type == "fdAT" && (data.size() < 4 || read32(data) != sequence++)))
+                break;
+            if (frameHeaderPending) {
+                // Assemble IHDR + sharedChunks (PLTE/tRNS/iCCP/...) on the first compressed chunk
+                // so palettes and profiles placed between fcTL and IDAT are preserved on frame 0.
+                framePng = pngSignature.toByteArray();
+                appendPngChunk(framePng, "IHDR", pendingFrameHeader);
+                framePng.append(sharedChunks);
+                frameHeaderPending = false;
+            }
+            if (framePng.size() + data.size() > chunkLimit) break;
             appendPngChunk(framePng, "IDAT", type == "IDAT" ? QByteArrayView(data)
                                                              : QByteArrayView(data).sliced(4));
             hasCompressedData = true;
@@ -251,7 +312,7 @@ SequenceImage readMpo(const DecodeRequest& request) {
     QBuffer frameData;
     frameData.setData(QByteArray::fromRawData(frame->jpeg.data(), frame->jpeg.size()));
     QImageReader reader(&frameData, "jpeg");
-    reader.setAutoTransform(true);
+    reader.setAutoTransform(QtImageDecoder::autoOrientationEnabled());
     if (!prepare(request, reader.size(), 24)) return invalid(format);
     return {reader.read(), frame->count, format, {}};
 }
@@ -281,16 +342,7 @@ TiffPtr openTiff(QIODevice& file, const char* mode) {
 }
 
 QImage orientTiff(QImage image, uint16_t orientation) {
-    switch (orientation) {
-    case ORIENTATION_TOPRIGHT: return image.flipped(Qt::Horizontal);
-    case ORIENTATION_BOTRIGHT: return image.flipped(Qt::Horizontal | Qt::Vertical);
-    case ORIENTATION_BOTLEFT: return image.flipped(Qt::Vertical);
-    case ORIENTATION_LEFTTOP: return image.flipped(Qt::Vertical).transformed(QTransform().rotate(90));
-    case ORIENTATION_RIGHTTOP: return image.transformed(QTransform().rotate(90));
-    case ORIENTATION_RIGHTBOT: return image.flipped(Qt::Horizontal).transformed(QTransform().rotate(90));
-    case ORIENTATION_LEFTBOT: return image.transformed(QTransform().rotate(270));
-    default: return image;
-    }
+    return orientImage(std::move(image), orientation);
 }
 
 // Shared by the normal decoder and the viewport reader so it treats alpha and
@@ -313,9 +365,9 @@ struct TiffLayout {
     }
 
     QImage::Format format() const {
-        if (bits == 8) return gray ? QImage::Format_Grayscale8 :
+        if (bits == 8) return (gray && !alpha) ? QImage::Format_Grayscale8 :
             associated ? QImage::Format_RGBA8888_Premultiplied : QImage::Format_RGBA8888;
-        return gray ? QImage::Format_Grayscale16 :
+        return (gray && !alpha) ? QImage::Format_Grayscale16 :
             associated ? QImage::Format_RGBA64_Premultiplied : QImage::Format_RGBA64;
     }
 
@@ -323,7 +375,15 @@ struct TiffLayout {
     void copyPixel(const Channel* source, Channel* target) const {
         constexpr auto opaque = std::numeric_limits<Channel>::max();
         if (gray) {
-            target[0] = whiteIsZero ? Channel(opaque - source[0]) : source[0];
+            const Channel value = whiteIsZero ? Channel(opaque - source[0]) : source[0];
+            if (!alpha) {
+                target[0] = value;
+                return;
+            }
+            target[0] = value;
+            target[1] = value;
+            target[2] = value;
+            target[3] = source[1];
             return;
         }
         target[0] = source[0];
@@ -561,6 +621,8 @@ SequenceImage readTiff(const DecodeRequest& request) {
     TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_ORIENTATION, &orientation);
     TIFFGetFieldDefaulted(tiff.get(), TIFFTAG_SAMPLEFORMAT, &sampleFormat);
     if (!width || !height || width > INT_MAX || height > INT_MAX) return invalid(format);
+    const bool autoOrient = QtImageDecoder::autoOrientationEnabled();
+    if (!autoOrient) orientation = ORIENTATION_TOPLEFT;
     const QSize size{int(width), int(height)};
     const bool transpose = orientation >= ORIENTATION_LEFTTOP && orientation <= ORIENTATION_LEFTBOT;
     const QSize sourceSize = transpose ? size.transposed() : size;
@@ -569,8 +631,15 @@ SequenceImage readTiff(const DecodeRequest& request) {
     void* profile = nullptr;
     if (TIFFGetField(tiff.get(), TIFFTAG_ICCPROFILE, &profileSize, &profile) && profile)
         colorSpace = QColorSpace::fromIccProfile(QByteArray(static_cast<const char*>(profile), profileSize));
+    uint16_t extras = 0;
+    uint16_t* extraTypes = nullptr;
+    TIFFGetField(tiff.get(), TIFFTAG_EXTRASAMPLES, &extras, &extraTypes);
+    const bool hasExtraAlpha = extras > 0 && extraTypes &&
+        (extraTypes[0] == EXTRASAMPLE_UNASSALPHA || extraTypes[0] == EXTRASAMPLE_ASSOCALPHA);
+    const bool extraAssociated = hasExtraAlpha && extraTypes[0] == EXTRASAMPLE_ASSOCALPHA;
     QImage image;
-    const bool gray = (photo == PHOTOMETRIC_MINISBLACK || photo == PHOTOMETRIC_MINISWHITE) && sampleCount == 1;
+    const bool grayPhoto = photo == PHOTOMETRIC_MINISBLACK || photo == PHOTOMETRIC_MINISWHITE;
+    const bool gray = grayPhoto && (sampleCount == 1 || (sampleCount == 2 && hasExtraAlpha));
     const bool rgb = photo == PHOTOMETRIC_RGB && sampleCount >= 3;
     if ((bits == 8 || bits == 16) && sampleFormat == SAMPLEFORMAT_UINT &&
         interleave == PLANARCONFIG_CONTIG && (gray || rgb)) {
@@ -598,17 +667,14 @@ SequenceImage readTiff(const DecodeRequest& request) {
         if (!request.prepareAllocation(addedAllocationBytes(estimatedPixelBytes(output, 24), blockBytes)))
             return invalid(format);
 
-        uint16_t extras = 0;
-        uint16_t* extraTypes = nullptr;
-        TIFFGetField(tiff.get(), TIFFTAG_EXTRASAMPLES, &extras, &extraTypes);
-        const bool alpha = rgb && sampleCount >= 4 && extras > 0 &&
-            (extraTypes[0] == EXTRASAMPLE_UNASSALPHA || extraTypes[0] == EXTRASAMPLE_ASSOCALPHA);
-        const bool associated = alpha && extraTypes[0] == EXTRASAMPLE_ASSOCALPHA;
+        const bool alpha = hasExtraAlpha && ((rgb && sampleCount >= 4) || (gray && sampleCount == 2));
+        const bool associated = alpha && extraAssociated;
         const TiffLayout layout{size, {int(blockWidth), int(blockHeight)}, sampleCount, bits, orientation,
             tiled, gray, photo == PHOTOMETRIC_MINISWHITE, alpha, associated, blockBytes};
+        const bool singleChannelGray = gray && !alpha;
         constexpr qsizetype viewportThreshold = 64 * 1024 * 1024;
         if (request.purpose == DecodePurpose::Preview &&
-            estimatedPixelBytes(sourceSize, (bits / 8) * (gray ? 1 : 4)) > viewportThreshold) {
+            estimatedPixelBytes(sourceSize, (bits / 8) * (singleChannelGray ? 1 : 4)) > viewportThreshold) {
             const auto stripHeight = std::clamp(rowsPerStrip, uint32_t(1), height);
             const auto nativeBlockBytes = tiled ? uint64_t(blockBytes) : TIFFStripSize64(tiff.get());
             const auto count = tiled ? TIFFNumberOfTiles(tiff.get()) : TIFFNumberOfStrips(tiff.get());
@@ -645,7 +711,7 @@ SequenceImage readTiff(const DecodeRequest& request) {
             QImage pixels(output, layout.format());
             if (pixels.isNull()) return {};
             QByteArray block(blockBytes, Qt::Uninitialized);
-            const int channels = gray ? 1 : 4;
+            const int channels = singleChannelGray ? 1 : 4;
             if (output != size) {
                 const auto sample = [](int i, int extent, int count) {
                     return (2LL * i + 1) * extent / (2LL * count);
@@ -686,17 +752,23 @@ SequenceImage readTiff(const DecodeRequest& request) {
         if (!prepare(request, size, 24)) return invalid(format);
         if (bits > 8) {
             QImageReader reader(request.path, "tiff");
-            reader.setAutoTransform(true);
+            reader.setAutoTransform(autoOrient);
             if (pages.at(index) != 0 && !reader.jumpToImage(int(pages.at(index)))) return invalid(format);
             image = reader.read();
         } else {
-            image = QImage(size, QImage::Format_RGBA8888_Premultiplied);
-            // Let Qt apply transposed EXIF orientations after libtiff assembles the raster.
-            if (transpose && !TIFFSetField(tiff.get(), TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT))
+            // TIFFReadRGBAImageOriented premultiplies associated/unassociated alpha in libtiff,
+            // while opaque images have A=255. Always read un-oriented and apply orientation via Qt
+            // so autoOrientationEnabled() is respected for all 8 EXIF orientations.
+            const QImage::Format rgbaFormat = hasExtraAlpha
+                ? QImage::Format_RGBA8888_Premultiplied
+                : QImage::Format_RGBA8888;
+            image = QImage(size, rgbaFormat);
+            if (!TIFFSetField(tiff.get(), TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT))
                 return invalid(format);
             if (image.isNull() || !TIFFReadRGBAImageOriented(tiff.get(), width, height,
                     reinterpret_cast<uint32_t*>(image.bits()), ORIENTATION_TOPLEFT, 1)) return invalid(format);
-            if (transpose) image = orientTiff(std::move(image), orientation);
+            if (hasExtraAlpha && !extraAssociated) image = image.convertToFormat(QImage::Format_RGBA8888);
+            if (orientation != ORIENTATION_TOPLEFT) image = orientTiff(std::move(image), orientation);
         }
     }
     if (image.isNull()) return invalid(format);
@@ -755,12 +827,22 @@ SequenceImage readWebp(const DecodeRequest& request) {
         if (request.isCancelled() || !WebPAnimDecoderGetNext(decoder.get(), &pixels, &timestamp)) return invalid(format);
     }
     QImage image = QImage(pixels, size.width(), size.height(), QImage::Format_RGBA8888).copy();
+    QColorSpace colorSpace;
     WebPChunkIterator chunk{};
     if (WebPDemuxGetChunk(demux.get(), "ICCP", 1, &chunk)) {
-        image.setColorSpace(QColorSpace::fromIccProfile(QByteArray::fromRawData(
-            reinterpret_cast<const char*>(chunk.chunk.bytes), qsizetype(chunk.chunk.size))));
+        colorSpace = QColorSpace::fromIccProfile(QByteArray::fromRawData(
+            reinterpret_cast<const char*>(chunk.chunk.bytes), qsizetype(chunk.chunk.size)));
         WebPDemuxReleaseChunkIterator(&chunk);
     }
+    if (QtImageDecoder::autoOrientationEnabled()) {
+        WebPChunkIterator exifChunk{};
+        if (WebPDemuxGetChunk(demux.get(), "EXIF", 1, &exifChunk)) {
+            const uint16_t orientation = parseExifOrientation(exifChunk.chunk.bytes, exifChunk.chunk.size);
+            WebPDemuxReleaseChunkIterator(&exifChunk);
+            if (orientation > 1) image = orientImage(std::move(image), orientation);
+        }
+    }
+    if (colorSpace.isValid()) image.setColorSpace(colorSpace);
     return {std::move(image), count, format, {}};
 }
 
@@ -821,7 +903,7 @@ bool writeGif(QIODevice& file, const QImage& image) {
 bool writeApng(QIODevice& file, const QImage& image) {
     QByteArray png;
     QBuffer buffer(&png);
-    if (!image.save(&buffer, "PNG") || png.size() < 33) return false;
+    if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "PNG") || png.size() < 33) return false;
     // The generated PNG starts with the signature and IHDR, so the animation
     // metadata can precede its first IDAT without touching the pixel encoding.
     QByteArray chunks;
@@ -878,9 +960,6 @@ bool canWriteSequenceImage(const QString& format) {
 #endif
 #ifdef LUMEN_MULTIFRAME_GIF_WRITE
     if (format == QStringLiteral("gif")) return true;
-#endif
-#ifdef LUMEN_MULTIFRAME_DICOM
-    if (isDicomFrameFormat(format)) return true;
 #endif
     return false;
 }

@@ -227,8 +227,12 @@ QStringList imageExportFormats(const QStringList& paths) {
 QStringList frameExportFormats(const QString& sourceFormat) {
     auto formats = writableExportFormats();
     if (QtImageDecoder::isDisabledFormat(sourceFormat.toLatin1())) return formats;
+    bool canPreserveSequence = canWriteSequenceImage(sourceFormat);
+#ifdef LUMEN_MULTIFRAME_DICOM
+    canPreserveSequence = canPreserveSequence || isDicomFrameFormat(sourceFormat);
+#endif
     if (sourceFormat == QStringLiteral("raw") || sourceFormat == QStringLiteral("yuv") ||
-        canWriteSequenceImage(sourceFormat) ||
+        canPreserveSequence ||
         QImageWriter::supportedImageFormats().contains(sourceFormat.toLatin1())) {
         formats.removeAll(sourceFormat);
         formats.prepend(sourceFormat);

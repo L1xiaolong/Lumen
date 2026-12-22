@@ -602,7 +602,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     if (request.purpose != DecodePurpose::Full && !developPreview) {
         const QSize thumbSize(processor->imgdata.thumbnail.twidth, processor->imgdata.thumbnail.theight);
         if (!request.prepareAllocation(estimatedPixelBytes(
-                thumbSize.isValid() ? thumbSize : metadata.sourceSize, 48)))
+                !thumbSize.isEmpty() ? thumbSize : metadata.sourceSize, 48)))
             return {{}, QStringLiteral("Cancelled")};
         if (!hasDefaultCrop && (applyOrientation || fileOrientation == ImageOrientation::Normal) &&
             processor->unpack_thumb() == LIBRAW_SUCCESS) {

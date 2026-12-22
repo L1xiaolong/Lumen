@@ -227,6 +227,7 @@ QImage orientJxl(QImage image, JxlOrientation orientation) {
 
 DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
     // Keep the buffer alive until the decoder is destroyed, including on early returns.
+    constexpr qsizetype kMaximumJxlInputBuffer = 16 * 1024 * 1024;
     QByteArray input(64 * 1024, Qt::Uninitialized);
     const auto decoder = JxlDecoderMake(nullptr);
     const QString invalid = QStringLiteral("Could not decode JPEG XL image");
@@ -260,6 +261,11 @@ DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
             if (remaining > 0)
                 std::memmove(input.data(), input.constData() + inputSize - remaining,
                              static_cast<size_t>(remaining));
+            if (remaining == input.size()) {
+                // Grow dynamically for containers with large ICC/EXIF boxes (>64 KiB).
+                if (input.size() >= kMaximumJxlInputBuffer) return {{}, invalid};
+                input.resize(std::min<qsizetype>(input.size() * 2, kMaximumJxlInputBuffer));
+            }
             const qint64 read = file.read(input.data() + remaining, input.size() - remaining);
             if (read < 0) return {{}, file.errorString()};
             inputSize = remaining + static_cast<qsizetype>(read);

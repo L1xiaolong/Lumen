@@ -1,5 +1,6 @@
 #include "qml/browse_workspace_controller.h"
 
+#include "core/platform_path.h"
 #include "io/directory_scanner.h"
 #include "io/image_loader.h"
 #include "platform/platform_services.h"
@@ -420,6 +421,10 @@ bool BrowseWorkspaceController::openDroppedUrls(const QList<QUrl>& urls, int tar
     }
     if (dirs.size() >= 2) {
         const int count = std::min<int>(static_cast<int>(dirs.size()), 4);
+        // Never destroy a pane while it has an in-flight image transform or file transfer.
+        for (int i = count; i < panes_.size(); ++i) {
+            if (panes_.at(i)->transformBusy()) return false;
+        }
         while (panes_.size() > count) {
             BrowseController* extra = panes_.takeLast();
             extra->deleteLater();
@@ -915,11 +920,20 @@ void BrowseWorkspaceController::revealProjectInFileManager(const QString& path) 
 }
 
 void BrowseWorkspaceController::followFolderChange(const QString& before, const QString& after) {
+    const QString cleanBefore = PlatformPath::normalizePath(before);
+    const QString cleanAfter = after.isEmpty() ? QString{} : PlatformPath::normalizePath(after);
+    const auto rebasePath = [&cleanBefore, &cleanAfter](const QString& target) -> QString {
+        const QString cleanTarget = PlatformPath::normalizePath(target);
+        if (pathsEqual(cleanTarget, cleanBefore)) return cleanAfter;
+        const QString relative = QDir(cleanBefore).relativeFilePath(cleanTarget);
+        if (relative.isEmpty() || relative == QStringLiteral(".")) return cleanAfter;
+        return QDir::cleanPath(cleanAfter + QLatin1Char('/') + relative);
+    };
     bool changed = false;
-    if (!after.isEmpty()) {
+    if (!cleanAfter.isEmpty()) {
         for (auto& entry : projects_) {
-            if (!pathWithinRoot(entry.path, before)) continue;
-            entry.path = after + entry.path.mid(before.size());
+            if (!pathWithinRoot(entry.path, cleanBefore)) continue;
+            entry.path = rebasePath(entry.path);
             entry.isRemoteOrRemovable = isNetworkOrRemovablePath(entry.path);
             changed = true;
         }
@@ -931,12 +945,12 @@ void BrowseWorkspaceController::followFolderChange(const QString& before, const 
     }
     for (auto* pane : std::as_const(panes_)) {
         const QString current = pane->currentDirectory();
-        if (!pathWithinRoot(current, before)) continue;
-        if (!after.isEmpty()) {
-            pane->navigateToDirectory(after + current.mid(before.size()));
+        if (!pathWithinRoot(current, cleanBefore)) continue;
+        if (!cleanAfter.isEmpty()) {
+            pane->navigateToDirectory(rebasePath(current));
             continue;
         }
-        QDir fallback(QFileInfo(before).absolutePath());
+        QDir fallback(QFileInfo(cleanBefore).absolutePath());
         while (!fallback.exists() && fallback.cdUp()) {}
         if (fallback.exists()) pane->navigateToDirectory(fallback.absolutePath());
     }
@@ -1095,13 +1109,12 @@ void BrowseWorkspaceController::refreshProjectsAvailability() {
                 emit self->projectsChanged();
             }
 
-            // If an open pane was showing a locally deleted project, clear it gracefully.
+            // If any open panes were showing a locally deleted project, close all of them gracefully.
             for (const QString& deletedPath : prunedLocalPaths) {
-                for (int i = 0; i < self->panes_.size(); ++i) {
+                for (int i = static_cast<int>(self->panes_.size()) - 1; i >= 0; --i) {
                     const QString cur = self->panes_.at(i)->currentDirectory();
                     if (!cur.isEmpty() && pathWithinRoot(cur, deletedPath)) {
                         self->closePane(i);
-                        break;
                     }
                 }
             }

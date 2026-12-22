@@ -11,7 +11,7 @@ double ViewTransform::fitScale(const QSize& imageSize, const QSize& viewportSize
     }
     const double horizontal = static_cast<double>(viewportSize.width()) / imageSize.width();
     const double vertical = static_cast<double>(viewportSize.height()) / imageSize.height();
-    return std::max(0.0001, std::min(horizontal, vertical));
+    return std::max(kMinimumZoom, std::min(horizontal, vertical));
 }
 
 QPointF ViewTransform::widgetToImage(const QPointF& widgetPoint, const QSizeF& viewportSize,
@@ -54,7 +54,7 @@ ViewState ViewTransform::zoomAt(const ViewState& state, double newScale,
     }
 
     ViewState result = state;
-    newScale = std::clamp(newScale, 0.005, 64.0);
+    newScale = std::clamp(newScale, kMinimumZoom, kMaximumZoom);
     const QPointF anchorImage = widgetToImage(anchorInWidget, viewportSize, imageSize, state);
     const QPointF viewportCenter(viewportSize.width() * 0.5, viewportSize.height() * 0.5);
     const QPointF newCenterImage = anchorImage - (anchorInWidget - viewportCenter) / newScale;
@@ -68,7 +68,8 @@ ViewState ViewTransform::zoomAt(const ViewState& state, double newScale,
 
 ViewState ViewTransform::panBy(const ViewState& state, const QPointF& widgetDelta,
                                const QSize& imageSize) {
-    if (imageSize.isEmpty() || state.pixelsPerImagePixel <= 0.0) {
+    if (imageSize.isEmpty() || state.pixelsPerImagePixel <= 0.0 ||
+        (qFuzzyIsNull(widgetDelta.x()) && qFuzzyIsNull(widgetDelta.y()))) {
         return state;
     }
     ViewState result = state;

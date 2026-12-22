@@ -186,7 +186,10 @@ QString FileTransferOperation::moveExact(const QString& sourcePath, const QStrin
     if (moved == paths.size()) return {};
     while (moved > 0) {
         const auto& path = paths.at(--moved);
-        (void)transferEntry(QFileInfo(path.destination), path.source, true, &errors);
+        if (!transferEntry(QFileInfo(path.destination), path.source, true, &errors)) {
+            errors.append(QCoreApplication::translate("FileOperations", "Could not roll back %1.")
+                              .arg(path.destination));
+        }
     }
     if (errors.isEmpty()) return QCoreApplication::translate("FileOperations", "Transfer cancelled.");
     return errors.join(QLatin1Char('\n'));
@@ -248,6 +251,7 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
 
         QString destination = target.filePath(source.fileName());
         QVector<TrashedFile> replaced;
+        bool replaceExisting = false;
         if (occupied(destination)) {
             if (options.policy == ConflictPolicy::Skip) {
                 ++result.skipped;
@@ -265,22 +269,67 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
                     result.errors.append(QCoreApplication::translate("FileOperations", "Cannot safely replace %1.").arg(destination));
                     continue;
                 }
-                QStringList errors;
-                replaced = trashItem(destination, errors);
-                if (!errors.isEmpty() || replaced.isEmpty()) {
-                    result.errors.append(errors);
-                    if (!replaced.isEmpty()) {
-                        const auto failure = restoreTrashedItem(replaced);
-                        if (!failure.isEmpty()) result.errors.append(failure);
-                    }
-                    continue;
-                }
+                replaceExisting = true;
             } else {
                 destination = uniqueDestination(source, target);
             }
         }
         bool success = false;
-        if (mode == FileTransferMode::Copy) {
+        if (replaceExisting) {
+            // Stage the complete replacement inside the target directory BEFORE trashing
+            // the existing item so cancellation, I/O errors, or disk-full never leave the
+            // destination missing.
+            QTemporaryDir stagedReplacement(target.filePath(QStringLiteral(".lumen-replace-XXXXXX")));
+            if (!stagedReplacement.isValid()) {
+                result.errors.append(QCoreApplication::translate("FileOperations", "Could not prepare the destination: %1").arg(destination));
+                continue;
+            }
+            const QString stagedPath = stagedReplacement.filePath(source.fileName());
+            bool stagedOk = false;
+            if (mode == FileTransferMode::Copy) {
+                stagedOk = transferEntry(source, stagedPath, false, &result.errors, options.cancel);
+            } else {
+                const auto stageError = moveExact(source.absoluteFilePath(), stagedPath, options.cancel);
+                stagedOk = stageError.isEmpty();
+                if (!stagedOk) result.errors.append(stageError);
+            }
+            if (!stagedOk || (options.cancel && options.cancel->load())) {
+                if (mode == FileTransferMode::Move && QFileInfo::exists(stagedPath)) {
+                    const auto revertError = moveExact(stagedPath, source.absoluteFilePath());
+                    if (!revertError.isEmpty()) result.errors.append(revertError);
+                }
+                if (options.cancel && options.cancel->load()) { result.cancelled = true; break; }
+                continue;
+            }
+
+            QStringList trashErrors;
+            replaced = trashItem(destination, trashErrors);
+            if (!trashErrors.isEmpty() || replaced.isEmpty()) {
+                result.errors.append(trashErrors);
+                if (!replaced.isEmpty()) {
+                    const auto failure = restoreTrashedItem(replaced);
+                    if (!failure.isEmpty()) result.errors.append(failure);
+                }
+                if (mode == FileTransferMode::Move) {
+                    const auto revertError = moveExact(stagedPath, source.absoluteFilePath());
+                    if (!revertError.isEmpty()) result.errors.append(revertError);
+                }
+                continue;
+            }
+
+            const auto publishError = moveExact(stagedPath, destination);
+            success = publishError.isEmpty();
+            if (!success) {
+                result.errors.append(publishError);
+                const auto restoreFailure = restoreTrashedItem(replaced);
+                if (!restoreFailure.isEmpty()) result.errors.append(restoreFailure);
+                if (mode == FileTransferMode::Move) {
+                    const auto revertError = moveExact(stagedPath, source.absoluteFilePath());
+                    if (!revertError.isEmpty()) result.errors.append(revertError);
+                }
+                continue;
+            }
+        } else if (mode == FileTransferMode::Copy) {
             success = transferEntry(source, destination, false, &result.errors, options.cancel);
         } else {
             const auto error = moveExact(source.absoluteFilePath(), destination, options.cancel);
@@ -288,10 +337,6 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
             if (!success) result.errors.append(error);
         }
         if (!success) {
-            if (!replaced.isEmpty()) {
-                const auto failure = restoreTrashedItem(replaced);
-                if (!failure.isEmpty()) result.errors.append(failure);
-            }
             if (options.cancel && options.cancel->load()) { result.cancelled = true; break; }
             continue;
         }

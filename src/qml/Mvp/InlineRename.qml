@@ -9,16 +9,37 @@ Popup {
     property string sourcePath
     property string failure: ""
     property int selectionEndIndex
+    property Flickable trackedFlickable: null
     padding: 0
     width: 230
     height: input.implicitHeight
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     background: Item {}
+    function findParentFlickable(item) {
+        let ancestor = item ? item.parent : null
+        while (ancestor) {
+            if (ancestor instanceof Flickable)
+                return ancestor
+            ancestor = ancestor.parent
+        }
+        return null
+    }
+    function commitOrClose() {
+        if (!visible) return
+        if (!controller || controller.selectionCount !== 1 ||
+                controller.selectedPaths[0] !== sourcePath) {
+            close()
+            return
+        }
+        controller.renameSelectedTo(input.text)
+        close()
+    }
     function begin(pane, target, name, isFile) {
         controller = pane
         sourcePath = pane.selectedPaths[0]
         failure = ""
+        trackedFlickable = findParentFlickable(target)
         input.text = name
         const dot = name.lastIndexOf(".")
         selectionEndIndex = isFile && dot > 0 ? dot : name.length
@@ -31,6 +52,13 @@ Popup {
     onOpened: {
         input.forceActiveFocus()
         input.select(0, selectionEndIndex)
+    }
+    onClosed: trackedFlickable = null
+    Connections {
+        target: root.trackedFlickable
+        enabled: root.visible
+        function onContentYChanged() { root.commitOrClose() }
+        function onContentXChanged() { root.commitOrClose() }
     }
     contentItem: AppTextField {
         id: input
