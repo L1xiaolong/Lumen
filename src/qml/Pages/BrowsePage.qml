@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs as PlatformDialogs
 import MvpViewQml
 import "../Mvp"
 
@@ -1006,7 +1005,7 @@ Rectangle {
                             controlSize: 26
                             renderedIconSize: 15
                             forceDark: true
-                            iconSource: "qrc:/icons/ui-dark/zoom-out.svg"
+                            iconSource: "image://icons/dark/zoom-out.svg"
                             toolTipText: qsTr("Zoom out")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
                             onClicked: galleryWorkspace.zoomBy(1.0 / 1.25)
@@ -1034,7 +1033,7 @@ Rectangle {
                             controlSize: 26
                             renderedIconSize: 15
                             forceDark: true
-                            iconSource: "qrc:/icons/ui-dark/zoom-in.svg"
+                            iconSource: "image://icons/dark/zoom-in.svg"
                             toolTipText: qsTr("Zoom in")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0 && root.controller.galleryImageReady
                             onClicked: galleryWorkspace.zoomBy(1.25)
@@ -1051,7 +1050,7 @@ Rectangle {
                             controlSize: 26
                             renderedIconSize: 15
                             forceDark: true
-                            iconSource: "qrc:/icons/ui-dark/actual-size.svg"
+                            iconSource: "image://icons/dark/actual-size.svg"
                             toolTipText: qsTr("100% (1:1)")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0
                             toggleSemantic: true
@@ -1066,7 +1065,7 @@ Rectangle {
                             controlSize: 26
                             renderedIconSize: 15
                             forceDark: true
-                            iconSource: "qrc:/icons/ui-dark/fit.svg"
+                            iconSource: "image://icons/dark/fit.svg"
                             toolTipText: qsTr("Fit to window")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0
                             toggleSemantic: true
@@ -1080,7 +1079,7 @@ Rectangle {
                             controlSize: 26
                             renderedIconSize: 15
                             forceDark: true
-                            iconSource: "qrc:/icons/ui-dark/fullscreen.svg"
+                            iconSource: "image://icons/dark/fullscreen.svg"
                             toolTipText: qsTr("Open full screen")
                             enabled: galleryWorkspace.currentPreviewPath.length > 0
                             onClicked: root.controller.activatePath(galleryWorkspace.currentPreviewPath)
@@ -2100,10 +2099,11 @@ Rectangle {
     OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
     TransferStatus { id: transferStatus; workspace: root.workspaceController }
 
-    PlatformDialogs.FolderDialog {
+    NativeFileDialog {
         id: folderPicker
         objectName: "folderPicker"
         property QtObject targetController: null
+        mode: NativeFileDialog.SelectFolder
         title: qsTr("Open folder")
         onAccepted: if (targetController) targetController.openDirectoryUrl(selectedFolder)
     }

@@ -7,7 +7,7 @@ PanoramaCanvas {
 
     property var controller: null
     property bool pixelInspectionEnabled: true
-    property string iconPrefix: "qrc:/icons/ui-dark/"
+    property string iconPrefix: "image://icons/dark/"
     backgroundColor: Theme.canvasBackground
     signal contextMenuRequested(point position)
     signal closeRequested()

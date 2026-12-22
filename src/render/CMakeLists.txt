@@ -8,7 +8,6 @@ qt_add_library(mvpview_render_backend STATIC
 target_include_directories(mvpview_render_backend PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(mvpview_render_backend
     PUBLIC mvpview_core
-    PRIVATE Qt6::GuiPrivate Qt6::ShaderTools
 )
 
 qt_add_shaders(mvpview_render_backend "mvpview_image_shaders"

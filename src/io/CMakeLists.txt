@@ -100,7 +100,7 @@ qt_add_library(mvpview_io STATIC
 )
 
 target_include_directories(mvpview_io PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG Exiv2::exiv2lib mvpview_miniz
+target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG ZLIB::ZLIB Exiv2::exiv2lib
     JpegXL::JpegXL OpenEXR::OpenEXR)
 if(APPLE)
     # Apple Clang can search /usr/local/include before imported system includes.
@@ -135,6 +135,14 @@ if((TARGET libdeflate::libdeflate_shared OR TARGET libdeflate::libdeflate_static
     endif()
     target_sources(mvpview_io PRIVATE png_indexed_decoder.cpp png_indexed_decoder.h)
     target_link_libraries(mvpview_io PRIVATE lumen_inflate)
+    if(MVPVIEW_OPTIMIZE_SIZE)
+        # Keep hot pixel-decoding and inflate loops optimized for throughput.
+        if(MSVC)
+            target_compile_options(lumen_inflate PRIVATE $<$<CONFIG:Release>:/O2>)
+        else()
+            target_compile_options(lumen_inflate PRIVATE $<$<CONFIG:Release>:-O2>)
+        endif()
+    endif()
     if(TARGET zstd::libzstd)
         target_link_libraries(mvpview_io PRIVATE zstd::libzstd)
     elseif(TARGET zstd::libzstd_shared)
@@ -143,6 +151,13 @@ if((TARGET libdeflate::libdeflate_shared OR TARGET libdeflate::libdeflate_static
         target_link_libraries(mvpview_io PRIVATE zstd::libzstd_static)
     endif()
     target_compile_definitions(mvpview_io PRIVATE LUMEN_FAST_INDEXED_PNG)
+endif()
+if(MVPVIEW_OPTIMIZE_SIZE)
+    if(MSVC)
+        target_compile_options(mvpview_io PRIVATE $<$<CONFIG:Release>:/O2>)
+    else()
+        target_compile_options(mvpview_io PRIVATE $<$<CONFIG:Release>:-O2>)
+    endif()
 endif()
 mvpview_enable_warnings(mvpview_io)
 

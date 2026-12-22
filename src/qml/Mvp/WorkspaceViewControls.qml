@@ -211,7 +211,7 @@ Row {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 14
                     height: 14
-                    source: "qrc:/icons/ui-dark/compare.svg"
+                    source: "image://icons/dark/compare.svg"
                     sourceSize: Theme.iconSourceSize(14, 14, Screen.devicePixelRatio)
                 }
                 Text {

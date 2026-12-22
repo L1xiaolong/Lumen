@@ -67,26 +67,35 @@ endfunction()
 if(PACKAGE_PRUNE_OPTIONAL_COMPONENTS)
 # Lumen explicitly selects Qt Quick Controls Basic before the QML engine starts.
 # Shipping every alternative style adds several megabytes and can also pull GPL-only modules
-# into an otherwise LGPL deployment. Keep Basic, Templates, impl, Shapes and Dialogs.
+# into an otherwise LGPL deployment. Keep Basic, Templates and impl.
 remove_qml_paths(
     "QtQuick/Controls/designer"
     "QtQuick/Controls/FluentWinUI3"
     "QtQuick/Controls/Fusion"
     "QtQuick/Controls/Imagine"
     "QtQuick/Controls/Material"
+    "QtQuick/Controls/Native"
     "QtQuick/Controls/Universal"
+    "QtQuick/Controls/Windows"
     "QtQuick/Controls/iOS"
     "QtQuick/Controls/macOS"
     "QtQuick/NativeStyle"
-    "QtQuick/Dialogs/quickimpl/qml/+Fusion"
-    "QtQuick/Dialogs/quickimpl/qml/+Imagine"
-    "QtQuick/Dialogs/quickimpl/qml/+Material"
-    "QtQuick/Dialogs/quickimpl/qml/+Universal"
+    "QtQuick/Dialogs"
+    "QtQuick/Effects"
+    "QtQuick/Shapes"
+    "Qt/labs/qmlmodels"
 )
+
+# *.qmltypes files are design/linter metadata and are never read by the QML runtime.
+file(GLOB_RECURSE qmltypes_files "${qml_root}/*.qmltypes")
+if(qmltypes_files)
+    file(REMOVE ${qmltypes_files})
+endif()
 
 # These QML modules are not imported by production QML or used by its Basic style dependency
 # closure. Qt deployment tools discover them as optional/soft imports and otherwise copy them.
 remove_qml_paths(
+    "QtQml/DesignSupport"
     "QtQml/StateMachine"
     "QtQml/XmlListModel"
     "QtQuick/LocalStorage"
@@ -102,11 +111,19 @@ remove_qml_paths(
 
 if(PACKAGE_PLATFORM STREQUAL "macos")
     remove_plugins("quick"
+        effectsplugin
         particlesplugin
         pdfquickplugin
+        qmldesignsupportplugin
         qmllocalstorageplugin
+        qmlshapesplugin
         qmlxmllistmodelplugin
         qtqmlstatemachineplugin
+        qtquickdialogs2quickimplplugin
+        qtquickdialogsplugin
+        qtquicknativestyleplugin
+        qtquickshapesdesignhelpersplugin
+        qquickvectorimagehelpersplugin
         qquickvectorimageplugin
         qtquickcontrols2fluentwinui3styleimplplugin
         qtquickcontrols2fluentwinui3styleplugin
@@ -163,18 +180,30 @@ remove_plugins("imageformats"
 )
 
 # Online update checks use QtNetwork over HTTPS. Keep the platform TLS backend while continuing
-# to remove optional network-information and input-method plugins.
+# to remove optional network-information, input-method, debugger, widget-style, and OpenSSL TLS plugins.
 remove_paths(
     "PlugIns/networkinformation"
     "PlugIns/platforminputcontexts"
+    "PlugIns/qmltooling"
     "PlugIns/sqldrivers"
 )
+if(PACKAGE_PLATFORM STREQUAL "macos")
+    # Lumen is a pure Qt Quick application; removing qmacstyle drops the entire QtWidgets.framework.
+    remove_plugins("styles" qmacstyle)
+    remove_paths("PlugIns/styles")
+    # macOS uses SecureTransport for HTTPS; the OpenSSL TLS plugin is redundant.
+    remove_plugins("tls" qopensslbackend)
+endif()
 if(PACKAGE_PLATFORM STREQUAL "windows")
     remove_paths(
         "networkinformation"
         "platforminputcontexts"
+        "qmltooling"
         "sqldrivers"
+        "styles"
     )
+    # Windows uses SChannel for HTTPS; the OpenSSL TLS plugin is redundant.
+    remove_plugins("tls" qopensslbackend)
 endif()
 
 if(PACKAGE_PLATFORM STREQUAL "macos")
@@ -284,6 +313,15 @@ if(PACKAGE_PLATFORM STREQUAL "macos")
             file(REMOVE ${framework_linker_metadata})
         endif()
     endforeach()
+
+    # Clean up any dangling symlinks left behind by pruned QML/plugin modules so
+    # strict deep code signing verification never fails on broken links.
+    file(GLOB_RECURSE all_bundle_entries LIST_DIRECTORIES TRUE "${contents_root}/*")
+    foreach(entry IN LISTS all_bundle_entries)
+        if(IS_SYMLINK "${entry}" AND NOT EXISTS "${entry}")
+            file(REMOVE "${entry}")
+        endif()
+    endforeach()
 endif()
 endif()
 
@@ -291,7 +329,6 @@ set(required_paths
     "${qml_root}/QtQuick/qmldir"
     "${qml_root}/QtQuick/Controls/qmldir"
     "${qml_root}/QtQuick/Controls/Basic/qmldir"
-    "${qml_root}/QtQuick/Dialogs/qmldir"
     "${qml_root}/QtQuick/Layouts/qmldir"
 )
 if(PACKAGE_PLATFORM STREQUAL "macos")
@@ -322,7 +359,7 @@ if(PACKAGE_PRUNE_OPTIONAL_COMPONENTS)
         get_filename_component(component_name "${packaged_component}" NAME)
         string(TOLOWER "${component_name}" component_name_lower)
         if(component_name_lower MATCHES
-           "virtualkeyboard|quicktimeline|quickscene3d|pdfquick")
+           "virtualkeyboard|quicktimeline|quickscene3d|pdfquick|qmltooling|qmldbg_|qmacstyle|qopensslbackend|quickdialogs|quickeffects|qtshadertools")
             list(APPEND forbidden_components "${packaged_component}")
         endif()
     endforeach()

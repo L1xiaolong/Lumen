@@ -6,6 +6,8 @@ param(
     [string]$Toolchain = "msys2",
 
     [string]$Msys2Ucrt64 = $env:MSYS2_UCRT64,
+    [string]$VcpkgRoot = $(if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { $env:VCPKG_INSTALLATION_ROOT }),
+    [string]$QtRoot = $(if ($env:Qt6_DIR) { $env:Qt6_DIR } else { $env:QT_ROOT_DIR }),
 
     [string]$GitHubRepository = $env:MVPVIEW_GITHUB_REPOSITORY,
     [string]$UpdateMirrorHost = $env:MVPVIEW_UPDATE_MIRROR_HOST,
@@ -36,8 +38,10 @@ Examples:
   .\build_windows.cmd -Mode package -Toolchain msys2
 
 Options:
-  -Toolchain msys2|msvc  Use MSYS2/UCRT64 Ninja (default) or Visual Studio.
+  -Toolchain msys2|msvc  Use MSYS2/UCRT64 Ninja or Visual Studio + official Qt 6 + vcpkg.
   -Msys2Ucrt64 PATH      MSYS2 UCRT64 prefix.
+  -VcpkgRoot PATH        vcpkg root containing scripts\buildsystems\vcpkg.cmake (MSVC).
+  -QtRoot PATH           Qt 6 prefix for MSVC builds (e.g. from install-qt-action).
   -Clean                 Remove the selected build directory first.
   -NoZip                 Do not also create the optional portable ZIP.
   -Jobs N                Parallel build jobs. Default: CPU core count.
@@ -307,7 +311,11 @@ function Publish-WindowsPackage {
             Copy-Item -LiteralPath $sourceModule -Destination $qmlTarget -Recurse
         }
     } else {
-        & $deployQt --release --compiler-runtime --qmldir (Join-Path $ScriptDir "src\qml") $targetExe
+        # Official no-ICU Qt 6 (MSVC): omit translations, software OpenGL (20+ MiB),
+        # and runtime HLSL compilers (Lumen precompiles all shaders into .qsb at build time).
+        & $deployQt --release --compiler-runtime --no-translations --no-opengl-sw `
+            --no-system-d3d-compiler --no-system-dxc-compiler `
+            --qmldir (Join-Path $ScriptDir "src\qml") $targetExe
         if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }
     }
 
@@ -335,6 +343,9 @@ Translations=translations
             --objdump (Join-Path $MsysPrefix "bin\objdump.exe") --apply
         if ($LASTEXITCODE -ne 0) { throw "Windows Qt dependency pruning failed" }
         Test-Msys2DependencyClosure -TargetDir $stageDir -Prefix $MsysPrefix
+    } else {
+        & $python "$ScriptDir/scripts/prune_windows_qt_dlls.py" $stageDir --apply
+        if ($LASTEXITCODE -ne 0) { throw "Windows Qt dependency pruning failed" }
     }
 
     foreach ($dependency in @(
@@ -354,7 +365,13 @@ Translations=translations
     cmake "-DNOTICE_DESTINATION=$stageDir" -P (Join-Path $ScriptDir "scripts\package_licenses.cmake")
     if ($LASTEXITCODE -ne 0) { throw "License packaging failed with exit code $LASTEXITCODE" }
 
-    $licenseArgs = @((Join-Path $ScriptDir "scripts\collect_runtime_licenses.py"), $stageDir)
+    $sbomAuditDir = Join-Path $ScriptDir "build\runtime-license-audit-windows\sbom"
+    $licenseArgs = @(
+        (Join-Path $ScriptDir "scripts\collect_runtime_licenses.py"),
+        $stageDir,
+        "--exclude-sbom",
+        "--sbom-output", $sbomAuditDir
+    )
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
         $licenseArgs += @("--msys-root", (Split-Path -Parent $MsysPrefix))
     }
@@ -490,7 +507,26 @@ if ($Clean -and (Test-Path -LiteralPath $BuildDir)) {
     Remove-Item -LiteralPath $BuildDir -Recurse -Force
 }
 
-$msvcConfigureArgs = @("--preset", $Preset, "-DMVPVIEW_ENABLE_LCMS2=ON")
+$msvcConfigureArgs = @(
+    "--preset", $Preset,
+    "-DMVPVIEW_ENABLE_LCMS2=ON",
+    "-DCMAKE_DISABLE_FIND_PACKAGE_TIFF=OFF",
+    "-DCMAKE_DISABLE_FIND_PACKAGE_WebP=ON",
+    "-DCMAKE_DISABLE_FIND_PACKAGE_DCMTK=ON"
+)
+if (-not [string]::IsNullOrWhiteSpace($VcpkgRoot)) {
+    $vcpkgToolchain = Join-Path $VcpkgRoot "scripts\buildsystems\vcpkg.cmake"
+    if (-not (Test-Path -LiteralPath $vcpkgToolchain)) {
+        throw "vcpkg toolchain file was not found at $vcpkgToolchain"
+    }
+    $msvcConfigureArgs += @(
+        "-DCMAKE_TOOLCHAIN_FILE=$vcpkgToolchain",
+        "-DVCPKG_TARGET_TRIPLET=x64-windows"
+    )
+}
+if (-not [string]::IsNullOrWhiteSpace($QtRoot)) {
+    $msvcConfigureArgs += "-DCMAKE_PREFIX_PATH=$QtRoot"
+}
 if (-not [string]::IsNullOrWhiteSpace($GitHubRepository)) {
     $msvcConfigureArgs += "-DMVPVIEW_GITHUB_REPOSITORY=$GitHubRepository"
 }
@@ -510,8 +546,22 @@ Ensure-MediumExecutableIntegrity -Paths @(
     (Join-Path (Split-Path -Parent $executable) "mvpview_crash_handler.exe")
 )
 if ($Package) {
-    $deployCommand = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
-    $qtBin = if ($null -ne $deployCommand) { Split-Path -Parent $deployCommand.Source } else { "" }
+    $qtBin = ""
+    if (-not [string]::IsNullOrWhiteSpace($QtRoot)) {
+        foreach ($candidateBin in @(
+            (Join-Path $QtRoot "bin"),
+            (Join-Path (Split-Path -Parent (Split-Path -Parent $QtRoot)) "bin")
+        )) {
+            if (Test-Path -LiteralPath (Join-Path $candidateBin "windeployqt.exe")) {
+                $qtBin = $candidateBin
+                break
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($qtBin)) {
+        $deployCommand = Get-Command windeployqt.exe -ErrorAction SilentlyContinue
+        $qtBin = if ($null -ne $deployCommand) { Split-Path -Parent $deployCommand.Source } else { "" }
+    }
     Publish-WindowsPackage -Executable $executable -QtBin $qtBin
 } else {
     Write-Host "Development executable: $executable"

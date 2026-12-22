@@ -17,7 +17,7 @@ import sys
 
 
 RUNTIME_SUFFIXES = {".dll", ".exe", ".dylib", ".so", ".qml", ".js", ".mjs",
-                    ".qmltypes", ".rcc", ".qm", ".ttf", ".otf", ".woff", ".woff2"}
+                    ".rcc", ".qm", ".ttf", ".otf", ".woff", ".woff2"}
 MACHO_MAGIC = {bytes.fromhex(x) for x in
                ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca",
                 "cafebabf", "bfbafeca")}
@@ -165,7 +165,8 @@ def load_catalog(path):
     return matches
 
 
-def collect(package, output, msys_root=None, catalog_path=None):
+def collect(package, output, msys_root=None, catalog_path=None,
+            exclude_sbom=False, sbom_output=None):
     package = package.resolve()
     if not package.is_dir():
         raise ValueError(f"Package directory not found: {package}")
@@ -212,6 +213,15 @@ def collect(package, output, msys_root=None, catalog_path=None):
                     if not source.is_file() or source.stat().st_size == 0:
                         problems.append(f"Missing or empty {kind}: {component_id}/{filename}")
                         continue
+                    if kind == "sbom" and exclude_sbom:
+                        entry = {"path": f"sbom/{component_id}/{filename}", "kind": kind,
+                                 "sha256": digest(source), "bundled": False}
+                        if sbom_output is not None:
+                            sbom_target = inside(sbom_output, f"{component_id}/{filename}")
+                            sbom_target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(source, sbom_target)
+                        item["evidence"].append(entry)
+                        continue
                     target_rel = f"licenses/runtime/{component_id}/{filename}"
                     target = inside(output, target_rel)
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -256,9 +266,14 @@ def main():
     parser.add_argument("--msys-root", type=Path)
     parser.add_argument("--catalog", type=Path, default=os.environ.get("MVPVIEW_RUNTIME_CATALOG") or None,
                         help="Reviewed vendor/custom-runtime catalog, also read from MVPVIEW_RUNTIME_CATALOG")
+    parser.add_argument("--exclude-sbom", action="store_true",
+                        help="Do not copy bulky .spdx SBOM files into the packaged runtime licenses directory")
+    parser.add_argument("--sbom-output", type=Path,
+                        help="Optional directory outside the package to archive excluded SBOM files")
     args = parser.parse_args()
     try:
-        report = collect(args.package, args.output or args.package, args.msys_root, args.catalog)
+        report = collect(args.package, args.output or args.package, args.msys_root, args.catalog,
+                         exclude_sbom=args.exclude_sbom, sbom_output=args.sbom_output)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"Runtime license collection failed: {error}", file=sys.stderr)
         return 2

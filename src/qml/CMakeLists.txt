@@ -21,6 +21,8 @@ qt_add_executable(LumenQml
     thumbnail_image_provider.h
     accounted_texture_factory.h
     thumbnail_image_provider.cpp
+    icon_image_provider.h
+    icon_image_provider.cpp
     qml_image_canvas.h
     qml_image_canvas.cpp
     png_viewport_item.h
@@ -61,7 +63,12 @@ endif()
 qt_add_qml_module(LumenQml
     URI MvpViewQml
     VERSION 1.0
-    SOURCES file_shortcuts.h platform_info.h window_trash_shortcut.h
+    SOURCES
+        file_shortcuts.h
+        native_file_dialog_qml.h
+        native_file_dialog_qml.cpp
+        platform_info.h
+        window_trash_shortcut.h
     QML_FILES
         Main.qml
         ViewerWindow.qml
@@ -214,18 +221,6 @@ qt_add_resources(LumenQml "mvpview_qml_icons"
     PREFIX "/icons/ui"
     BASE "${PROJECT_SOURCE_DIR}/assets/icons/ui"
     FILES ${_mvpview_qml_icons}
-)
-
-set(_mvpview_qml_dark_icons)
-foreach(_icon IN LISTS _mvpview_qml_icons)
-    get_filename_component(_icon_name "${_icon}" NAME)
-    list(APPEND _mvpview_qml_dark_icons
-        "${PROJECT_SOURCE_DIR}/assets/icons/ui-dark/${_icon_name}")
-endforeach()
-qt_add_resources(LumenQml "mvpview_qml_dark_icons"
-    PREFIX "/icons/ui-dark"
-    BASE "${PROJECT_SOURCE_DIR}/assets/icons/ui-dark"
-    FILES ${_mvpview_qml_dark_icons}
 )
 
 set(_mvpview_brand_assets

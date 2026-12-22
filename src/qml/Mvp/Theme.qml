@@ -108,7 +108,7 @@ QtObject {
     readonly property color explorerSelectionBg: darkMode ? "#20FFFFFF" : "#14000000"
     readonly property color explorerHoverBg: softHover
     readonly property color explorerIndentGuide: darkMode ? "#16FFFFFF" : "#10000000"
-    readonly property string iconPrefix: darkMode ? "qrc:/icons/ui-dark/" : "qrc:/icons/ui/"
+    readonly property string iconPrefix: darkMode ? "image://icons/dark/" : "qrc:/icons/ui/"
     readonly property real disabledOpacity: darkMode ? 0.48 : 0.38
     readonly property int metadataFontSize: 11
     readonly property int bodyFontSize: 13

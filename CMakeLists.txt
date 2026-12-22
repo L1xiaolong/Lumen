@@ -6,6 +6,8 @@ enable_language(C)
 option(MVPVIEW_ENABLE_LCMS2 "Enable embedded ICC conversion with LittleCMS when available" ON)
 option(MVPVIEW_ENABLE_CRASHPAD "Enable macOS Crashpad crash capture when the pinned build succeeds" ON)
 option(MVPVIEW_ENABLE_UI_TESTS "Build and register native window interaction tests" OFF)
+option(MVPVIEW_OPTIMIZE_SIZE "Optimize Release builds for binary size with dead-stripping" ON)
+option(MVPVIEW_ENABLE_LTO "Enable ThinLTO or LTCG for Release builds when supported" ON)
 set(MVPVIEW_GITHUB_REPOSITORY "L1xiaolong/Lumen" CACHE STRING
     "GitHub owner/repository used for project links and fork updates")
 set(MVPVIEW_UPDATE_MIRROR_HOST "" CACHE STRING
@@ -16,6 +18,53 @@ set(MVPVIEW_UPDATE_PUBLIC_KEY "" CACHE STRING
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+if(MVPVIEW_OPTIMIZE_SIZE)
+    if(MSVC)
+        add_compile_options($<$<CONFIG:Release>:/O1> $<$<CONFIG:Release>:/Gw> $<$<CONFIG:Release>:/Gy>)
+        add_link_options($<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
+    elseif(APPLE)
+        add_compile_options(
+            $<$<CONFIG:Release>:-Oz>
+            $<$<CONFIG:Release>:-ffunction-sections>
+            $<$<CONFIG:Release>:-fdata-sections>
+        )
+        add_link_options($<$<CONFIG:Release>:-Wl,-dead_strip>)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options(
+            $<$<CONFIG:Release>:-Oz>
+            $<$<CONFIG:Release>:-ffunction-sections>
+            $<$<CONFIG:Release>:-fdata-sections>
+        )
+        add_link_options($<$<CONFIG:Release>:-Wl,--gc-sections>)
+    else()
+        add_compile_options(
+            $<$<CONFIG:Release>:-Os>
+            $<$<CONFIG:Release>:-ffunction-sections>
+            $<$<CONFIG:Release>:-fdata-sections>
+        )
+        add_link_options($<$<CONFIG:Release>:-Wl,--gc-sections>)
+    endif()
+endif()
+
+if(MVPVIEW_ENABLE_LTO)
+    if(MSVC)
+        add_compile_options($<$<CONFIG:Release>:/GL>)
+        add_link_options($<$<CONFIG:Release>:/LTCG>)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        add_compile_options($<$<CONFIG:Release>:-flto=thin>)
+        add_link_options($<$<CONFIG:Release>:-flto=thin>)
+    elseif(NOT MINGW)
+        include(CheckIPOSupported)
+        check_ipo_supported(RESULT _mvpview_ipo_supported)
+        if(_mvpview_ipo_supported)
+            set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+        endif()
+    endif()
+endif()
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
@@ -23,6 +72,7 @@ find_package(LibRaw 0.21 REQUIRED)
 find_package(exiv2 CONFIG REQUIRED)
 find_package(libjpeg-turbo 3.1.2 CONFIG REQUIRED)
 find_package(PNG 1.6 REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(JpegXL REQUIRED)
 find_package(OpenEXR 3.3 CONFIG REQUIRED)
 if(DEFINED exiv2_VERSION AND exiv2_VERSION VERSION_LESS 0.28)

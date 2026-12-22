@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Dialogs as PlatformDialogs
+import MvpViewQml
 import "."
 
 Dialog {
@@ -67,8 +67,9 @@ Dialog {
             nameField.selectAll()
         } else confirm.forceActiveFocus()
     }
-    PlatformDialogs.FolderDialog {
+    NativeFileDialog {
         id: picker
+        mode: NativeFileDialog.SelectFolder
         onAccepted: root.choose(root.controller.folderPath(selectedFolder))
     }
     contentItem: ColumnLayout {

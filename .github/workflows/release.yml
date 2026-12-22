@@ -27,6 +27,13 @@ on:
         options:
           - ubuntu-latest
           - macos-15
+      windows_toolchain:
+        description: Windows release toolchain (msvc uses official no-ICU Qt 6 + slim vcpkg)
+        type: choice
+        default: msvc
+        options:
+          - msvc
+          - msys2
 
 env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -150,8 +157,26 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr pkgconf giflib little-cms2
 
-      - name: Set up MSYS2/UCRT64
-        if: runner.os == 'Windows'
+      - name: Install Qt 6 (Windows MSVC, official no-ICU build)
+        if: runner.os == 'Windows' && (inputs.windows_toolchain || 'msvc') == 'msvc'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.0'
+          arch: 'win64_msvc2022_64'
+          modules: 'qtshadertools'
+          archives: 'qtbase qtdeclarative qtsvg qttools'
+          cache: true
+
+      - name: Cache vcpkg binary artifacts (Windows MSVC)
+        if: runner.os == 'Windows' && (inputs.windows_toolchain || 'msvc') == 'msvc'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: vcpkg-win-x64-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-win-x64-
+
+      - name: Set up MSYS2/UCRT64 (Windows fallback)
+        if: runner.os == 'Windows' && inputs.windows_toolchain == 'msys2'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -256,6 +281,8 @@ jobs:
           MVPVIEW_GITHUB_REPOSITORY: ${{ github.repository }}
           MVPVIEW_RUNTIME_CATALOG: ${{ vars.MVPVIEW_RUNTIME_CATALOG_WINDOWS }}
           MVPVIEW_UPDATE_PUBLIC_KEY: ${{ vars.MVPVIEW_SPARKLE_PUBLIC_KEY }}
+          WINDOWS_TOOLCHAIN: ${{ inputs.windows_toolchain || 'msvc' }}
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-bincache
         run: |
           $mirrorHost = ""
           if (-not [string]::IsNullOrWhiteSpace($env:COS_BUCKET) -and -not [string]::IsNullOrWhiteSpace($env:COS_REGION)) {
@@ -264,15 +291,31 @@ jobs:
             Write-Host "::warning::Configure COS_BUCKET and COS_REGION repository variables to use the COS update mirror; falling back to GitHub Releases."
           }
           $installerName = "Lumen-$($env:RELEASE_TAG)-$($env:ASSET_SUFFIX)-setup.exe"
-          & .\build_windows.ps1 `
-            -Mode package `
-            -Toolchain msys2 `
-            -Msys2Ucrt64 "C:\msys64\ucrt64" `
-            -NoZip `
-            -GitHubRepository $env:MVPVIEW_GITHUB_REPOSITORY `
-            -UpdateMirrorHost $mirrorHost `
-            -UpdatePublicKey $env:MVPVIEW_UPDATE_PUBLIC_KEY `
-            -InstallerFileName $installerName
+          if ($env:WINDOWS_TOOLCHAIN -eq "msvc") {
+            New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+            $qtRoot = if (-not [string]::IsNullOrWhiteSpace($env:Qt6_DIR)) { $env:Qt6_DIR } else { $env:QT_ROOT_DIR }
+            $vcpkgRoot = if (-not [string]::IsNullOrWhiteSpace($env:VCPKG_ROOT)) { $env:VCPKG_ROOT } else { $env:VCPKG_INSTALLATION_ROOT }
+            & .\build_windows.ps1 `
+              -Mode package `
+              -Toolchain msvc `
+              -VcpkgRoot $vcpkgRoot `
+              -QtRoot $qtRoot `
+              -NoZip `
+              -GitHubRepository $env:MVPVIEW_GITHUB_REPOSITORY `
+              -UpdateMirrorHost $mirrorHost `
+              -UpdatePublicKey $env:MVPVIEW_UPDATE_PUBLIC_KEY `
+              -InstallerFileName $installerName
+          } else {
+            & .\build_windows.ps1 `
+              -Mode package `
+              -Toolchain msys2 `
+              -Msys2Ucrt64 "C:\msys64\ucrt64" `
+              -NoZip `
+              -GitHubRepository $env:MVPVIEW_GITHUB_REPOSITORY `
+              -UpdateMirrorHost $mirrorHost `
+              -UpdatePublicKey $env:MVPVIEW_UPDATE_PUBLIC_KEY `
+              -InstallerFileName $installerName
+          }
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed with exit code $LASTEXITCODE" }
           $installerPath = Join-Path $PWD "dist\$installerName"
           if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer was not created: $installerPath" }

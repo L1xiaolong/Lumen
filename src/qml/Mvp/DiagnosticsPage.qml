@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs
+import MvpViewQml
 import "."
 
 Column {
@@ -140,10 +140,10 @@ Column {
         enabled: root.settingsController && !root.busy
         onClicked: deleteSoftwareCacheDialog.showConfirmation()
     }
-    FileDialog {
+    NativeFileDialog {
         id: exportDialog
         title: qsTr("Export diagnostics")
-        fileMode: FileDialog.SaveFile
+        mode: NativeFileDialog.SaveFile
         nameFilters: [qsTr("ZIP archives (*.zip)")]
         defaultSuffix: "zip"
         onAccepted: if (root.diagnostics && !root.busy) root.diagnostics.exportLogs(selectedFile, [1, 7, 30, 0][root.exportRange], root.includeDumps)

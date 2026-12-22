@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Dialogs
+import MvpViewQml
 import "Pages"
 
 FullScreenPage {
@@ -39,9 +39,9 @@ FullScreenPage {
     Loader {
         id: picker
         active: false
-        sourceComponent: FileDialog {
+        sourceComponent: NativeFileDialog {
             title: qsTranslate("FullScreenPage", "Open images…")
-            fileMode: FileDialog.OpenFiles
+            mode: NativeFileDialog.OpenFiles
             nameFilters: page.viewerWindow.host.imageFilters()
             onAccepted: page.viewerWindow.host.openFiles(selectedFiles)
         }

@@ -15,6 +15,7 @@
 #include <QPointer>
 #include "qml/image_properties_controller.h"
 #include "qml/full_screen_controller.h"
+#include "qml/icon_image_provider.h"
 #include "qml/raw_parameters_controller.h"
 #include "qml/thumbnail_image_provider.h"
 #include "qml/window_chrome_controller.h"
@@ -339,6 +340,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     engine.rootContext()->setContextProperty(QStringLiteral("systemFixedFontFamily"),
                                              QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
     engine.addImageProvider(QStringLiteral("thumbnail"), new mvpview::ThumbnailImageProvider(&loader));
+    engine.addImageProvider(QStringLiteral("icons"), new mvpview::IconImageProvider());
     QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
                      &engine, &QQmlApplicationEngine::retranslate);
     QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,

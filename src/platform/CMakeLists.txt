@@ -1,6 +1,8 @@
 qt_add_library(mvpview_platform STATIC
     image_export_picker.h
     image_export_picker.cpp
+    native_file_dialog.h
+    native_file_dialog.cpp
     full_screen_presentation_controller.h
     full_screen_presentation_controller.cpp
     platform_services.h
@@ -12,7 +14,8 @@ qt_add_library(mvpview_platform STATIC
 if(APPLE)
     enable_language(OBJCXX)
     set_source_files_properties(full_screen_presentation_controller.cpp PROPERTIES LANGUAGE OBJCXX)
-    set_source_files_properties(image_export_picker.cpp PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(image_export_picker.cpp native_file_dialog.cpp PROPERTIES
+        LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(mvpview_platform PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
 endif()
 

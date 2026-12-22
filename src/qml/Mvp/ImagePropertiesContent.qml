@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
 import QtCore
-import QtQuick.Dialogs as PlatformDialogs
+import MvpViewQml
 import "."
 
 Rectangle {
@@ -365,11 +365,11 @@ Rectangle {
 
         }
     }
-    PlatformDialogs.FileDialog {
+    NativeFileDialog {
         id: propertiesExportDialog
         objectName: "propertiesExportDialog"
         title: qsTr("Export properties")
-        fileMode: PlatformDialogs.FileDialog.SaveFile
+        mode: NativeFileDialog.SaveFile
         nameFilters: [qsTr("Text files (*.txt)")]
         defaultSuffix: "txt"
         onAccepted: root.runExport(selectedFile)

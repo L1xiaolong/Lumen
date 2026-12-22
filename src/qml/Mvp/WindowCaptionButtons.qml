@@ -7,7 +7,7 @@ Row {
     required property var controller
     property bool maximized: false
     property bool forceDark: false
-    readonly property string effectiveIconPrefix: forceDark ? "qrc:/icons/ui-dark/" : Theme.iconPrefix
+    readonly property string effectiveIconPrefix: forceDark ? "image://icons/dark/" : Theme.iconPrefix
     height: 44
     width: 138
     Repeater {

@@ -1,4 +1,5 @@
 #include "qml/workspace_file_test.h"
+#include "qml/icon_image_provider.h"
 #include "qml/thumbnail_image_provider.h"
 #include "qml/full_screen_controller.h"
 #include "io/drop_copy_operation.h"
@@ -101,6 +102,7 @@ int testWorkspaceFiles(BrowseWorkspaceController& workspace) {
     }
     QQmlEngine engine;
     engine.addImageProvider("thumbnail", new ThumbnailImageProvider(workspace.loader()));
+    engine.addImageProvider("icons", new IconImageProvider());
     QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/MvpViewQml/Mvp/FileDropArea.qml")));
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
     QQuickWindow window;

@@ -23,7 +23,7 @@ Item {
     property bool transientError: false
     property int selectedSlot: 0
     property bool slotFocusVisible: false
-    readonly property string studioIconPrefix: "qrc:/icons/ui-dark/"
+    readonly property string studioIconPrefix: "image://icons/dark/"
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
     readonly property rect titleBarLeftControls: Qt.rect(leftGroup.x, 0,

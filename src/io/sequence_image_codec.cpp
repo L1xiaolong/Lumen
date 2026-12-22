@@ -15,8 +15,7 @@
 #include <QThreadPool>
 #include <QtEndian>
 
-#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
-#include <miniz.h>
+#include <zlib.h>
 
 #ifdef LUMEN_MULTIFRAME_TIFF
 #include <tiffio.h>
@@ -32,6 +31,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 
 namespace mvpview {
 namespace {
@@ -106,13 +106,25 @@ void append32(QByteArray& bytes, quint32 value) {
     bytes.append(buffer, sizeof buffer);
 }
 
+quint32 computeCrc32(quint32 seed, const void* data, std::size_t length) {
+    uLong crc = static_cast<uLong>(seed);
+    const auto* bytes = static_cast<const Bytef*>(data);
+    while (length > 0) {
+        const auto chunk = static_cast<uInt>(std::min<std::size_t>(
+            length, static_cast<std::size_t>(std::numeric_limits<uInt>::max())));
+        crc = ::crc32(crc, bytes, chunk);
+        bytes += chunk;
+        length -= chunk;
+    }
+    return static_cast<quint32>(crc);
+}
+
 void appendPngChunk(QByteArray& png, QByteArrayView name, QByteArrayView bytes = {}) {
     append32(png, quint32(bytes.size()));
     const qsizetype start = png.size();
     png.append(name);
     png.append(bytes);
-    append32(png, quint32(mz_crc32(0, reinterpret_cast<const unsigned char*>(png.constData() + start),
-                                 std::size_t(name.size() + bytes.size()))));
+    append32(png, computeCrc32(0, png.constData() + start, std::size_t(name.size() + bytes.size())));
 }
 
 struct PngFrame {
@@ -186,10 +198,9 @@ std::optional<SequenceImage> readApng(const DecodeRequest& request) {
         const QByteArray data = file.read(length);
         const QByteArray crc = file.read(4);
         if (data.size() != length || crc.size() != 4) break;
-        auto checksum = mz_crc32(0, reinterpret_cast<const unsigned char*>(type.data()), 4);
-        checksum = mz_crc32(checksum, reinterpret_cast<const unsigned char*>(data.constData()),
-                           std::size_t(data.size()));
-        if (quint32(checksum) != read32(crc)) break;
+        auto checksum = computeCrc32(0, type.data(), 4);
+        checksum = computeCrc32(checksum, data.constData(), std::size_t(data.size()));
+        if (checksum != read32(crc)) break;
 
         if (type == "IHDR") {
             if (data.size() != 13 || !header.isEmpty() ||

@@ -22,7 +22,7 @@ Item {
                                   settingsController.smoothDisplay === undefined)
                                  ? true : settingsController.smoothDisplay
     property string iconPrefix: Theme.iconPrefix
-    readonly property string studioIconPrefix: "qrc:/icons/ui-dark/"
+    readonly property string studioIconPrefix: "image://icons/dark/"
     property string pixelText: qsTr("Move over the image")
     property bool hasPixelReadout: false
     property string inspectedPath: ""

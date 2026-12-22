@@ -40,8 +40,7 @@
 
 #include <jpeglib.h>
 
-#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
-#include <miniz.h>
+#include <zlib.h>
 
 namespace mvpview {
 namespace {
@@ -308,10 +307,11 @@ bool writeTileRow(const QString& directory, int level, int row, int width,
                 start = 0;
             }
         }
-        mz_ulong length = tileBytes;
-        const int result = mz_compress2(reinterpret_cast<uchar*>(compressed.data()), &length,
-                                        reinterpret_cast<const uchar*>(bytes.constData()), tileBytes, 1);
-        const bool useCompressed = result == MZ_OK && length < tileBytes;
+        uLongf length = static_cast<uLongf>(tileBytes);
+        const int result = ::compress2(reinterpret_cast<Bytef*>(compressed.data()), &length,
+                                       reinterpret_cast<const Bytef*>(bytes.constData()),
+                                       static_cast<uLong>(tileBytes), 1);
+        const bool useCompressed = result == Z_OK && length < static_cast<uLongf>(tileBytes);
         const auto payloadLength = useCompressed ? qint64(length) : tileBytes;
         entries.emplace_back(quint64(file.pos()), quint32(payloadLength));
         if (file.write(useCompressed ? compressed.constData() : bytes.constData(), payloadLength) != payloadLength)
@@ -620,10 +620,11 @@ QImage readPanoramaTile(const QString& directory, PanoramaTile tile) {
     if (length == tileBytes) {
         std::memcpy(result.bits(), bytes.constData(), tileBytes);
     } else {
-        mz_ulong pixelLength = tileBytes;
-        if (mz_uncompress(result.bits(), &pixelLength,
-                          reinterpret_cast<const uchar*>(bytes.constData()), length) != MZ_OK ||
-            pixelLength != tileBytes) return {};
+        uLongf pixelLength = static_cast<uLongf>(tileBytes);
+        if (::uncompress(result.bits(), &pixelLength,
+                         reinterpret_cast<const Bytef*>(bytes.constData()),
+                         static_cast<uLong>(length)) != Z_OK ||
+            pixelLength != static_cast<uLongf>(tileBytes)) return {};
     }
     QFile profile(profilePath(directory));
     if (profile.open(QIODevice::ReadOnly) && profile.size() <= maximumMetadataBytes)
