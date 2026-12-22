@@ -1,5 +1,7 @@
 #include "io/raw_preset_store.h"
 
+#include "core/platform_path.h"
+
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -32,7 +34,7 @@ constexpr auto kFilenameRulesKey = "rawPresets/filenameRules";
 QString keyForFile(const QString& path) {
     const QFileInfo info(path);
     const QByteArray identity =
-        (info.absolutePath() + QLatin1Char('|') + info.suffix().toLower()).toUtf8();
+        (PlatformPath::canonicalKey(info.absolutePath()) + QLatin1Char('|') + info.suffix().toLower()).toUtf8();
     return QStringLiteral("rawPresets/%1")
         .arg(QString::fromLatin1(
             QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex()));

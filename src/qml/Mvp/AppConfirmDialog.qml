@@ -89,6 +89,7 @@ Dialog {
                     width: 20
                     height: 20
                     source: Theme.iconPrefix + (root.completedWithError ? "info" : root.iconName) + ".svg"
+                    sourceSize: Theme.iconSourceSize(20, 20, Screen.devicePixelRatio)
                 }
             }
             Column {

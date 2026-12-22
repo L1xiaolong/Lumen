@@ -28,7 +28,7 @@ ComboBox {
         height: 10
         opacity: 0.6
         source: Theme.iconPrefix + "chevron-down.svg"
-        sourceSize: Qt.size(20, 20)
+        sourceSize: Theme.iconSourceSize(10, 10, Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectFit
         smooth: true
         mipmap: true

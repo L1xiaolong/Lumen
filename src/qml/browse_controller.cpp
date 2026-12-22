@@ -3,6 +3,7 @@
 
 #include "core/comparison_pixel_probe.h"
 #include "core/format_utils.h"
+#include "core/platform_path.h"
 #include "core/raw_plane_access.h"
 #include "io/directory_scanner.h"
 #include "io/drop_copy_operation.h"
@@ -200,15 +201,13 @@ QString runTrackedEdit(const QString& path, bool restoringOriginal,
 }
 
 bool conflictsWithTransform(const QStringList& paths) {
-    const auto contains = [](const QString& parent, const QString& child) {
-        const QString relative = QDir(parent).relativeFilePath(child);
-        return relative == QStringLiteral(".") || (!QDir::isAbsolutePath(relative) &&
-            relative != QStringLiteral("..") && !relative.startsWith(QStringLiteral("../")));
-    };
     const auto intersects = [&](const QStringList& operationPaths) {
         for (const auto& path : paths) {
             for (const auto& processingPath : operationPaths) {
-                if (contains(path, processingPath) || contains(processingPath, path)) return true;
+                if (PlatformPath::isPathInside(processingPath, path) ||
+                    PlatformPath::isPathInside(path, processingPath)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -227,13 +226,6 @@ QString windowsDriveRoot(const QString& path) {
             return QStringLiteral("\\\\%1\\%2\\").arg(parts.at(0), parts.at(1));
     }
     return {};
-}
-
-bool isWindowsRemotePath(const QString& path) {
-    const QString root = windowsDriveRoot(path);
-    if (root.startsWith(QStringLiteral("\\\\"))) return true;
-    return !root.isEmpty()
-        && GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16())) == DRIVE_REMOTE;
 }
 
 QString windowsSystemDriveRoot() {
@@ -398,12 +390,7 @@ struct InitialDirectoryResult {
 std::shared_ptr<const NetworkFolderAccess> defaultNetworkFolderAccess() {
     auto access = std::make_shared<NetworkFolderAccess>();
     access->isRemote = [](const QString& path) {
-#ifdef Q_OS_WIN
-        return isWindowsRemotePath(path);
-#else
-        Q_UNUSED(path);
-        return false;
-#endif
+        return PlatformServices::isRemoteNetworkPath(path);
     };
     access->read = [](const QString& path) -> std::optional<QVector<ImageFileRecord>> {
         const QFileInfo info(path);
@@ -2813,11 +2800,9 @@ void BrowseController::registerPendingDirectoryWatcher() {
         directoryWatcher_->directories().contains(directory)) {
         return;
     }
-#ifdef Q_OS_WIN
-    if (!isWindowsRemotePath(directory)) directoryWatcher_->addPath(directory);
-#else
-    directoryWatcher_->addPath(directory);
-#endif
+    if (!PlatformServices::isRemoteNetworkPath(directory)) {
+        directoryWatcher_->addPath(directory);
+    }
 }
 
 QString BrowseController::selectionStatusText() const {

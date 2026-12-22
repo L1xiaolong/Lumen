@@ -23,6 +23,7 @@ fi
 package_directory="$1"
 runtime_directory="${UCRT64_BIN_DIR:-/ucrt64/bin}"
 objdump_binary="${OBJDUMP_BIN:-$runtime_directory/objdump.exe}"
+python_binary="${PYTHON_BIN:-}"
 
 if [[ ! -d "$package_directory" ]]; then
     echo "Package directory does not exist: $package_directory" >&2
@@ -39,6 +40,20 @@ fi
 if [[ ! -x "$objdump_binary" ]]; then
     echo "objdump is not executable: $objdump_binary" >&2
     exit 2
+fi
+if [[ -z "$python_binary" ]]; then
+    if [[ -x "$runtime_directory/python3.exe" ]]; then
+        python_binary="$runtime_directory/python3.exe"
+    elif [[ -x "$runtime_directory/python.exe" ]]; then
+        python_binary="$runtime_directory/python.exe"
+    elif command -v python3 >/dev/null 2>&1; then
+        python_binary="$(command -v python3)"
+    elif command -v python >/dev/null 2>&1; then
+        python_binary="$(command -v python)"
+    else
+        echo "Python 3 is required to prune Windows Qt runtime DLLs." >&2
+        exit 2
+    fi
 fi
 
 package_directory="$(cd -- "$package_directory" && pwd)"
@@ -92,6 +107,17 @@ while true; do
     fi
 done
 
+# Prune unreachable Qt DLLs BEFORE running the final missing-dependency audit
+# so any over-pruned import is caught immediately.
+"$python_binary" "$(dirname -- "$0")/prune_windows_qt_dlls.py" "$package_directory" \
+    --objdump "$objdump_binary" --apply
+
+packaged_dlls=()
+while IFS= read -r -d '' packaged_dll; do
+    packaged_name="$(basename -- "$packaged_dll")"
+    packaged_dlls["${packaged_name,,}"]="$packaged_dll"
+done < <(find "$package_directory" -maxdepth 1 -type f -iname '*.dll' -print0)
+
 missing_count=0
 while IFS= read -r -d '' portable_executable; do
     while IFS= read -r dependency; do
@@ -113,6 +139,4 @@ if (( missing_count != 0 )); then
     exit 1
 fi
 
-python "$(dirname -- "$0")/prune_windows_qt_dlls.py" "$package_directory" \
-    --objdump "$objdump_binary" --apply
 echo "Windows runtime audit passed; copied $copied_total DLLs in $round scan rounds."

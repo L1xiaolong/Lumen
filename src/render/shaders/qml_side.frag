@@ -30,7 +30,7 @@ layout(std140, binding = 7) uniform BayerParameters {
 };
 
 layout(std140, binding = 8) uniform SourceParameters {
-    vec4 sourceParameters; // 0 = encoded, 1 = YUV, 2 = Bayer
+    vec4 sourceParameters; // x: 0 = encoded, 1 = YUV, 2 = Bayer; y: devicePixelRatio
     vec4 detailRect;
 };
 
@@ -110,10 +110,20 @@ int rawValueAt(ivec2 pixel) {
         return (byteAt(group + lane, y) << 4) |
                ((byteAt(group + 2, y) >> (lane * 4)) & 15);
     }
-    int offset = x * 2;
-    int first = byteAt(offset, y);
-    int second = byteAt(offset + 1, y);
-    int value = layoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    int value;
+    if (format == 3) {
+        value = int(round(texelFetch(rawTexture, ivec2(x, y), 0).r * 65535.0));
+    } else if (format == 4) {
+        vec2 pair = texelFetch(rawTexture, ivec2(x, y), 0).rg;
+        int first = int(round(pair.r * 255.0));
+        int second = int(round(pair.g * 255.0));
+        value = layoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    } else {
+        int offset = x * 2;
+        int first = byteAt(offset, y);
+        int second = byteAt(offset + 1, y);
+        value = layoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    }
     int validBits = int(round(layoutFlags.w));
     if (validBits < 16)
         value = layoutFlags.z > 0.5 ? value >> (16 - validBits)
@@ -195,7 +205,8 @@ void main() {
     bool hasDetail = detailRect.z > 0.0 && all(greaterThanEqual(detailUv, vec2(0.0))) &&
                      all(lessThanEqual(detailUv, vec2(1.0)));
     vec4 source = hasDetail ? texture(detailTexture, detailUv) : texture(encodedTexture, uv);
-    vec2 cell = floor(gl_FragCoord.xy / 10.0);
+    float dpr = max(sourceParameters.y, 1.0);
+    vec2 cell = floor(gl_FragCoord.xy / (10.0 * dpr));
     vec3 background = mix(vec3(0.20), vec3(0.28), mod(cell.x + cell.y, 2.0));
     fragColor = vec4(mix(background, source.rgb, source.a), 1.0);
 }

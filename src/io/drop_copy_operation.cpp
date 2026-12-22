@@ -1,4 +1,5 @@
 #include "io/drop_copy_operation.h"
+#include "core/platform_path.h"
 #include "io/image_transformer.h"
 
 #include <algorithm>
@@ -43,16 +44,7 @@ QString uniqueDestination(const QFileInfo& source, const QDir& target) {
 }
 
 bool isInside(const QString& candidate, const QString& directory) {
-    const auto normalized = [](const QString& path) {
-        return QDir::fromNativeSeparators(QDir::cleanPath(QFileInfo(path).absoluteFilePath()))
-            .toCaseFolded();
-    };
-    const QString child = normalized(candidate);
-    const QString parent = normalized(directory);
-    if (child.compare(parent, Qt::CaseInsensitive) == 0) {
-        return true;
-    }
-    return child.startsWith(parent + QLatin1Char('/'));
+    return PlatformPath::isPathInside(candidate, directory);
 }
 
 bool copyEntry(const QFileInfo& source, const QString& destination, QStringList* errors,
@@ -217,7 +209,8 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
         for (const auto& path : sourcePaths) {
             if (options.cancel && options.cancel->load()) { result.cancelled = true; return result; }
             const QFileInfo source(path);
-            if (source.dir() != target && occupied(target.filePath(source.fileName()))) {
+            if (!PlatformPath::samePath(source.absolutePath(), target.absolutePath()) &&
+                occupied(target.filePath(source.fileName()))) {
                 result.conflict = source.fileName();
                 return result;
             }
@@ -246,7 +239,7 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
         }
 
         if (mode == FileTransferMode::Move &&
-            QDir::cleanPath(source.absolutePath()) == QDir::cleanPath(target.absolutePath())) {
+            PlatformPath::samePath(source.absolutePath(), target.absolutePath())) {
             // Cutting and pasting into the same directory is a successful no-op, matching system
             // file managers and avoiding a surprising rename.
             result.destinationPaths.append(source.absoluteFilePath());
@@ -260,7 +253,8 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
                 ++result.skipped;
                 continue;
             }
-            if (options.policy == ConflictPolicy::Replace && source.dir() != target) {
+            if (options.policy == ConflictPolicy::Replace &&
+                !PlatformPath::samePath(source.absolutePath(), target.absolutePath())) {
                 const QFileInfo existing(destination);
                 // Never replace an ancestor of a source, a link or an earlier batch result.
                 if (!existing.exists() || existing.isSymLink() || existing.isJunction() ||

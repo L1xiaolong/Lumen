@@ -46,6 +46,9 @@ ${LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY}${LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY}
 				<string>public.mpo-image</string>
 				<string>org.mozilla.apng</string>
 				<string>com.mvpview.rkraw</string>
+				<string>com.mvpview.raw-image</string>
+				<string>com.mvpview.yuv-image</string>
+				<string>com.mvpview.dib-image</string>
 			</array>
 		</dict>
 	</array>
@@ -94,7 +97,7 @@ ${LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY}${LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY}
 				<key>public.filename-extension</key>
 				<string>exr</string>
 				<key>public.mime-type</key>
-				<string>image/aces</string>
+				<string>image/x-exr</string>
 			</dict>
 		</dict>
 		<dict>
@@ -123,6 +126,47 @@ ${LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY}${LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY}
 			<dict>
 				<key>public.filename-extension</key>
 				<string>rkraw</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.mvpview.raw-image</string>
+			<key>UTTypeDescription</key>
+			<string>Headerless Bayer RAW image</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>raw</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.mvpview.yuv-image</string>
+			<key>UTTypeDescription</key>
+			<string>Headerless YUV image</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>yuv</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.mvpview.dib-image</string>
+			<key>UTTypeDescription</key>
+			<string>Device Independent Bitmap image</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>com.microsoft.bmp</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>dib</string>
+				<key>public.mime-type</key>
+				<string>image/bmp</string>
 			</dict>
 		</dict>
 	</array>

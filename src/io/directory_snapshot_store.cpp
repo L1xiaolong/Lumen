@@ -1,5 +1,6 @@
 #include "io/directory_snapshot_store.h"
 
+#include "core/platform_path.h"
 #include "diagnostics/diagnostics.h"
 #include "io/supported_image_formats.h"
 
@@ -31,10 +32,8 @@ QString defaultRootDirectory() {
 }
 
 QByteArray hashForDirectory(const QString& directory) {
-    // Case-folded so a snapshot recorded from ~/Pictures is reused when the same folder arrives
-    // through a differently cased path on case-insensitive filesystems.
-    const QString normalized = QDir::cleanPath(directory).toCaseFolded();
-    return QCryptographicHash::hash(normalized.toUtf8(), QCryptographicHash::Sha256).toHex();
+    const QString key = PlatformPath::canonicalKey(directory);
+    return QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex();
 }
 
 QCollator scannerCollator() {
@@ -93,7 +92,7 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
         return std::nullopt;
     }
     const QDir base(directory);
-    if (storedDirectory != QDir::cleanPath(directory)) return std::nullopt;
+    if (!PlatformPath::samePath(storedDirectory, directory)) return std::nullopt;
     QVector<ImageFileRecord> records;
     records.reserve(count);
     QCollator collator = scannerCollator();
@@ -135,7 +134,7 @@ void DirectorySnapshotStore::saveAsync(const QString& directory,
                                        const QVector<ImageFileRecord>& files) const {
     if (directory.isEmpty() || files.size() > maximumEntries) return;
     const QString target = pathForDirectory(directory);
-    const QString storedDirectory = QDir::cleanPath(directory);
+    const QString storedDirectory = PlatformPath::normalizePath(directory);
     writePool_.start([this, target, storedDirectory, files] {
         const QWriteLocker lock(&ioLock_);
         QDir().mkpath(rootDirectory_);

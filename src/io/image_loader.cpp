@@ -1,4 +1,6 @@
 #include "io/image_loader.h"
+
+#include "core/platform_path.h"
 #include <QSet>
 
 #include "io/jpeg_stripe_cache.h"
@@ -1000,14 +1002,22 @@ QString ImageLoader::displayRevision() const {
 void ImageLoader::invalidatePaths(const QStringList& paths) {
     Q_ASSERT(thread() == QThread::currentThread());
     QSet<QString> affected;
-    for (const auto& path : paths)
-        if (!path.isEmpty()) affected.insert(QFileInfo(path).absoluteFilePath());
+    for (const auto& path : paths) {
+        if (!path.isEmpty()) {
+            affected.insert(PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(path)));
+        }
+    }
     if (affected.isEmpty()) return;
-    const auto matches = [&affected](QString path) {
+    const auto matches = [&affected](const QString& candidate) {
+        QString path = PlatformPath::canonicalKey(candidate);
         while (!path.isEmpty()) {
             if (affected.contains(path)) return true;
-            const auto slash = path.lastIndexOf('/');
+            const auto slash = path.lastIndexOf(QLatin1Char('/'));
             if (slash < 0) break;
+            if (slash == 0) {
+                if (path.size() > 1 && affected.contains(QStringLiteral("/"))) return true;
+                break;
+            }
             path.truncate(slash);
         }
         return false;
@@ -1066,33 +1076,35 @@ void ImageLoader::setViewerStandby(bool idle) {
 }
 
 void ImageLoader::setRawParameters(const QString& path, const std::optional<RawImageParameters>& parameters) {
-    const QString normalized = QFileInfo(path).absoluteFilePath();
+    const QString normalized = PlatformPath::normalizeAbsolutePath(path);
+    const QString key = PlatformPath::canonicalKey(normalized);
     {
         QWriteLocker lock(&rawParametersLock_);
         if (!parameters) {
-            if (rawParameters_.remove(normalized) == 0) return;
-            rawParameterRevisions_.remove(normalized);
+            if (rawParameters_.remove(key) == 0) return;
+            rawParameterRevisions_.remove(key);
         } else {
-            const auto existing = rawParameters_.constFind(normalized);
+            const auto existing = rawParameters_.constFind(key);
             if (existing != rawParameters_.cend() && existing->cacheKey() == parameters->cacheKey()) return;
-            rawParameters_.insert(normalized, *parameters);
-            rawParameterRevisions_.insert(normalized, parameters->cacheKey());
+            rawParameters_.insert(key, *parameters);
+            rawParameterRevisions_.insert(key, parameters->cacheKey());
         }
     }
     emit rawParametersChanged(normalized);
 }
 
 bool ImageLoader::adoptRawParameters(const QString& path, const RawImageParameters& parameters) {
-    const QString normalized = QFileInfo(path).absoluteFilePath();
+    const QString key = PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(path));
     const QWriteLocker lock(&rawParametersLock_);
-    if (rawParameters_.contains(normalized)) return false;
-    rawParameters_.insert(normalized, parameters);
+    if (rawParameters_.contains(key)) return false;
+    rawParameters_.insert(key, parameters);
     return true;
 }
 
 QString ImageLoader::rawParametersRevision(const QString& path) const {
+    const QString key = PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(path));
     const QReadLocker lock(&rawParametersLock_);
-    return rawParameterRevisions_.value(QFileInfo(path).absoluteFilePath());
+    return rawParameterRevisions_.value(key);
 }
 
 void ImageLoader::invalidateRawPresets() {
@@ -1103,17 +1115,18 @@ void ImageLoader::invalidateRawPresets() {
 }
 
 std::optional<RawImageParameters> ImageLoader::rawParameters(const QString& path) const {
+    const QString key = PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(path));
     const QReadLocker lock(&rawParametersLock_);
-    const auto found = rawParameters_.constFind(QFileInfo(path).absoluteFilePath());
+    const auto found = rawParameters_.constFind(key);
     return found == rawParameters_.cend() ? std::nullopt
                                           : std::optional<RawImageParameters>(*found);
 }
 
 std::optional<RawImageParameters> ImageLoader::rawParametersOverride(const QString& path) const {
-    const QString normalized = QFileInfo(path).absoluteFilePath();
+    const QString key = PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(path));
     const QReadLocker lock(&rawParametersLock_);
-    if (!rawParameterRevisions_.contains(normalized)) return std::nullopt;
-    const auto found = rawParameters_.constFind(normalized);
+    if (!rawParameterRevisions_.contains(key)) return std::nullopt;
+    const auto found = rawParameters_.constFind(key);
     return found == rawParameters_.cend() ? std::nullopt
                                           : std::optional<RawImageParameters>(*found);
 }

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 Rectangle {
@@ -112,12 +113,12 @@ Rectangle {
             const openSet = ({})
             for (let j = 0; j < openPaneDirs.length; ++j) {
                 const p = String(openPaneDirs[j].path || "")
-                if (p.length > 0) openSet[Qt.platform.os === "windows" ? p.toLowerCase() : p] = true
+                if (p.length > 0) openSet[PlatformInfo.canonicalPathKey(p)] = true
             }
             const out = []
             for (let i = 0; i < list.length && out.length < 6; ++i) {
                 const sp = String(list[i].path || "")
-                const key = Qt.platform.os === "windows" ? sp.toLowerCase() : sp
+                const key = PlatformInfo.canonicalPathKey(sp)
                 if (!openSet[key]) out.push(list[i])
             }
             return out
@@ -127,12 +128,12 @@ Rectangle {
             const openSet = ({})
             for (let j = 0; j < openPaneDirs.length; ++j) {
                 const p = String(openPaneDirs[j].path || "")
-                if (p.length > 0) openSet[Qt.platform.os === "windows" ? p.toLowerCase() : p] = true
+                if (p.length > 0) openSet[PlatformInfo.canonicalPathKey(p)] = true
             }
             const out = []
             for (let i = 0; i < raw.length && out.length < 5; ++i) {
                 const sp = String(raw[i] || "")
-                const key = Qt.platform.os === "windows" ? sp.toLowerCase() : sp
+                const key = PlatformInfo.canonicalPathKey(sp)
                 if (sp.length > 0 && !openSet[key]) out.push(sp)
             }
             return out
@@ -308,6 +309,7 @@ Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 15; height: 15
                                     source: root.iconPrefix + "folder.svg"
+                                    sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                                     opacity: 0.78
                                 }
                                 Text {
@@ -379,6 +381,7 @@ Rectangle {
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 13; height: 13
                                         source: root.iconPrefix + "folder.svg"
+                                        sourceSize: Theme.iconSourceSize(13, 13, Screen.devicePixelRatio)
                                         opacity: 0.72
                                     }
                                     Text {
@@ -491,7 +494,7 @@ Rectangle {
                 width: 22
                 height: 22
                 source: Theme.iconPrefix + (root.controller.filterText.length > 0 ? "search.svg" : "folder-open.svg")
-                sourceSize: Qt.size(44, 44)
+                sourceSize: Theme.iconSourceSize(22, 22, Screen.devicePixelRatio)
                 fillMode: Image.PreserveAspectFit
                 opacity: 0.85
             }
@@ -652,6 +655,7 @@ Rectangle {
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 13; height: 13
                                 source: root.iconPrefix + "folder.svg"
+                                sourceSize: Theme.iconSourceSize(13, 13, Screen.devicePixelRatio)
                                 opacity: 0.72
                             }
                             Text {
@@ -667,7 +671,7 @@ Rectangle {
 
                         ToolTip.visible: subMouse.containsMouse
                         ToolTip.delay: 500
-                        ToolTip.text: subChip.modelData.name + " · " + (Qt.platform.os === "osx"
+                        ToolTip.text: subChip.modelData.name + " · " + (PlatformInfo.isMacOS
                             ? qsTr("Click to open · ⌥+Click for split pane")
                             : qsTr("Click to open · Alt+Click for split pane"))
 
@@ -714,7 +718,7 @@ Rectangle {
 
     QtObject {
         id: browserDetailsColumns
-        readonly property int rowHeight: Qt.platform.os === "osx" ? 30 : 32
+        readonly property int rowHeight: PlatformInfo.listRowHeight
         readonly property int scrollbarGutter: 12
         readonly property int availableWidth: Math.max(0, contactSheet.width - scrollbarGutter)
         readonly property int defaultResolutionWidth: availableWidth >= 460 ? 104 : 0
@@ -847,6 +851,7 @@ Rectangle {
                 height: 12
                 visible: headerButton.sorted
                 source: visible ? root.iconPrefix + "chevron-down.svg" : ""
+                sourceSize: Theme.iconSourceSize(12, 12, Screen.devicePixelRatio)
                 rotation: root.controller.sortDescending ? 0 : 180
             }
         }
@@ -1015,7 +1020,7 @@ Rectangle {
                 }
                 Qt.callLater(function() { contactSheet.keyboardSelectPending = false })
                 event.accepted = false
-            } else if ((event.key === Qt.Key_Space || (Qt.platform.os !== "osx" &&
+            } else if ((event.key === Qt.Key_Space || (PlatformInfo.supportsEnterToOpen &&
                         (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
                 keyboardNavigating = true
                 root.activate()
@@ -1247,7 +1252,7 @@ Rectangle {
             }
         }
         ThumbnailWheel { acceptedModifiers: Qt.ControlModifier }
-        ThumbnailWheel { enabled: zoomArea.enabled && Qt.platform.os === "osx"; acceptedModifiers: Qt.MetaModifier }
+        ThumbnailWheel { enabled: zoomArea.enabled && PlatformInfo.supportsMetaModifierZoom; acceptedModifiers: Qt.MetaModifier }
 
         component ThumbnailPinch: PinchHandler {
             target: null
@@ -1271,7 +1276,7 @@ Rectangle {
         }
         ThumbnailPinch { acceptedModifiers: Qt.ControlModifier }
         // Qt maps the physical Control key to MetaModifier on macOS.
-        ThumbnailPinch { enabled: zoomArea.enabled && Qt.platform.os === "osx"; acceptedModifiers: Qt.MetaModifier }
+        ThumbnailPinch { enabled: zoomArea.enabled && PlatformInfo.supportsMetaModifierZoom; acceptedModifiers: Qt.MetaModifier }
     }
 
     Rectangle {
@@ -1300,29 +1305,29 @@ Rectangle {
     AppMenu {
         id: workspaceMenu
         AppMenuItem {
-            text: Qt.platform.os === "osx" ? qsTr("Open in Finder")
-                                          : qsTr("Open in File Explorer")
+            text: PlatformInfo.isMacOS ? qsTr("Open in Finder")
+                : (PlatformInfo.isWindows ? qsTr("Open in File Explorer") : qsTr("Open in File Manager"))
             onTriggered: root.controller.openCurrentDirectoryInFileManager()
         }
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("Refresh")
-            shortcutText: Qt.platform.os === "osx" ? "⌘R" : "Ctrl+R"
+            shortcutText: PlatformInfo.shortcut("⌘R", "Ctrl+R")
             onTriggered: root.controller.refresh()
         }
         AppMenuItem {
             text: qsTr("Select all")
-            shortcutText: Qt.platform.os === "osx" ? "⌘A" : "Ctrl+A"
+            shortcutText: PlatformInfo.shortcut("⌘A", "Ctrl+A")
             onTriggered: root.controller.selectAll()
         }
         AppMenuItem {
             text: qsTr("Paste")
-            shortcutText: Qt.platform.os === "osx" ? "⌘V" : "Ctrl+V"
+            shortcutText: PlatformInfo.shortcut("⌘V", "Ctrl+V")
             enabled: root.controller.canPaste
             onTriggered: root.controller.pasteItems()
         }
         AppMenuItem {
-            visible: Qt.platform.os === "osx"
+            visible: PlatformInfo.supportsMoveHere
             text: qsTranslate("FolderNavigator", "Move here")
             enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
             shortcutText: "⌥⌘V"
@@ -1331,20 +1336,20 @@ Rectangle {
         AppMenuItem {
             visible: !!root.controller && root.controller.canUndoOperation
             text: qsTr("Undo")
-            shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
+            shortcutText: PlatformInfo.shortcut("⌘Z", "Ctrl+Z")
             onTriggered: root.controller.undoOperation()
         }
         AppMenuItem {
             visible: !!root.controller && root.controller.canRedoOperation
             text: qsTranslate("BrowsePage", "Redo")
-            shortcutText: Qt.platform.os === "osx" ? "⇧⌘Z" : "Ctrl+Y"
+            shortcutText: PlatformInfo.shortcut("⇧⌘Z", "Ctrl+Y")
             onTriggered: root.controller.redoOperation()
         }
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("New folder…")
             enabled: root.controller.currentDirectory.length > 0
-            shortcutText: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
+            shortcutText: PlatformInfo.shortcut("⇧⌘N", "Ctrl+Shift+N")
             onTriggered: root.newFolderRequested()
         }
         AppMenuSeparator {}

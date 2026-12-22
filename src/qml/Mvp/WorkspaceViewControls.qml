@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 // Shared right-side workspace view mode, sort, inspector, and contextual gallery
@@ -159,7 +160,7 @@ Row {
             toolTipText: root.inspectorVisible
                          ? qsTranslate("TopToolbar.ui", "Hide inspector")
                          : qsTranslate("TopToolbar.ui", "Show inspector (Properties, Histogram & RAW/YUV)")
-            shortcutText: Qt.platform.os === "osx" ? "⌘I" : "Alt+Enter"
+            shortcutText: PlatformInfo.shortcut("⌘I", "Alt+Enter")
             onClicked: root.inspectorRequested()
         }
 
@@ -211,7 +212,7 @@ Row {
                     width: 14
                     height: 14
                     source: "qrc:/icons/ui-dark/compare.svg"
-                    sourceSize: Qt.size(28, 28)
+                    sourceSize: Theme.iconSourceSize(14, 14, Screen.devicePixelRatio)
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter

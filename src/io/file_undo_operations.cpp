@@ -45,7 +45,7 @@ bool stillMatches(const QFileInfo& saved, const QFileInfo& current) {
         (!current.isFile() || current.size() == saved.size());
 }
 
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
 QFileInfo recycleBinMetadata(const QFileInfo& item) {
     // Removing a recovered $R entry by its physical path leaves the Shell's $I
     // record behind. Remember only the record paired with the path Qt gave us.
@@ -56,6 +56,17 @@ QFileInfo recycleBinMetadata(const QFileInfo& item) {
     QFileInfo metadata(item.dir().filePath(QStringLiteral("$I") + name.mid(2)));
     metadata.stat();
     return metadata.isFile() && !metadata.isSymLink() ? metadata : QFileInfo{};
+}
+#elif defined(Q_OS_LINUX)
+QFileInfo freedesktopTrashInfo(const QFileInfo& item) {
+    // FreeDesktop Trash spec stores metadata at <trashRoot>/info/<name>.trashinfo
+    // alongside <trashRoot>/files/<name>. Remove it once the item is restored.
+    QDir filesDir = item.dir();
+    if (filesDir.dirName() != QStringLiteral("files") || !filesDir.cdUp()) return {};
+    QFileInfo info(filesDir.filePath(QStringLiteral("info/") + item.fileName() +
+                                     QStringLiteral(".trashinfo")));
+    info.stat();
+    return info.isFile() && !info.isSymLink() ? info : QFileInfo{};
 }
 #endif
 
@@ -74,8 +85,10 @@ QVector<TrashedFile> trashItem(const QString& path, QStringList& errors) {
         if (QFile::moveToTrash(source, &destination)) {
             QFileInfo info(destination);
             info.stat();
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
             trashed.append({source, info, recycleBinMetadata(info)});
+#elif defined(Q_OS_LINUX)
+            trashed.append({source, info, freedesktopTrashInfo(info)});
 #else
             trashed.append({source, info});
 #endif
@@ -112,11 +125,17 @@ QString restoreTrashedItem(const QVector<TrashedFile>& paths) {
         --index;
     }
     if (index == 0) {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
         for (const auto& item : paths) {
             const auto& metadata = item.recycleMetadata;
             if (!metadata.filePath().isEmpty() && stillMatches(metadata, QFileInfo(metadata.filePath())))
                 (void)QFile::remove(metadata.filePath());
+        }
+#elif defined(Q_OS_LINUX)
+        for (const auto& item : paths) {
+            const auto& info = item.trashInfo;
+            if (!info.filePath().isEmpty() && stillMatches(info, QFileInfo(info.filePath())))
+                (void)QFile::remove(info.filePath());
         }
 #endif
         return {};

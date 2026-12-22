@@ -53,12 +53,14 @@ if(WIN32)
             COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:LumenQml>.debug" "$<TARGET_FILE:LumenQml>"
             VERBATIM)
     endif()
+elseif(UNIX AND NOT APPLE)
+    target_sources(LumenQml PRIVATE linux_launch_bridge.cpp linux_launch_bridge.h)
 endif()
 
 qt_add_qml_module(LumenQml
     URI MvpViewQml
     VERSION 1.0
-    SOURCES file_shortcuts.h window_trash_shortcut.h
+    SOURCES file_shortcuts.h platform_info.h window_trash_shortcut.h
     QML_FILES
         Main.qml
         ViewerWindow.qml

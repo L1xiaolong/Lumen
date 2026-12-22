@@ -1,4 +1,5 @@
 #include "io/batch_rename.h"
+#include "core/platform_path.h"
 #include "io/image_transformer.h"
 #include "io/single_file_rename.h"
 
@@ -51,33 +52,74 @@ QString RenamePlan::validate() const {
     if (!error.isEmpty()) return error;
     if (sources.isEmpty() || sources.size() != targets.size())
         return QCoreApplication::translate("FileOperations", "Select items to rename.");
-    const auto parent = QFileInfo(sources.first()).absolutePath();
+    const QString parent = PlatformPath::normalizeAbsolutePath(QFileInfo(sources.first()).absolutePath());
     QSet<QString> owned;
+#ifdef Q_OS_MACOS
+    QSet<QString> ownedCanonical;
+#endif
     QSet<QString> reserved;
     for (qsizetype i = 0; i < sources.size(); ++i) {
         const QFileInfo source(sources[i]), target(targets[i]);
-        if (!source.exists() || source.isSymLink() || source.isJunction() || source.absolutePath() != parent ||
-            target.absolutePath() != parent || owned.contains(source.absoluteFilePath()))
+        const QString sourceKey = PlatformPath::canonicalKey(source.absoluteFilePath());
+        if (!source.exists() || source.isSymLink() || source.isJunction() ||
+            !PlatformPath::samePath(source.absolutePath(), parent) ||
+            !PlatformPath::samePath(target.absolutePath(), parent) || owned.contains(sourceKey))
             return conflict(sources[i]);
         const QString invalid = SingleFileRename::validateName(target.fileName());
         if (!invalid.isEmpty()) return invalid;
-        owned.insert(source.absoluteFilePath());
+        owned.insert(sourceKey);
+#ifdef Q_OS_MACOS
+        if (const QString canonical = source.canonicalFilePath(); !canonical.isEmpty()) {
+            ownedCanonical.insert(PlatformPath::canonicalKey(canonical));
+        }
+#endif
         if (source.isFile()) {
-            for (const auto& path : ImageTransformer::companionPaths(sources[i]))
-                if (QFileInfo::exists(path)) owned.insert(path);
+            for (const auto& path : ImageTransformer::companionPaths(sources[i])) {
+                const QFileInfo companion(path);
+                if (companion.exists()) {
+                    owned.insert(PlatformPath::canonicalKey(companion.absoluteFilePath()));
+#ifdef Q_OS_MACOS
+                    if (const QString canonical = companion.canonicalFilePath(); !canonical.isEmpty()) {
+                        ownedCanonical.insert(PlatformPath::canonicalKey(canonical));
+                    }
+#endif
+                }
+            }
         }
     }
     const QSet<QString> existing = [&] {
         const auto names = QDir(parent).entryList(QDir::AllEntries | QDir::Hidden | QDir::System);
-        return QSet<QString>(names.cbegin(), names.cend());
+        QSet<QString> keys;
+        keys.reserve(names.size());
+        for (const QString& name : names) {
+            keys.insert(PlatformPath::canonicalKey(QDir(parent).filePath(name)));
+        }
+        return keys;
     }();
     for (qsizetype i = 0; i < sources.size(); ++i) {
         QStringList destinations{targets[i]};
         if (QFileInfo(sources[i]).isFile()) destinations += ImageTransformer::companionPaths(targets[i]);
         for (const auto& path : destinations) {
-            const auto key = path.toCaseFolded();
-            if (reserved.contains(key) || (existing.contains(QFileInfo(path).fileName()) && !owned.contains(path)))
+            const QString key = PlatformPath::canonicalKey(QFileInfo(path).absoluteFilePath());
+            if (reserved.contains(key)) {
                 return conflict(path);
+            }
+            if (existing.contains(key) && !owned.contains(key)) {
+                return conflict(path);
+            }
+#ifdef Q_OS_MACOS
+            // On case-insensitive APFS volumes, a differently cased sibling can exist on disk
+            // without matching the exact NFC key; check canonicalFilePath() against owned files.
+            if (!owned.contains(key)) {
+                const QFileInfo targetInfo(path);
+                if (targetInfo.exists()) {
+                    const QString targetCanonical = PlatformPath::canonicalKey(targetInfo.canonicalFilePath());
+                    if (targetCanonical.isEmpty() || !ownedCanonical.contains(targetCanonical)) {
+                        return conflict(path);
+                    }
+                }
+            }
+#endif
             reserved.insert(key);
         }
     }

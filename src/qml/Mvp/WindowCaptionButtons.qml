@@ -45,7 +45,7 @@ Row {
                     anchors.centerIn: parent
                     width: 15
                     height: 15
-                    sourceSize: Qt.size(30, 30)
+                    sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true

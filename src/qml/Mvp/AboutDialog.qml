@@ -72,7 +72,7 @@ Dialog {
                     width: 38
                     height: 38
                     source: "qrc:/brand/logo.svg"
-                    sourceSize: Qt.size(76, 76)
+                    sourceSize: Theme.iconSourceSize(38, 38, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true

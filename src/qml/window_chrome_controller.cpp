@@ -129,6 +129,13 @@ void WindowChromeController::setCaptionButtonsEnabled(bool enabled) {
     emit captionButtonsEnabledChanged();
 }
 
+void WindowChromeController::setModalActive(bool active) {
+    if (modalActive_ == active) return;
+    modalActive_ = active;
+    if (modalActive_) setCaptionState(-1, -1);
+    emit modalActiveChanged();
+}
+
 void WindowChromeController::activateCaptionButton(int index) {
     // Resize/show operations must run after the native input callback has returned.
     QTimer::singleShot(0, this, [this, index] {
@@ -176,7 +183,7 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
         return point;
     };
     if (msg->message == WM_NCHITTEST) {
-        if (fullscreen) { *result = HTCLIENT; return true; }
+        if (fullscreen || modalActive_) { *result = HTCLIENT; return true; }
         POINT point{GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam)};
         ScreenToClient(hwnd, &point);
         RECT bounds{};
@@ -257,16 +264,14 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
     if (msg->message == WM_CAPTURECHANGED || msg->message == WM_CANCELMODE) {
         setCaptionState(-1, -1);
     }
-    // Only real caption drags/resize/system-menu messages reach DefWindowProc.
-    // Caption button input is consumed above and never triggers Qt's synthetic clicks.
-    if (!fullscreen && (msg->message == WM_NCLBUTTONDOWN || msg->message == WM_NCLBUTTONUP
+    // Consume caption-button NC clicks (already handled via SetCapture above) and let
+    // caption drags, resizes, and system-menu messages flow through DefSubclassProc.
+    if (!fullscreen && !modalActive_ && (msg->message == WM_NCLBUTTONDOWN || msg->message == WM_NCLBUTTONUP
         || msg->message == WM_NCLBUTTONDBLCLK || msg->message == WM_NCRBUTTONUP)) {
         if (msg->wParam == HTMINBUTTON || msg->wParam == HTMAXBUTTON || msg->wParam == HTCLOSE) {
             *result = 0;
             return true;
         }
-        *result = DefWindowProcW(hwnd, msg->message, msg->wParam, msg->lParam);
-        return true;
     }
 #else
     Q_UNUSED(message);

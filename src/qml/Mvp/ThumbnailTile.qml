@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import MvpViewQml
 import "."
 
 Item {
@@ -25,7 +26,7 @@ Item {
     property bool alternateRow: false
     property bool activePane: true
     readonly property bool detailsMode: displayMode === 1
-    readonly property bool macStyle: Qt.platform.os === "osx"
+    readonly property bool macStyle: PlatformInfo.isMacOS
     readonly property int detailsRowRadius: macStyle ? Theme.radius : 2
     readonly property string modifiedText: {
         if (!detailsMode || isNaN(modifiedAt.getTime())) return ""
@@ -370,7 +371,7 @@ Item {
                         height: 18
                         visible: listPreview.status !== Image.Ready
                         source: root.directory ? root.thumbnailUrl : Theme.iconPrefix + "thumbnail-preview.svg"
-                        sourceSize: Qt.size(44, 36)
+                        sourceSize: Theme.iconSourceSize(22, 18, Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                     }
                     Image {

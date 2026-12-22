@@ -3,14 +3,14 @@
 namespace mvpview {
 namespace {
 
-float shaderFormat(RawPixelFormat format) {
+float shaderFormat(RawPixelFormat format, BayerRaw16Storage raw16Storage) {
     switch (format) {
     case RawPixelFormat::MipiRaw10:
         return 0.0F;
     case RawPixelFormat::MipiRaw12:
         return 1.0F;
     case RawPixelFormat::Raw16:
-        return 2.0F;
+        return static_cast<float>(static_cast<int>(raw16Storage));
     default:
         return -1.0F;
     }
@@ -18,12 +18,13 @@ float shaderFormat(RawPixelFormat format) {
 
 } // namespace
 
-std::array<float, 28> makeBayerRenderUniformData(const RawImageParameters& parameters) {
+std::array<float, 28> makeBayerRenderUniformData(const RawImageParameters& parameters,
+                                                 BayerRaw16Storage raw16Storage) {
     std::array<float, 28> values{};
     values[0] = static_cast<float>(parameters.size.width());
     values[1] = static_cast<float>(parameters.size.height());
     values[2] = static_cast<float>(bayerSampleBlockSize(parameters.bayerSampling));
-    values[3] = shaderFormat(parameters.format);
+    values[3] = shaderFormat(parameters.format, raw16Storage);
     values[4] = static_cast<float>(parameters.bayerPattern);
     values[5] = parameters.littleEndian ? 1.0F : 0.0F;
     values[6] = parameters.msbAligned ? 1.0F : 0.0F;

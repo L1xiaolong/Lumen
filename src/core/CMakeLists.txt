@@ -15,6 +15,8 @@ qt_add_library(mvpview_core STATIC
     image_types.h
     pixel_memory_ledger.h
     nominal_gpu_bytes.h
+    platform_path.h
+    platform_path.cpp
     raw_image_parameters.h
     raw_image_parameters.cpp
     raw_plane_access.h

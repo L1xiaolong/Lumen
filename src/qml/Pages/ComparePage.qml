@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import MvpViewQml
 import "../Mvp"
 
 Item {
@@ -168,7 +169,7 @@ Item {
         onActivated: root.undoController.undoOperation()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? ["Ctrl+Shift+Z"] : ["Ctrl+Y", "Ctrl+Shift+Z"]
+        sequences: PlatformInfo.redoSequences
         enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canRedoOperation
         onActivated: root.undoController.redoOperation()
     }
@@ -293,7 +294,7 @@ Item {
                             width: 16
                             height: 16
                             source: root.studioIconPrefix + "back.svg"
-                            sourceSize: Qt.size(32, 32)
+                            sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -381,7 +382,7 @@ Item {
                         Accessible.checked: active
                         ToolTip.visible: hovered || visualFocus
                         ToolTip.text: qsTr("Side by side · Hold %1 while zooming or panning to adjust one image")
-                            .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
+                            .arg(PlatformInfo.modifierKeyLabel)
                         ToolTip.delay: 500
                         onClicked: root.controller.setPresentationMode(0)
                         background: Rectangle {
@@ -400,7 +401,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 15; height: 15
                                     source: root.studioIconPrefix + "side-by-side.svg"
-                                    sourceSize: Qt.size(30, 30)
+                                    sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -447,7 +448,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 15; height: 15
                                     source: root.studioIconPrefix + "split-vertical.svg"
-                                    sourceSize: Qt.size(30, 30)
+                                    sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -496,7 +497,7 @@ Item {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 15; height: 15
                                     source: root.studioIconPrefix + "cover.svg"
-                                    sourceSize: Qt.size(30, 30)
+                                    sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -551,7 +552,7 @@ Item {
                 Accessible.checked: active
                 ToolTip.visible: hovered || visualFocus
                 ToolTip.text: qsTr("Synchronize zoom and pan · Hold %1 to adjust one image")
-                    .arg(Qt.platform.os === "osx" ? "Cmd/Ctrl" : "Ctrl")
+                    .arg(PlatformInfo.modifierKeyLabel)
                 ToolTip.delay: 500
                 onClicked: root.controller.setSynchronized(!root.controller.synchronized)
                 background: Rectangle {
@@ -571,7 +572,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 15; height: 15
                             source: root.studioIconPrefix + "sync.svg"
-                            sourceSize: Qt.size(30, 30)
+                            sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -628,7 +629,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 15; height: 15
                             source: root.studioIconPrefix + "histogram.svg"
-                            sourceSize: Qt.size(30, 30)
+                            sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
@@ -658,6 +659,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 10; height: 10
                             source: root.studioIconPrefix + "chevron-down.svg"
+                            sourceSize: Theme.iconSourceSize(10, 10, Screen.devicePixelRatio)
                             opacity: 0.7
                         }
                     }
@@ -703,6 +705,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 15; height: 15
                         source: hudRowBtn.iconName.length > 0 ? root.studioIconPrefix + hudRowBtn.iconName : ""
+                        sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                         opacity: hudRowBtn.active ? 1.0 : 0.65
                     }
                     Text {

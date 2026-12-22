@@ -38,7 +38,7 @@ MenuItem {
             height: 12
             rotation: -90
             source: Theme.iconPrefix + "chevron-down.svg"
-            sourceSize: Qt.size(20, 20)
+            sourceSize: Theme.iconSourceSize(12, 12, Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
             opacity: control.enabled ? 0.55 : 0.25
             smooth: true
@@ -51,7 +51,7 @@ MenuItem {
             anchors.verticalCenter: parent.verticalCenter
             width: 16
             height: 16
-            sourceSize: Qt.size(32, 32)
+            sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
             source: control.iconName ? Theme.iconPrefix + control.iconName + ".svg" : ""
             opacity: control.enabled ? 1 : 0.4
         }

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 Rectangle {
@@ -79,9 +80,7 @@ Rectangle {
         breadcrumbSubfolderPopup.open()
     }
     function normalizeForCompare(p) {
-        let s = String(p || "").replace(/\\/g, "/")
-        while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1)
-        return Qt.platform.os === "windows" ? s.toLowerCase() : s
+        return PlatformInfo.canonicalPathKey(String(p || ""))
     }
     function breadcrumbSegments(rawPath, projectList) {
         const path = String(rawPath || "").trim()
@@ -290,7 +289,7 @@ Rectangle {
                             width: 18
                             height: 18
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(36, 36)
+                            sourceSize: Theme.iconSourceSize(18, 18, Screen.devicePixelRatio)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -300,7 +299,7 @@ Rectangle {
                             width: 10
                             height: 10
                             source: root.iconPrefix + "chevron-down.svg"
-                            sourceSize: Qt.size(20, 20)
+                            sourceSize: Theme.iconSourceSize(10, 10, Screen.devicePixelRatio)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -849,13 +848,8 @@ Rectangle {
                     delegate: Item {
                         id: subfolderRow
                         required property var modelData
-                        readonly property bool isCurrentChild: {
-                            const left = String(modelData.path).replace(/[\\/]+$/, "")
-                            const right = String(breadcrumbSubfolderPopup.activeChildPath).replace(/[\\/]+$/, "")
-                            return Qt.platform.os === "windows"
-                                ? left.toLowerCase() === right.toLowerCase()
-                                : left === right
-                        }
+                        readonly property bool isCurrentChild:
+                            PlatformInfo.samePath(String(modelData.path || ""), String(breadcrumbSubfolderPopup.activeChildPath || ""))
                         width: subfolderList.width
                         height: 30
 
@@ -876,6 +870,7 @@ Rectangle {
                                 width: 15
                                 height: 15
                                 source: root.iconPrefix + "folder.svg"
+                                sourceSize: Theme.iconSourceSize(15, 15, Screen.devicePixelRatio)
                             }
 
                             Text {
@@ -983,6 +978,7 @@ Rectangle {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 14; height: 14
                             source: root.iconPrefix + "search.svg"
+                            sourceSize: Theme.iconSourceSize(14, 14, Screen.devicePixelRatio)
                         }
                     }
                 }
@@ -1050,7 +1046,7 @@ Rectangle {
             ToolTip.text: (hasActiveFilter
                            ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
                            : qsTranslate("TopToolbar.ui", "Search files"))
-                          + " · " + (Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F")
+                          + " · " + PlatformInfo.shortcut("⌘F", "Ctrl+F")
 
             MouseArea {
                 id: searchTriggerMouse
@@ -1078,7 +1074,7 @@ Rectangle {
                     width: 16
                     height: 16
                     source: root.iconPrefix + "search.svg"
-                    sourceSize: Qt.size(32, 32)
+                    sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -1177,7 +1173,7 @@ Rectangle {
                     width: 11
                     height: 11
                     source: root.iconPrefix + "chevron-down.svg"
-                    sourceSize: Qt.size(22, 22)
+                    sourceSize: Theme.iconSourceSize(11, 11, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true

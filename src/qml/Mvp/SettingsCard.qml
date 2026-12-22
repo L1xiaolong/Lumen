@@ -66,7 +66,7 @@ Popup {
     readonly property var fixedShortcutGroups: [
         { title: qsTr("File operations"), entries: [
             { id: "copy", label: qsTr("Copy"), keys: standardShortcut(StandardKey.Copy), scope: qsTr("Browse and full screen") },
-            { id: "cut", label: qsTr("Cut"), keys: Qt.platform.os === "osx" ? "" : standardShortcut(StandardKey.Cut), scope: qsTr("Browse and full screen") },
+            { id: "cut", label: qsTr("Cut"), keys: PlatformInfo.supportsFileCut ? standardShortcut(StandardKey.Cut) : "", scope: qsTr("Browse and full screen") },
             { id: "paste", label: qsTr("Paste"), keys: standardShortcut(StandardKey.Paste), scope: qsTr("Browse") },
             { id: "moveHere", label: qsTr("Move copied items here"), keys: FileShortcuts.label(FileShortcuts.bindings.moveHere), scope: qsTr("Browse") },
             { id: "undoOperation", label: qsTr("Undo last operation"), keys: standardShortcut(StandardKey.Undo), scope: qsTr("Browse, comparison, and full screen") },
@@ -85,9 +85,9 @@ Popup {
             { id: "moveSelection", label: qsTr("Move between items"), keys: "← / → / ↑ / ↓", scope: qsTr("Browser panes") },
             { id: "firstLast", label: qsTr("First / last item"), keys: nativeShortcut("Home") + " / " + nativeShortcut("End"), scope: qsTr("Browser panes") },
             { id: "toggleSelection", label: qsTr("Toggle item selection"), keys: nativeShortcut("Space"), scope: qsTr("Browser panes") },
-            { id: "clickSelection", label: qsTr("Toggle selection with a click"), keys: Qt.platform.os === "osx" ? qsTr("Cmd / Ctrl + click") : qsTr("Ctrl + click"), scope: qsTr("Browse") },
+            { id: "clickSelection", label: qsTr("Toggle selection with a click"), keys: PlatformInfo.isMacOS ? qsTr("Cmd / Ctrl + click") : qsTr("Ctrl + click"), scope: qsTr("Browse") },
             { id: "rangeSelection", label: qsTr("Select a range"), keys: qsTr("Shift + click"), scope: qsTr("Browse") },
-            { id: "thumbnailSize", label: qsTr("Adjust thumbnail size"), keys: qsTr("Ctrl + wheel / pinch"), scope: qsTr("Grid view; hold Ctrl while scrolling or pinching") }
+            { id: "thumbnailSize", label: qsTr("Adjust thumbnail size"), keys: PlatformInfo.isMacOS ? qsTr("Cmd / Ctrl + wheel / pinch") : qsTr("Ctrl + wheel / pinch"), scope: PlatformInfo.isMacOS ? qsTr("Grid view; hold Cmd or Ctrl while scrolling or pinching") : qsTr("Grid view; hold Ctrl while scrolling or pinching") }
         ].filter(entry => entry.keys.length > 0) },
         { title: qsTr("Image viewing"), entries: [
             { id: "fit", label: qsTr("Fit to window"), keys: "F", scope: qsTr("Gallery view, full screen and comparison") },
@@ -97,7 +97,7 @@ Popup {
         ] },
         { title: qsTr("Image comparison"), entries: [
             { id: "holdCandidate", label: qsTr("Show candidate over reference"), keys: qsTr("Hold B"), scope: qsTr("Two images, side by side; release to restore") },
-            { id: "independentView", label: qsTr("Adjust one image independently"), keys: qsTr("Hold Ctrl"), scope: qsTr("Hold while zooming or panning in comparison") }
+            { id: "independentView", label: qsTr("Adjust one image independently"), keys: PlatformInfo.isMacOS ? qsTr("Hold Cmd / Ctrl") : qsTr("Hold Ctrl"), scope: qsTr("Hold while zooming or panning in comparison") }
         ] },
         { title: qsTr("Focus and dismissal"), entries: [
             { id: "focus", label: qsTr("Next / previous control"), keys: nativeShortcut("Tab") + " / " + nativeShortcut("Shift+Tab"), scope: qsTr("Keyboard focus") },
@@ -250,6 +250,7 @@ Popup {
                             width: 16
                             height: 16
                             source: Theme.iconPrefix + ["settings", "fullscreen", "keyboard", "histogram"][nav.index] + ".svg"
+                            sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                         }
                         rightPadding: 8
                         text: nav.text
@@ -375,7 +376,7 @@ Popup {
                     }
                 }
                 SettingsRow {
-                    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
+                    visible: PlatformInfo.supportsBackgroundViewer
                     title: qsTr("Keep Lumen running after closing the standalone viewer")
                     description: qsTr("Reopen images faster from your file manager. Quit Lumen to end the background session.")
                     controlWidth: 40
@@ -390,17 +391,17 @@ Popup {
             SettingsHeading { text: qsTr("File operations") }
             SettingGroup {
                 SettingsRow {
-                    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
+                    visible: PlatformInfo.supportsDefaultViewerSettings
                     title: qsTr("Default image viewer")
-                    description: Qt.platform.os === "osx"
+                    description: PlatformInfo.isMacOS
                         ? qsTr("In Finder, choose Get Info for an image, select Lumen under Open with, then click Change All.")
                         : qsTr("Choose which image types open with Lumen in Windows Settings.")
                     SettingsButton {
-                        visible: Qt.platform.os === "windows"
+                        visible: PlatformInfo.isWindows
                         text: qsTr("Default apps")
                         onClicked: Qt.openUrlExternally("ms-settings:defaultapps")
                     }
-                    controlWidth: Qt.platform.os === "windows" ? 160 : 0
+                    controlWidth: PlatformInfo.isWindows ? 160 : 0
                 }
                 SettingsRow {
                     title: qsTr("Ask before moving files to the Trash")
@@ -614,7 +615,7 @@ Popup {
                     title: root.shortcutLabel(modelData.id)
                     description: modelData.id === "settings" ? qsTr("All views")
                         : modelData.id === "rename" ? qsTr("Browse and full screen")
-                        : modelData.id === "openFolder" && Qt.platform.os === "osx" && modelData.sequence === "Ctrl+O"
+                        : modelData.id === "openFolder" && PlatformInfo.isMacOS && modelData.sequence === "Ctrl+O"
                           ? qsTr("Browse; no selection") : qsTr("Browse")
                     controlWidth: 290
                     Row {

@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 // Linear / Codex-style brand application menu opened from the '[Logo] Lumen ⌄' trigger.
@@ -33,7 +34,7 @@ AppMenu {
     AppMenuItem {
         objectName: "brandMenuSettingsAction"
         text: qsTr("Settings…")
-        shortcutText: Qt.platform.os === "osx" ? "⌘," : "Ctrl+,"
+        shortcutText: PlatformInfo.shortcut("⌘,", "Ctrl+,")
         onTriggered: root.settingsRequested(0)
     }
     AppMenuItem {

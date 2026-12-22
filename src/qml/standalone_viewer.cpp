@@ -1,5 +1,6 @@
 #include "qml/standalone_viewer.h"
 
+#include "core/platform_path.h"
 #include "diagnostics/diagnostics.h"
 #include "io/supported_image_formats.h"
 #include "platform/platform_services.h"
@@ -11,12 +12,15 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHash>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
 #include <QScreen>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <utility>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -35,40 +39,100 @@ void viewerStartupEvent(const QString& event) {
 }
 
 bool sameLocalPath(const QString& left, const QString& right) {
-    if (left.isEmpty() || right.isEmpty()) return false;
-    const QString cleanLeft = QDir::cleanPath(left);
-    const QString cleanRight = QDir::cleanPath(right);
-#ifdef Q_OS_MACOS
-    return cleanLeft.normalized(QString::NormalizationForm_C) ==
-           cleanRight.normalized(QString::NormalizationForm_C);
-#elif defined(Q_OS_WIN)
-    return cleanLeft.compare(cleanRight, Qt::CaseInsensitive) == 0;
-#else
-    return cleanLeft == cleanRight;
-#endif
+    return PlatformPath::samePath(left, right);
 }
 
 } // namespace
 
 #ifdef Q_OS_WIN
-// Follow just the displayed file. Opening every sibling for its ID would make
-// a large directory scan expensive. Sharing delete lets Explorer rename it.
-struct StandaloneViewer::WatchedFile {
-    QString path;
-    HANDLE handle;
-    explicit WatchedFile(const QString& file)
-        : path(file), handle(CreateFileW(QDir::toNativeSeparators(file).toStdWString().c_str(),
-            FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-    ~WatchedFile() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
-    QString finalPath() const {
-        if (handle == INVALID_HANDLE_VALUE) return {};
-        std::wstring name(32768, L'\0');
-        const auto length = GetFinalPathNameByHandleW(handle, name.data(), DWORD(name.size()), 0);
-        if (!length || length >= name.size()) return {};
-        auto result = QDir::fromNativeSeparators(QString::fromWCharArray(name.data(), int(length)));
-        if (result.startsWith(QStringLiteral("//?/"))) result.remove(0, 4);
-        return result;
+// Track external renames of the currently viewed file via overlapped ReadDirectoryChangesW
+// on its parent folder rather than keeping an open file handle to the image itself.
+struct StandaloneViewer::WatchedDirectory {
+    QString directory;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    OVERLAPPED overlapped{};
+    bool pending = false;
+    alignas(DWORD) std::array<std::byte, 16 * 1024> buffer{};
+    QHash<QString, QString> renamedFiles;
+
+    explicit WatchedDirectory(const QString& dir) : directory(PlatformPath::normalizePath(dir)) {
+        const QString native = PlatformPath::toWin32LongPath(directory);
+        handle = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),
+                             FILE_LIST_DIRECTORY,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) {
+            overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            arm();
+        }
+    }
+
+    ~WatchedDirectory() {
+        if (handle != INVALID_HANDLE_VALUE) {
+            CancelIoEx(handle, &overlapped);
+            CloseHandle(handle);
+        }
+        if (overlapped.hEvent) CloseHandle(overlapped.hEvent);
+    }
+
+    void arm() {
+        if (handle == INVALID_HANDLE_VALUE || !overlapped.hEvent || pending) return;
+        ResetEvent(overlapped.hEvent);
+        DWORD unused = 0;
+        pending = ReadDirectoryChangesW(handle, buffer.data(), static_cast<DWORD>(buffer.size()),
+                                        FALSE, FILE_NOTIFY_CHANGE_FILE_NAME, &unused,
+                                        &overlapped, nullptr) != 0;
+    }
+
+    void pollChanges() {
+        if (handle == INVALID_HANDLE_VALUE || !pending) return;
+        DWORD bytes = 0;
+        if (!GetOverlappedResult(handle, &overlapped, &bytes, FALSE)) {
+            if (GetLastError() != ERROR_IO_INCOMPLETE) {
+                pending = false;
+                arm();
+            }
+            return;
+        }
+        pending = false;
+        if (bytes > 0) {
+            QString pendingOld;
+            const auto* cursor = buffer.data();
+            const auto* end = buffer.data() + bytes;
+            while (cursor < end) {
+                const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(cursor);
+                const QString name = QString::fromWCharArray(
+                    info->FileName, static_cast<int>(info->FileNameLength / sizeof(WCHAR)));
+                if (info->Action == FILE_ACTION_RENAMED_OLD_NAME) {
+                    pendingOld = name;
+                } else if (info->Action == FILE_ACTION_RENAMED_NEW_NAME && !pendingOld.isEmpty()) {
+                    const QString oldPath = QDir(directory).filePath(pendingOld);
+                    const QString newPath = QDir(directory).filePath(name);
+                    renamedFiles.insert(PlatformPath::canonicalKey(oldPath),
+                                        PlatformPath::normalizePath(newPath));
+                    pendingOld.clear();
+                }
+                if (info->NextEntryOffset == 0) break;
+                cursor += info->NextEntryOffset;
+            }
+        }
+        arm();
+    }
+
+    QString takeRenamedPath(const QString& originalPath) {
+        pollChanges();
+        QString current = PlatformPath::normalizePath(originalPath);
+        QString resolved;
+        for (int hops = 0; hops < 8; ++hops) {
+            const QString key = PlatformPath::canonicalKey(current);
+            const auto it = renamedFiles.find(key);
+            if (it == renamedFiles.end()) break;
+            resolved = it.value();
+            renamedFiles.erase(it);
+            current = resolved;
+        }
+        return resolved;
     }
 };
 #endif
@@ -115,17 +179,21 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
         paths.reserve(files.size());
         for (const auto& file : files) paths.append(file.path);
         const QString current = controller_.currentPath();
-        if (!paths.contains(current)) {
+        const bool currentPresent = std::any_of(paths.cbegin(), paths.cend(),
+            [&current](const QString& entry) { return sameLocalPath(entry, current); });
+        if (!currentPresent) {
             int next = controller_.currentIndex();
             bool replaceCurrent = !QFileInfo(current).isFile();
 #ifdef Q_OS_WIN
-            if (watchedFile_ && sameLocalPath(watchedFile_->path, current)) {
-                const auto renamed = watchedFile_->finalPath();
-                for (int i = 0; i < paths.size(); ++i) {
-                    if (sameLocalPath(paths.at(i), renamed) && (replaceCurrent || sameLocalPath(current, renamed))) {
-                        next = i;
-                        replaceCurrent = true;
-                        break;
+            if (watchedDirectory_ && sameLocalPath(watchedDirectory_->directory, directory)) {
+                const auto renamed = watchedDirectory_->takeRenamedPath(current);
+                if (!renamed.isEmpty()) {
+                    for (int i = 0; i < paths.size(); ++i) {
+                        if (sameLocalPath(paths.at(i), renamed) && (replaceCurrent || sameLocalPath(current, renamed))) {
+                            next = i;
+                            replaceCurrent = true;
+                            break;
+                        }
                     }
                 }
             }
@@ -225,6 +293,9 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
             siblingRefreshTimer_.stop();
             if (!siblingWatcher_.directories().isEmpty())
                 siblingWatcher_.removePaths(siblingWatcher_.directories());
+#ifdef Q_OS_WIN
+            watchedDirectory_.reset();
+#endif
             scanner_.cancel();
             scanGeneration_ = 0;
             scannedDirectory_.clear();
@@ -327,10 +398,11 @@ void StandaloneViewer::updateSiblingWatch() {
         : QString{};
     const QStringList watched = siblingWatcher_.directories();
 #ifdef Q_OS_WIN
-    if (target.isEmpty()) watchedFile_.reset();
-    else if ((!watchedFile_ || !sameLocalPath(watchedFile_->path, current)) &&
-             !PlatformServices::isRemoteNetworkPath(target))
-        watchedFile_ = std::make_unique<WatchedFile>(current);
+    if (target.isEmpty() || PlatformServices::isRemoteNetworkPath(target)) {
+        watchedDirectory_.reset();
+    } else if (!watchedDirectory_ || !sameLocalPath(watchedDirectory_->directory, target)) {
+        watchedDirectory_ = std::make_unique<WatchedDirectory>(target);
+    }
 #endif
     if (target.isEmpty()) {
         if (!watched.isEmpty()) siblingWatcher_.removePaths(watched);

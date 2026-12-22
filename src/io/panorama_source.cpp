@@ -1,3 +1,8 @@
+#if defined(__MINGW32__) && !defined(__USE_MINGW_SETJMP_NON_SEH)
+// Keep MinGW-w64 setjmp/longjmp aligned with libjpeg-turbo's non-SEH ABI.
+#define __USE_MINGW_SETJMP_NON_SEH 1
+#endif
+
 #include "io/panorama_source.h"
 
 #include "io/metadata_exiv2_lock.h"
@@ -638,7 +643,8 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
             std::min(maximumCoefficientBytes, 512 * MiB - space / 24)) || cancelled()) return false;
 
     trimCache(directory, space);
-    if (QStorageInfo(QFileInfo(directory).absolutePath()).bytesAvailable() < space ||
+    const QStorageInfo storage(QFileInfo(directory).absolutePath());
+    if ((storage.isValid() && storage.bytesAvailable() >= 0 && storage.bytesAvailable() < space) ||
         !QDir().mkpath(directory) || !reader.start(1)) return false;
     const auto profile = readHeaderMetadata(path, true).profile;
     if (!profile.isEmpty()) {

@@ -88,6 +88,13 @@ QtObject {
         return colors[idx]
     }
 
+    function iconSourceSize(logicalWidth, logicalHeight, dpr) {
+        const scale = Math.max(1, (typeof dpr === "number" && isFinite(dpr) && dpr > 0) ? dpr : 1)
+        const width = Math.max(1, Math.ceil((logicalWidth > 0 ? logicalWidth : iconSize) * scale))
+        const height = Math.max(1, Math.ceil((logicalHeight > 0 ? logicalHeight : iconSize) * scale))
+        return Qt.size(width, height)
+    }
+
     // Compact file-type badges used by image metadata rows.
     readonly property color encodedBadgeSurface: darkMode ? "#21263B" : "#ECEEFF"
     readonly property color encodedBadgeText: darkMode ? "#A8B1FF" : "#4450B8"

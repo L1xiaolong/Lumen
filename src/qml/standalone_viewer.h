@@ -97,8 +97,8 @@ private:
 #endif
     QString scannedDirectory_;
 #ifdef Q_OS_WIN
-    struct WatchedFile;
-    std::unique_ptr<WatchedFile> watchedFile_;
+    struct WatchedDirectory;
+    std::unique_ptr<WatchedDirectory> watchedDirectory_;
 #endif
     quint64 scanGeneration_ = 0;
     int initialNavigation_ = 0;

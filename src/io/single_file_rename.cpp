@@ -1,5 +1,6 @@
 #include "io/single_file_rename.h"
 
+#include "core/platform_path.h"
 #include "io/image_transformer.h"
 
 #include <QCoreApplication>
@@ -17,7 +18,8 @@ QString portableFileNameError(const QString& fileName) {
         fileName == QStringLiteral("..")) {
         return QCoreApplication::translate("FileOperations", "The filename is empty or reserved. Enter another name.");
     }
-    if (fileName.size() > 240 || fileName.endsWith(QLatin1Char('.')) ||
+    if (fileName.toUtf8().size() > PlatformPath::kMaximumPortableFileNameUtf8Bytes ||
+        fileName.endsWith(QLatin1Char('.')) ||
         fileName.endsWith(QLatin1Char(' '))) {
         return QCoreApplication::translate("FileOperations", "The filename is too long or ends with a dot or space. Shorten it and remove trailing dots and spaces.");
     }
@@ -76,7 +78,7 @@ bool SingleFileRename::execute(const QString& sourcePath, const QString& destina
         setError(error, QCoreApplication::translate("FileOperations", "The source item no longer exists. Refresh the folder and select it again."));
         return false;
     }
-    if (source.absolutePath() != destination.absolutePath()) {
+    if (!PlatformPath::samePath(source.absolutePath(), destination.absolutePath())) {
         setError(error, QCoreApplication::translate("FileOperations", "Rename cannot move a file to another folder. Enter only a filename."));
         return false;
     }

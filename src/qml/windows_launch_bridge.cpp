@@ -1,5 +1,7 @@
 #include "qml/windows_launch_bridge.h"
 
+#include "core/platform_path.h"
+
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDateTime>
@@ -7,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QThread>
 #include <QTimer>
 
 #include <qt_windows.h>
@@ -18,6 +21,8 @@ namespace {
 
 constexpr int maxMessageBytes = 1024 * 1024;
 constexpr int peerTimeoutMs = 5000;
+constexpr int maxRetryAttempts = 5;
+constexpr unsigned long retryDelayMs = 50;
 
 QString endpointName() {
     HANDLE token = nullptr;
@@ -40,9 +45,14 @@ QString endpointName() {
 }
 
 QByteArray encode(const LaunchIntent& intent) {
+    QStringList normalized;
+    normalized.reserve(intent.paths.size());
+    for (const QString& path : intent.paths) {
+        normalized.append(PlatformPath::normalizePath(path));
+    }
     return QJsonDocument(QJsonObject{
         {QStringLiteral("mode"), static_cast<int>(intent.mode)},
-        {QStringLiteral("paths"), QJsonArray::fromStringList(intent.paths)},
+        {QStringLiteral("paths"), QJsonArray::fromStringList(normalized)},
         {QStringLiteral("requestedAtMs"), WindowsLaunchBridge::processStartMs()},
     }).toJson(QJsonDocument::Compact) + '\n';
 }
@@ -57,7 +67,7 @@ LaunchIntent decode(const QByteArray& data) {
     QStringList paths;
     for (const auto& entry : list.toArray()) {
         if (!entry.isString() || entry.toString().isEmpty()) return invalid;
-        paths.append(entry.toString());
+        paths.append(PlatformPath::normalizePath(entry.toString()));
     }
     switch (static_cast<LaunchMode>(mode)) {
     case LaunchMode::Viewer:
@@ -108,11 +118,16 @@ QString WindowsLaunchBridge::singleShellImage() {
     if (count == 2 || (count == 3 && wcscmp(args[1], L"--viewer") == 0))
         file = QString::fromWCharArray(args[count - 1]);
     LocalFree(args);
-    if (file.size() < 3 || file.at(1) != u':' || (file.at(2) != u'/' && file.at(2) != u'\\'))
-        return {};
+    const bool isDrivePath =
+        file.size() >= 3 && file.at(1) == u':' && (file.at(2) == u'/' || file.at(2) == u'\\');
+    const bool isUncPath =
+        file.size() >= 5 &&
+        ((file.at(0) == u'\\' && file.at(1) == u'\\') ||
+         (file.at(0) == u'/' && file.at(1) == u'/'));
+    if (!isDrivePath && !isUncPath) return {};
     const QFileInfo info(file);
     if (!info.isFile()) return {};
-    return info.absoluteFilePath();
+    return PlatformPath::normalizePath(info.absoluteFilePath());
 }
 
 WindowsLaunchBridge::Result WindowsLaunchBridge::tryForward(int& argc, char** argv, const QString& path) {
@@ -163,36 +178,61 @@ WindowsLaunchBridge::Result WindowsLaunchBridge::start(const LaunchIntent& inten
     const auto name = endpointName();
     if (name.isEmpty()) return Result::Unavailable;
 
+    const auto message = encode(intent);
+    if (message.size() > maxMessageBytes) return Result::Unavailable;
+
     // Windows permits multiple named-pipe listeners with the same name. Serialize
     // connection and listener creation so two shell launches cannot both become primary.
+    // Retry briefly when the existing primary is shutting down ("busy" or dropped pipe)
+    // so this process can cleanly take over as primary instead of dropping the open request.
     const auto mutexName = QStringLiteral("Local\\") + name;
-    const HANDLE mutex = CreateMutexW(nullptr, FALSE, reinterpret_cast<LPCWSTR>(mutexName.utf16()));
-    if (!mutex) return Result::Unavailable;
-    const auto lock = WaitForSingleObject(mutex, peerTimeoutMs);
-    if (lock != WAIT_OBJECT_0 && lock != WAIT_ABANDONED) {
+    for (int attempt = 0; attempt < maxRetryAttempts; ++attempt) {
+        const HANDLE mutex = CreateMutexW(nullptr, FALSE, reinterpret_cast<LPCWSTR>(mutexName.utf16()));
+        if (!mutex) return Result::Unavailable;
+        const auto lock = WaitForSingleObject(mutex, peerTimeoutMs);
+        if (lock != WAIT_OBJECT_0 && lock != WAIT_ABANDONED) {
+            CloseHandle(mutex);
+            return Result::Unavailable;
+        }
+        QLocalSocket socket;
+        socket.setReadBufferSize(maxMessageBytes);
+        socket.connectToServer(name);
+        const bool connected = socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(1000);
+        const bool primary = !connected && !clientOnly && listen(name);
+        ReleaseMutex(mutex);
         CloseHandle(mutex);
-        return Result::Unavailable;
-    }
-    QLocalSocket socket;
-    socket.setReadBufferSize(maxMessageBytes);
-    socket.connectToServer(name);
-    const bool connected = socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(1000);
-    const bool primary = !connected && !clientOnly && listen(name);
-    ReleaseMutex(mutex);
-    CloseHandle(mutex);
-    if (primary) return Result::Primary;
-    if (!connected) return Result::Unavailable;
+        if (primary) return Result::Primary;
+        if (!connected) return Result::Unavailable;
 
-    const auto message = encode(intent);
-    if (message.size() > maxMessageBytes || !waitForLine(socket)) return Result::Unavailable;
-    bool validPid = false;
-    const auto pid = socket.readLine().trimmed().toULong(&validPid);
-    if (!validPid || pid == 0) return Result::Unavailable;
-    AllowSetForegroundWindow(pid);
-    if (socket.write(message) != message.size()) return Result::Unconfirmed;
-    socket.flush();
-    if (!waitForLine(socket)) return Result::Unconfirmed;
-    return socket.readLine() == "ok\n" ? Result::Forwarded : Result::Unconfirmed;
+        if (!waitForLine(socket)) {
+            QThread::msleep(retryDelayMs);
+            continue;
+        }
+        bool validPid = false;
+        const auto pid = socket.readLine().trimmed().toULong(&validPid);
+        if (!validPid || pid == 0) {
+            QThread::msleep(retryDelayMs);
+            continue;
+        }
+        AllowSetForegroundWindow(pid);
+        if (socket.write(message) != message.size()) {
+            QThread::msleep(retryDelayMs);
+            continue;
+        }
+        socket.flush();
+        if (!waitForLine(socket)) {
+            QThread::msleep(retryDelayMs);
+            continue;
+        }
+        const QByteArray reply = socket.readLine();
+        if (reply == "ok\n") return Result::Forwarded;
+        if (reply == "busy\n") {
+            QThread::msleep(retryDelayMs);
+            continue;
+        }
+        return Result::Unconfirmed;
+    }
+    return Result::Unconfirmed;
 }
 
 } // namespace mvpview

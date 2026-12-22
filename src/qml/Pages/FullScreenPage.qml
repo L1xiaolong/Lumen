@@ -184,7 +184,7 @@ Item {
         onActivated: root.undoController.undoOperation()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? ["Ctrl+Shift+Z"] : ["Ctrl+Y", "Ctrl+Shift+Z"]
+        sequences: PlatformInfo.redoSequences
         enabled: root.imageShortcutsEnabled && !!root.undoController && root.undoController.canRedoOperation
         onActivated: root.undoController.redoOperation()
     }
@@ -598,11 +598,11 @@ Item {
             enabled: !!root.undoController && !!root.controller.currentPath
             onTriggered: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
         }
-        AppMenuItem { text: qsTr("Cut"); shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"; onTriggered: root.controller.copyCurrent(true) }
+        AppMenuItem { visible: PlatformInfo.supportsFileCut; text: qsTr("Cut"); shortcutText: PlatformInfo.shortcut("", "Ctrl+X"); onTriggered: root.controller.copyCurrent(true) }
         AppMenu {
             title: qsTr("Copy")
             exit: null
-            AppMenuItem { text: qsTr("Copy"); shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"; onTriggered: root.controller.copyCurrent(false) }
+            AppMenuItem { text: qsTr("Copy"); shortcutText: PlatformInfo.shortcut("⌘C", "Ctrl+C"); onTriggered: root.controller.copyCurrent(false) }
             AppMenuItem {
                 text: qsTranslate("ItemContextMenu", "Copy image")
                 onTriggered: root.clipboardController.copyImage(root.controller.currentPath, root.controller.frameIndex)
@@ -639,7 +639,7 @@ Item {
             onTriggered: root.requestMoveCurrentToTrash()
         }
         AppMenuSeparator {}
-        AppMenuItem { text: Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : qsTr("Show in File Explorer"); onTriggered: root.controller.revealCurrent() }
+        AppMenuItem { text: PlatformInfo.isMacOS ? qsTr("Reveal in Finder") : (PlatformInfo.isWindows ? qsTr("Show in File Explorer") : qsTr("Show in File Manager")); onTriggered: root.controller.revealCurrent() }
         AppMenuSeparator {}
         AppMenu {
             title: qsTr("Display")
@@ -737,7 +737,7 @@ Item {
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgUp"; onActivated: root.controller.showPrevious() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "PgDown"; onActivated: root.controller.showNext() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequences: [StandardKey.Copy]; onActivated: root.controller.copyCurrent(false) }
-    Shortcut { enabled: root.imageShortcutsEnabled && Qt.platform.os !== "osx"; sequences: [StandardKey.Cut]; onActivated: root.controller.copyCurrent(true) }
+    Shortcut { enabled: root.imageShortcutsEnabled && PlatformInfo.supportsFileCut; sequences: [StandardKey.Cut]; onActivated: root.controller.copyCurrent(true) }
     WindowTrashShortcut {
         targetWindow: root.Window.window
         enabled: root.acceptsImageInput && root.controller.currentPath.length > 0

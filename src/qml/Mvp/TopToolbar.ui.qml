@@ -115,7 +115,7 @@ Rectangle {
                         Image {
                             anchors.fill: parent
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(36, 36)
+                            sourceSize: Qt.size(18 * Screen.devicePixelRatio, 18 * Screen.devicePixelRatio)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -137,7 +137,7 @@ Rectangle {
                         width: 10
                         height: 10
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(20, 20)
+                        sourceSize: Qt.size(10 * Screen.devicePixelRatio, 10 * Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true

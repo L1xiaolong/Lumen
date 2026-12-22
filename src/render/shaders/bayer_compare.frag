@@ -22,7 +22,7 @@ layout(std140, binding = 4) uniform CandidateBayerParameters {
     mat3 candidateColorCorrection;
 };
 layout(std140, binding = 5) uniform CompareParameters {
-    vec4 compareParams;       // mode, split position, unused, unused
+    vec4 compareParams;       // mode, split position, devicePixelRatio, unused
     vec4 comparisonTransform; // reserved
 };
 
@@ -48,10 +48,20 @@ int unpackPrimary(ivec2 pixel) {
         return (primaryByteAt(group + lane, pixel.y) << 4) |
                ((primaryByteAt(group + 2, pixel.y) >> (lane * 4)) & 15);
     }
-    int offset = pixel.x * 2;
-    int first = primaryByteAt(offset, pixel.y);
-    int second = primaryByteAt(offset + 1, pixel.y);
-    int value = primaryLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    int value;
+    if (format == 3) {
+        value = int(round(texelFetch(primaryRawTexture, pixel, 0).r * 65535.0));
+    } else if (format == 4) {
+        vec2 pair = texelFetch(primaryRawTexture, pixel, 0).rg;
+        int first = int(round(pair.r * 255.0));
+        int second = int(round(pair.g * 255.0));
+        value = primaryLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    } else {
+        int offset = pixel.x * 2;
+        int first = primaryByteAt(offset, pixel.y);
+        int second = primaryByteAt(offset + 1, pixel.y);
+        value = primaryLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    }
     int validBits = int(round(primaryLayoutFlags.w));
     if (validBits < 16) {
         value = primaryLayoutFlags.z > 0.5 ? value >> (16 - validBits)
@@ -74,10 +84,20 @@ int unpackCandidate(ivec2 pixel) {
         return (candidateByteAt(group + lane, pixel.y) << 4) |
                ((candidateByteAt(group + 2, pixel.y) >> (lane * 4)) & 15);
     }
-    int offset = pixel.x * 2;
-    int first = candidateByteAt(offset, pixel.y);
-    int second = candidateByteAt(offset + 1, pixel.y);
-    int value = candidateLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    int value;
+    if (format == 3) {
+        value = int(round(texelFetch(candidateRawTexture, pixel, 0).r * 65535.0));
+    } else if (format == 4) {
+        vec2 pair = texelFetch(candidateRawTexture, pixel, 0).rg;
+        int first = int(round(pair.r * 255.0));
+        int second = int(round(pair.g * 255.0));
+        value = candidateLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    } else {
+        int offset = pixel.x * 2;
+        int first = candidateByteAt(offset, pixel.y);
+        int second = candidateByteAt(offset + 1, pixel.y);
+        value = candidateLayoutFlags.y > 0.5 ? (first | (second << 8)) : ((first << 8) | second);
+    }
     int validBits = int(round(candidateLayoutFlags.w));
     if (validBits < 16) {
         value = candidateLayoutFlags.z > 0.5 ? value >> (16 - validBits)
@@ -237,14 +257,15 @@ void main() {
     } else if (mode == 2) {
         source = uv.y <= compareParams.y ? source : candidate;
     }
+    float dpr = max(compareParams.z, 1.0);
     float seamDistance = mode == 1 ? abs(uv.x - compareParams.y) / max(fwidth(uv.x), 0.000001)
                                    : abs(uv.y - compareParams.y) / max(fwidth(uv.y), 0.000001);
-    if (mode != 0 && seamDistance <= 1.0) {
+    if (mode != 0 && seamDistance <= dpr) {
         fragColor = vec4(1.0);
         return;
     }
 
-    vec2 cell = floor(gl_FragCoord.xy / 10.0);
+    vec2 cell = floor(gl_FragCoord.xy / (10.0 * dpr));
     float checker = mod(cell.x + cell.y, 2.0);
     vec3 background = mix(vec3(0.20), vec3(0.28), checker);
     fragColor = vec4(mix(background, source.rgb, source.a), 1.0);

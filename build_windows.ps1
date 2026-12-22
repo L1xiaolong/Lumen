@@ -7,6 +7,11 @@ param(
 
     [string]$Msys2Ucrt64 = $env:MSYS2_UCRT64,
 
+    [string]$GitHubRepository = $env:MVPVIEW_GITHUB_REPOSITORY,
+    [string]$UpdateMirrorHost = $env:MVPVIEW_UPDATE_MIRROR_HOST,
+    [string]$UpdatePublicKey = $env:MVPVIEW_UPDATE_PUBLIC_KEY,
+    [string]$InstallerFileName = "",
+
     [switch]$Clean,
     [switch]$NoZip,
     [int]$Jobs = [Environment]::ProcessorCount,
@@ -111,6 +116,64 @@ function Copy-Msys2DependencyClosure {
     }
 }
 
+function Find-Python {
+    param([string]$MsysPrefix)
+
+    if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
+        foreach ($name in @("python3.exe", "python.exe")) {
+            $candidate = Join-Path $MsysPrefix "bin\$name"
+            if (Test-Path -LiteralPath $candidate) { return $candidate }
+        }
+    }
+    foreach ($name in @("python3.exe", "python.exe", "python3", "python")) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($null -ne $command) { return $command.Source }
+    }
+    throw "Python 3 was not found. Install Python 3 or add it to PATH."
+}
+
+function Test-Msys2DependencyClosure {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetDir,
+        [Parameter(Mandatory = $true)][string]$Prefix
+    )
+
+    $prefixBin = Join-Path $Prefix "bin"
+    $objdump = Join-Path $prefixBin "objdump.exe"
+    if (-not (Test-Path -LiteralPath $objdump)) {
+        $command = Get-Command objdump.exe -ErrorAction SilentlyContinue
+        if ($null -eq $command) { throw "objdump.exe is required to audit MSYS2 runtime dependencies." }
+        $objdump = $command.Source
+    }
+
+    $runtimeDlls = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::OrdinalIgnoreCase)
+    Get-ChildItem -LiteralPath $prefixBin -Filter "*.dll" -File |
+        ForEach-Object { [void]$runtimeDlls.Add($_.Name) }
+
+    $packagedDlls = [System.Collections.Generic.HashSet[string]]::new(
+        [System.StringComparer]::OrdinalIgnoreCase)
+    Get-ChildItem -LiteralPath $TargetDir -Filter "*.dll" -File |
+        ForEach-Object { [void]$packagedDlls.Add($_.Name) }
+
+    $missing = New-Object System.Collections.Generic.List[string]
+    Get-ChildItem -LiteralPath $TargetDir -File -Recurse |
+        Where-Object { $_.Extension -in @(".exe", ".dll") } |
+        ForEach-Object {
+            $binary = $_.FullName
+            foreach ($line in (& $objdump -p $binary 2>$null)) {
+                if ($line -notmatch "DLL Name:\s*(.+\.dll)\s*$") { continue }
+                $dllName = $Matches[1].Trim()
+                if ($runtimeDlls.Contains($dllName) -and -not $packagedDlls.Contains($dllName)) {
+                    $missing.Add("$dllName (required by $binary)")
+                }
+            }
+        }
+    if ($missing.Count -gt 0) {
+        throw "Windows package audit failed with $($missing.Count) missing UCRT64 dependencies: $($missing -join '; ')"
+    }
+}
+
 function Find-MakeNsis {
     $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
     if ($null -ne $command) { return $command.Source }
@@ -148,11 +211,17 @@ function Ensure-MediumExecutableIntegrity {
 function New-WindowsInstaller {
     param(
         [Parameter(Mandatory = $true)][string]$StageDir,
-        [Parameter(Mandatory = $true)][string]$Version
+        [Parameter(Mandatory = $true)][string]$Version,
+        [string]$FileName = ""
     )
 
     $makeNsis = Find-MakeNsis
-    $installerPath = Join-Path $ScriptDir "dist\Lumen-$Version-windows-x64-setup.exe"
+    $resolvedFileName = if ([string]::IsNullOrWhiteSpace($FileName)) {
+        "Lumen-$Version-windows-x64-setup.exe"
+    } else {
+        $FileName
+    }
+    $installerPath = Join-Path $ScriptDir "dist\$resolvedFileName"
     $nsisScript = Join-Path $ScriptDir "packaging\windows\installer.nsi"
     $iconPath = Join-Path $ScriptDir "assets\icons\windows\Lumen.ico"
     if (Test-Path -LiteralPath $installerPath) {
@@ -255,21 +324,25 @@ Translations=translations
 
     Write-Host "Pruning optional Qt styles, QML modules, and plugins"
     cmake "-DPACKAGE_ROOT=$stageDir" "-DPACKAGE_PLATFORM=windows" `
+        "-DPACKAGE_PRUNE_OPTIONAL_COMPONENTS=ON" `
         -P (Join-Path $ScriptDir "scripts\prune_qt_runtime.cmake")
     if ($LASTEXITCODE -ne 0) { throw "Qt runtime pruning failed with exit code $LASTEXITCODE" }
 
+    $python = Find-Python -MsysPrefix $MsysPrefix
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
         Copy-Msys2DependencyClosure -TargetDir $stageDir -Prefix $MsysPrefix
-        python "$ScriptDir/scripts/prune_windows_qt_dlls.py" $stageDir `
+        & $python "$ScriptDir/scripts/prune_windows_qt_dlls.py" $stageDir `
             --objdump (Join-Path $MsysPrefix "bin\objdump.exe") --apply
         if ($LASTEXITCODE -ne 0) { throw "Windows Qt dependency pruning failed" }
+        Test-Msys2DependencyClosure -TargetDir $stageDir -Prefix $MsysPrefix
     }
 
     foreach ($dependency in @(
         @{ Name = "Exiv2"; Pattern = "*exiv2*.dll" },
         @{ Name = "LibRaw"; Pattern = "*raw*.dll" },
         @{ Name = "JPEG XL"; Pattern = "*jxl.dll" },
-        @{ Name = "OpenEXR"; Pattern = "*OpenEXR*.dll" }
+        @{ Name = "OpenEXR"; Pattern = "*OpenEXR*.dll" },
+        @{ Name = "LittleCMS2"; Pattern = "*lcms2*.dll" }
     )) {
         $runtimeDll = Get-ChildItem -LiteralPath $stageDir -Filter $dependency.Pattern -File |
             Select-Object -First 1
@@ -285,7 +358,7 @@ Translations=translations
     if (-not [string]::IsNullOrWhiteSpace($MsysPrefix)) {
         $licenseArgs += @("--msys-root", (Split-Path -Parent $MsysPrefix))
     }
-    & python @licenseArgs
+    & $python @licenseArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "Runtime license audit is incomplete; packaging will continue. Inspect $stageDir\RUNTIME_DEPENDENCIES.md and set MVPVIEW_RUNTIME_CATALOG to resolve the findings."
     }
@@ -303,7 +376,7 @@ Translations=translations
         -Pattern "project\(Lumen VERSION ([0-9.]+)" | Select-Object -First 1
     $version = if ($null -ne $versionMatch) { $versionMatch.Matches[0].Groups[1].Value } else { "unknown" }
     if ($version -eq "unknown") { throw "Could not read the project version from CMakeLists.txt" }
-    New-WindowsInstaller -StageDir $stageDir -Version $version
+    New-WindowsInstaller -StageDir $stageDir -Version $version -FileName $InstallerFileName
     $zipPath = Join-Path $ScriptDir "dist\Lumen-$version-windows-x64.zip"
     if (-not $NoZip) {
         if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
@@ -368,10 +441,21 @@ if ($Toolchain -eq "msys2") {
         Remove-Item -LiteralPath $BuildDir -Recurse -Force
     }
 
+    $cmakeBuildType = if ($BuildMode -eq "debug") { "Debug" } else { "Release" }
     $configureArgs = @(
         "-S", $ScriptDir, "-B", $BuildDir, "-G", "Ninja",
-        "-DCMAKE_PREFIX_PATH=$Msys2Ucrt64", "-DCMAKE_BUILD_TYPE=$BuildMode"
+        "-DCMAKE_PREFIX_PATH=$Msys2Ucrt64", "-DCMAKE_BUILD_TYPE=$cmakeBuildType",
+        "-DMVPVIEW_ENABLE_LCMS2=ON"
     )
+    if (-not [string]::IsNullOrWhiteSpace($GitHubRepository)) {
+        $configureArgs += "-DMVPVIEW_GITHUB_REPOSITORY=$GitHubRepository"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($UpdateMirrorHost)) {
+        $configureArgs += "-DMVPVIEW_UPDATE_MIRROR_HOST=$UpdateMirrorHost"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($UpdatePublicKey)) {
+        $configureArgs += "-DMVPVIEW_UPDATE_PUBLIC_KEY=$UpdatePublicKey"
+    }
     # Match the release configuration when this shared prefix also contains
     # the WebP and DICOM development packages.
     $configureArgs += @(
@@ -406,7 +490,17 @@ if ($Clean -and (Test-Path -LiteralPath $BuildDir)) {
     Remove-Item -LiteralPath $BuildDir -Recurse -Force
 }
 
-cmake --preset $Preset
+$msvcConfigureArgs = @("--preset", $Preset, "-DMVPVIEW_ENABLE_LCMS2=ON")
+if (-not [string]::IsNullOrWhiteSpace($GitHubRepository)) {
+    $msvcConfigureArgs += "-DMVPVIEW_GITHUB_REPOSITORY=$GitHubRepository"
+}
+if (-not [string]::IsNullOrWhiteSpace($UpdateMirrorHost)) {
+    $msvcConfigureArgs += "-DMVPVIEW_UPDATE_MIRROR_HOST=$UpdateMirrorHost"
+}
+if (-not [string]::IsNullOrWhiteSpace($UpdatePublicKey)) {
+    $msvcConfigureArgs += "-DMVPVIEW_UPDATE_PUBLIC_KEY=$UpdatePublicKey"
+}
+cmake @msvcConfigureArgs
 if ($LASTEXITCODE -ne 0) { throw "CMake configuration failed with exit code $LASTEXITCODE" }
 cmake --build --preset $Preset --parallel $Jobs
 if ($LASTEXITCODE -ne 0) { throw "CMake build failed with exit code $LASTEXITCODE" }

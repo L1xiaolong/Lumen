@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #if defined(__SSE2__)
 #include <emmintrin.h>
@@ -36,6 +37,7 @@
 #include <unistd.h>
 #elif defined(Q_OS_MACOS)
 #include <mach/mach.h>
+#include <sys/sysctl.h>
 #endif
 
 namespace mvpview {
@@ -50,6 +52,19 @@ qint64 availableMemory() {
     m.dwLength = sizeof(m);
     if (GlobalMemoryStatusEx(&m)) return qint64(std::min(m.ullAvailPhys, m.ullAvailPageFile));
 #elif defined(Q_OS_LINUX)
+    QFile meminfo(QStringLiteral("/proc/meminfo"));
+    if (meminfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        while (!meminfo.atEnd()) {
+            const QByteArray line = meminfo.readLine();
+            if (line.startsWith("MemAvailable:")) {
+                const QList<QByteArray> parts = line.mid(13).simplified().split(' ');
+                bool ok = false;
+                const qint64 kib = parts.isEmpty() ? 0 : parts.constFirst().toLongLong(&ok);
+                if (ok && kib > 0) return kib * 1024;
+                break;
+            }
+        }
+    }
     const auto pages = sysconf(_SC_AVPHYS_PAGES);
     const auto size = sysconf(_SC_PAGESIZE);
     if (pages > 0 && size > 0) return qint64(pages) * size;
@@ -57,8 +72,23 @@ qint64 availableMemory() {
     vm_statistics64_data_t stats{};
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64,
-                          reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS)
-        return (qint64(stats.free_count) + stats.inactive_count) * vm_page_size;
+                          reinterpret_cast<host_info64_t>(&stats), &count) == KERN_SUCCESS) {
+        const qint64 pageSize = static_cast<qint64>(vm_page_size);
+        qint64 available = (qint64(stats.free_count) + qint64(stats.inactive_count) +
+                            qint64(stats.purgeable_count)) * pageSize;
+        uint64_t totalMem = 0;
+        size_t totalMemSize = sizeof(totalMem);
+        if (sysctlbyname("hw.memsize", &totalMem, &totalMemSize, nullptr, 0) == 0 && totalMem > 0) {
+            const qint64 nonReclaimable =
+                (qint64(stats.wire_count) + qint64(stats.compressor_page_count) +
+                 qint64(stats.internal_page_count) - qint64(stats.purgeable_count)) * pageSize;
+            const qint64 reclaimable =
+                static_cast<qint64>(totalMem) - std::max<qint64>(0, nonReclaimable);
+            available = std::min<qint64>(static_cast<qint64>(totalMem),
+                                         std::max(available, reclaimable));
+        }
+        return std::max<qint64>(0, available);
+    }
 #endif
     return 0;
 }

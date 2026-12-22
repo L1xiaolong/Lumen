@@ -1,5 +1,7 @@
 #include "io/sequence_image_codec.h"
 
+#include "core/platform_path.h"
+
 #include <QFile>
 
 #include <dcmtk/config/osconfig.h>
@@ -19,9 +21,19 @@
 namespace mvpview {
 namespace {
 
+OFFilename makeDicomFilename(const QString& path) {
+#if defined(Q_OS_WIN) && defined(WIDE_CHAR_FILE_IO_FUNCTIONS)
+    const QString nativePath = PlatformPath::toWin32LongPath(path);
+    return OFFilename(reinterpret_cast<const wchar_t*>(nativePath.utf16()));
+#else
+    return OFFilename(QFile::encodeName(path).constData());
+#endif
+}
+
 class FileProducer final : public DcmProducer {
   public:
-    FileProducer(const QString& path, qint64 offset) : file_(path) {
+    FileProducer(const QString& path, qint64 offset)
+        : file_(PlatformPath::toWin32LongPath(path)) {
         okay_ = file_.open(QIODevice::ReadOnly) && file_.seek(offset);
     }
     OFBool good() const override { return okay_; }
@@ -58,7 +70,7 @@ class InputStream final : public DcmInputStream {
         class Factory final : public DcmInputFileStreamFactory {
           public:
             Factory(const QString& path, qint64 offset)
-                : DcmInputFileStreamFactory(OFFilename(path.toUtf8().constData()), offset),
+                : DcmInputFileStreamFactory(makeDicomFilename(path), offset),
                   path_(path), offset_(offset) {}
             DcmInputStream* create() const override { return new InputStream(path_, offset_); }
             DcmInputStreamFactory* clone() const override { return new Factory(path_, offset_); }

@@ -1,9 +1,9 @@
 #include "io/metadata_writer.h"
 
 #include "io/metadata_exiv2_lock.h"
+#include "io/qfile_exiv2_io.h"
 
 #include <QCoreApplication>
-#include <QFile>
 
 #include <exiv2/exiv2.hpp>
 
@@ -15,38 +15,8 @@
 namespace mvpview {
 namespace {
 
-struct OpenedImage {
-    std::shared_ptr<QByteArray> backing;
-    Exiv2::Image::UniquePtr image;
-};
-
-#if defined(Q_OS_WIN)
-bool isAsciiPath(const QString& path) {
-    for (const QChar ch : path) {
-        if (ch.unicode() >= 0x80) return false;
-    }
-    return true;
-}
-#endif
-
-OpenedImage openSource(const QString& path) {
-#if defined(Q_OS_WIN)
-    // Qt 6's QFile::encodeName() returns UTF-8, while Exiv2's narrow FileIo on Windows opens
-    // files with CRT fopen() using the active ANSI code page. Open non-ASCII paths via QFile
-    // (UTF-16 Win32 APIs) so image transforms work on any Windows code page.
-    if (!isAsciiPath(path)) {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            throw std::runtime_error("could not open source image metadata");
-        }
-        auto bytes = std::make_shared<QByteArray>(file.readAll());
-        auto image = Exiv2::ImageFactory::open(
-            reinterpret_cast<const Exiv2::byte*>(bytes->constData()),
-            static_cast<std::size_t>(bytes->size()));
-        return {std::move(bytes), std::move(image)};
-    }
-#endif
-    return {{}, Exiv2::ImageFactory::open(QFile::encodeName(path).toStdString())};
+Exiv2::Image::UniquePtr openSource(const QString& path) {
+    return Exiv2::ImageFactory::open(std::make_unique<QFileExiv2Io>(path));
 }
 
 void updateDimensions(Exiv2::ExifData& exif, Exiv2::XmpData& xmp, const QSize& size) {
@@ -71,15 +41,15 @@ QString MetadataWriter::copyForImageTransform(const QString& sourcePath,
                                               const QSize& pixelSize) {
     const std::scoped_lock lock(exiv2MetadataMutex());
     try {
-        OpenedImage source = openSource(sourcePath);
-        if (!source.image) {
+        Exiv2::Image::UniquePtr source = openSource(sourcePath);
+        if (!source) {
             return QCoreApplication::translate("FileOperations", "Exiv2 could not open the source metadata.");
         }
-        source.image->readMetadata();
-        Exiv2::ExifData exif = source.image->exifData();
-        Exiv2::IptcData iptc = source.image->iptcData();
-        Exiv2::XmpData xmp = source.image->xmpData();
-        const std::string comment = source.image->comment();
+        source->readMetadata();
+        Exiv2::ExifData exif = source->exifData();
+        Exiv2::IptcData iptc = source->iptcData();
+        Exiv2::XmpData xmp = source->xmpData();
+        const std::string comment = source->comment();
         if (exif.empty() && iptc.empty() && xmp.empty() && comment.empty()) {
             return {};
         }

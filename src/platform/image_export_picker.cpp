@@ -1,8 +1,17 @@
 #include "platform/image_export_picker.h"
 
-#include <QGuiApplication>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QMetaObject>
+#include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QWindow>
+
+#include <memory>
+#include <utility>
 
 #if defined(Q_OS_MACOS)
 #include <AppKit/AppKit.h>
@@ -20,10 +29,16 @@
     NSSavePanel* panel = self.savePanel;
     if (!panel) return;
     const NSInteger index = sender.indexOfSelectedItem;
-    if (index < 0) return;
+    if (index < 0 || static_cast<NSUInteger>(index) >= self.extensions.count) return;
     self.selectedExtension = self.extensions[static_cast<NSUInteger>(index)];
     UTType* type = [UTType typeWithFilenameExtension:self.selectedExtension];
-    if (type) panel.allowedContentTypes = @[type];
+    if (type) {
+        panel.allowedContentTypes = @[type];
+        panel.allowsOtherFileTypes = NO;
+    } else {
+        panel.allowedContentTypes = @[];
+        panel.allowsOtherFileTypes = YES;
+    }
 }
 
 - (NSString*)panel:(id)sender userEnteredFilename:(NSString*)filename confirmed:(BOOL)confirmed {
@@ -62,6 +77,21 @@ QString formatName(const QString& extension) {
     if (extension == QStringLiteral("webp")) name = QStringLiteral("WebP");
     if (extension == QStringLiteral("dcm")) name = QStringLiteral("DICOM");
     return QStringLiteral("%1 (.%2)").arg(name, extension);
+}
+
+void deliverAsync(std::function<void(ImageExportPickerResult)> finished,
+                  ImageExportPickerResult result) {
+    if (!finished) return;
+    if (auto* app = QCoreApplication::instance()) {
+        QMetaObject::invokeMethod(
+            app,
+            [finished = std::move(finished), result = std::move(result)]() mutable {
+                finished(std::move(result));
+            },
+            Qt::QueuedConnection);
+    } else {
+        finished(std::move(result));
+    }
 }
 
 #ifdef Q_OS_MACOS
@@ -198,17 +228,119 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
 }
 #endif
 
+#if !defined(Q_OS_MACOS) && !defined(Q_OS_WIN)
+QString matchLinuxFormat(const QString& chosenPath, const QStringList& formats) {
+    QString suffix = QFileInfo(chosenPath).suffix().toLower();
+    if (suffix == QStringLiteral("jpeg")) suffix = QStringLiteral("jpg");
+    if (suffix == QStringLiteral("tiff")) suffix = QStringLiteral("tif");
+    for (const QString& candidate : formats) {
+        if (candidate.compare(suffix, Qt::CaseInsensitive) == 0) {
+            return candidate;
+        }
+    }
+    return formats.first();
+}
+
+void showLinuxPickerAsync(const ImageExportPickerOptions& options,
+                          std::function<void(ImageExportPickerResult)> finished) {
+    const QString zenity = QStandardPaths::findExecutable(QStringLiteral("zenity"));
+    const QString kdialog = zenity.isEmpty()
+        ? QStandardPaths::findExecutable(QStringLiteral("kdialog"))
+        : QString{};
+    if (zenity.isEmpty() && kdialog.isEmpty()) {
+        deliverAsync(std::move(finished), {{}, {}, true});
+        return;
+    }
+
+    auto* process = new QProcess(QCoreApplication::instance());
+    const QString initialDir = options.directory.isEmpty() ? QDir::homePath() : options.directory;
+    QString program;
+    QStringList args;
+    if (!zenity.isEmpty()) {
+        program = zenity;
+        args << QStringLiteral("--file-selection");
+        if (!options.title.isEmpty()) {
+            args << QStringLiteral("--title=%1").arg(options.title);
+        }
+        if (options.batch) {
+            args << QStringLiteral("--directory")
+                 << QStringLiteral("--filename=%1/").arg(QDir::cleanPath(initialDir));
+        } else {
+            const QString initialFile = QDir(initialDir).filePath(options.fileName);
+            args << QStringLiteral("--save") << QStringLiteral("--confirm-overwrite")
+                 << QStringLiteral("--filename=%1").arg(initialFile);
+            for (const QString& extension : options.formats) {
+                const QString pattern = extension == QStringLiteral("jpg")
+                    ? QStringLiteral("*.jpg *.jpeg")
+                    : QStringLiteral("*.%1").arg(extension);
+                args << QStringLiteral("--file-filter=%1 | %2").arg(formatName(extension), pattern);
+            }
+        }
+    } else {
+        program = kdialog;
+        if (!options.title.isEmpty()) {
+            args << QStringLiteral("--title") << options.title;
+        }
+        if (options.batch) {
+            args << QStringLiteral("--getexistingdirectory") << initialDir;
+        } else {
+            QStringList filters;
+            for (const QString& extension : options.formats) {
+                const QString pattern = extension == QStringLiteral("jpg")
+                    ? QStringLiteral("*.jpg *.jpeg")
+                    : QStringLiteral("*.%1").arg(extension);
+                filters.append(QStringLiteral("%1 (%2)").arg(formatName(extension), pattern));
+            }
+            args << QStringLiteral("--getsavefilename")
+                 << QDir(initialDir).filePath(options.fileName)
+                 << filters.join(QLatin1Char('\n'));
+        }
+    }
+
+    auto sharedFinished = std::make_shared<std::function<void(ImageExportPickerResult)>>(std::move(finished));
+    auto completeOnce = [sharedFinished](ImageExportPickerResult result) {
+        if (auto callback = std::exchange(*sharedFinished, nullptr)) {
+            callback(std::move(result));
+        }
+    };
+
+    QObject::connect(process, &QProcess::errorOccurred, process,
+                     [process, completeOnce](QProcess::ProcessError) {
+        completeOnce({{}, {}, true});
+        process->deleteLater();
+    });
+    QObject::connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), process,
+                     [process, options, completeOnce](int exitCode, QProcess::ExitStatus status) {
+        const QString output = QString::fromLocal8Bit(process->readAllStandardOutput()).trimmed();
+        process->deleteLater();
+        if (status != QProcess::NormalExit || exitCode != 0 || output.isEmpty()) {
+            completeOnce({});
+            return;
+        }
+        QString selectedPath = output;
+        const QString format = options.batch ? options.formats.first()
+                                             : matchLinuxFormat(selectedPath, options.formats);
+        if (!options.batch && QFileInfo(selectedPath).suffix().isEmpty()) {
+            selectedPath += QLatin1Char('.') + format;
+        }
+        completeOnce({QUrl::fromLocalFile(selectedPath), format});
+    });
+
+    process->start(program, args);
+}
+#endif
+
 } // namespace
 
 void showImageExportPicker(QWindow* parent, const ImageExportPickerOptions& options,
                            std::function<void(ImageExportPickerResult)> finished) {
     if (options.formats.isEmpty()) {
-        finished({{}, {}, true});
+        deliverAsync(std::move(finished), {{}, {}, true});
         return;
     }
 #if defined(Q_OS_MACOS)
     if (QGuiApplication::platformName() != QStringLiteral("cocoa")) {
-        finished({{}, {}, true});
+        deliverAsync(std::move(finished), {{}, {}, true});
         return;
     }
     NSOpenPanel* openPanel = options.batch ? [NSOpenPanel openPanel] : nil;
@@ -267,10 +399,22 @@ void showImageExportPicker(QWindow* parent, const ImageExportPickerOptions& opti
     if (view.window) [panel beginSheetModalForWindow:view.window completionHandler:completion];
     else [panel beginWithCompletionHandler:completion];
 #elif defined(Q_OS_WIN)
-    finished(showWindowsPicker(parent, options));
+    // Defer invocation to the next event loop turn so Windows matches the
+    // non-reentrant asynchronous callback contract used on macOS and Linux.
+    if (auto* app = QCoreApplication::instance()) {
+        QMetaObject::invokeMethod(
+            app,
+            [parentGuard = QPointer<QWindow>(parent), options,
+             finished = std::move(finished)]() mutable {
+                if (finished) finished(showWindowsPicker(parentGuard.data(), options));
+            },
+            Qt::QueuedConnection);
+    } else {
+        if (finished) finished(showWindowsPicker(parent, options));
+    }
 #else
     Q_UNUSED(parent);
-    finished({{}, {}, true});
+    showLinuxPickerAsync(options, std::move(finished));
 #endif
 }
 

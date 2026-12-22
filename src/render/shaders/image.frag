@@ -33,13 +33,14 @@ void main() {
     } else if (mode == 2) {
         source = uv.y <= compareParams.y ? source : comparison;
     }
+    float dpr = max(compareParams.z, 1.0);
     float seamDistance = mode == 1 ? abs(uv.x - compareParams.y) / max(fwidth(uv.x), 0.000001)
                                    : abs(uv.y - compareParams.y) / max(fwidth(uv.y), 0.000001);
-    if (mode != 0 && seamDistance <= 1.0) {
+    if (mode != 0 && seamDistance <= dpr) {
         fragColor = vec4(1.0);
         return;
     }
-    vec2 cell = floor(gl_FragCoord.xy / 10.0);
+    vec2 cell = floor(gl_FragCoord.xy / (10.0 * dpr));
     float checker = mod(cell.x + cell.y, 2.0);
     vec3 background = mix(vec3(0.20), vec3(0.28), checker);
     fragColor = vec4(mix(background, source.rgb, source.a), 1.0);

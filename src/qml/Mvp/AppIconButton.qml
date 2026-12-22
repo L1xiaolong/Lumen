@@ -63,8 +63,9 @@ Button {
                 width: control.renderedIconSize
                 height: control.renderedIconSize
                 source: control.iconSource
-                sourceSize: Qt.size(control.renderedIconSize * 2,
-                                    control.renderedIconSize * 2)
+                sourceSize: Theme.iconSourceSize(control.renderedIconSize,
+                                                 control.renderedIconSize,
+                                                 Screen.devicePixelRatio)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true

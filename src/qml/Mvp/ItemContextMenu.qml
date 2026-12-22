@@ -93,7 +93,7 @@ AppMenu {
     }
     AppMenuItem {
         iconName: "folder-move"
-        visible: root.isFolder && Qt.platform.os === "osx"
+        visible: root.isFolder && PlatformInfo.supportsMoveHere
         text: qsTranslate("FolderNavigator", "Move here")
         enabled: root.controller.canPaste
         onTriggered: root.controller.pasteItemsInto(root.itemPath, true)
@@ -124,20 +124,21 @@ AppMenu {
     AppMenuSeparator {}
     AppMenuItem {
         iconName: "cut"
+        visible: PlatformInfo.supportsFileCut
         text: qsTr("Cut")
-        shortcutText: Qt.platform.os === "osx" ? "" : "Ctrl+X"
+        shortcutText: PlatformInfo.shortcut("", "Ctrl+X")
         onTriggered: root.controller.copySelected(true)
     }
     AppMenuItem {
         iconName: "copy"
         text: qsTr("Copy")
-        shortcutText: Qt.platform.os === "osx" ? "⌘C" : "Ctrl+C"
+        shortcutText: PlatformInfo.shortcut("⌘C", "Ctrl+C")
         onTriggered: root.controller.copySelected(false)
     }
     AppMenuItem {
         iconName: "duplicate"
         text: qsTr("Duplicate")
-        shortcutText: Qt.platform.os === "osx" ? "⌘D" : "Ctrl+D"
+        shortcutText: PlatformInfo.shortcut("⌘D", "Ctrl+D")
         onTriggered: root.controller.duplicateSelected()
     }
     AppMenu {
@@ -191,7 +192,8 @@ AppMenu {
     AppMenuSeparator {}
     AppMenuItem {
         iconName: "folder-open"
-        text: (Qt.platform.os === "osx" ? qsTr("Reveal in Finder") : qsTr("Show in File Explorer"))
+        text: PlatformInfo.isMacOS ? qsTr("Reveal in Finder")
+            : (PlatformInfo.isWindows ? qsTr("Show in File Explorer") : qsTr("Show in File Manager"))
         enabled: root.controller.selectionCount === 1
         onTriggered: root.controller.revealSelected()
     }

@@ -148,7 +148,7 @@ jobs:
 
       - name: Install image libraries (macOS)
         if: runner.os == 'macOS'
-        run: brew install libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr pkgconf giflib
+        run: brew install libraw exiv2 jpeg-turbo libpng libdeflate zstd libtiff jpeg-xl openexr pkgconf giflib little-cms2
 
       - name: Set up MSYS2/UCRT64
         if: runner.os == 'Windows'
@@ -176,6 +176,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libjxl
             mingw-w64-ucrt-x86_64-openexr
             mingw-w64-ucrt-x86_64-giflib
+            mingw-w64-ucrt-x86_64-lcms2
             mingw-w64-ucrt-x86_64-python
             zip
             unzip
@@ -247,133 +248,34 @@ jobs:
             "dist/Lumen-$RELEASE_TAG-macos-arm64.dmg" dist/lumen-appcast.xml \
             "${appcast_options[@]}"
 
-      - name: Configure and build (Windows)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        env:
-          MSYS2_UCRT64: C:/msys64/ucrt64
-          MVPVIEW_UPDATE_PUBLIC_KEY: ${{ vars.MVPVIEW_SPARKLE_PUBLIC_KEY }}
-        run: |
-          mirror_host=""
-          if [[ -n "$COS_BUCKET" && -n "$COS_REGION" ]]; then
-            mirror_host="${COS_BUCKET}.cos.${COS_REGION}.myqcloud.com"
-          elif [[ "$GITHUB_REPOSITORY" == "L1xiaolong/Lumen" ]]; then
-            echo "::warning::Configure COS_BUCKET and COS_REGION repository variables to use the COS update mirror; falling back to GitHub Releases."
-          fi
-          cmake --preset windows-msys2-release \
-            -DMVPVIEW_ENABLE_LCMS2=OFF \
-            -DMVPVIEW_GITHUB_REPOSITORY="${GITHUB_REPOSITORY}" \
-            -DMVPVIEW_UPDATE_MIRROR_HOST="${mirror_host}" \
-            -DMVPVIEW_UPDATE_PUBLIC_KEY="${MVPVIEW_UPDATE_PUBLIC_KEY}"
-          cmake --build --preset windows-msys2-release --parallel
-
       - name: Package (Windows)
-        if: runner.os == 'Windows'
-        shell: msys2 {0}
-        env:
-          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
-          MVPVIEW_RUNTIME_CATALOG: ${{ vars.MVPVIEW_RUNTIME_CATALOG_WINDOWS }}
-        run: |
-          set -euxo pipefail
-
-          # Do not couple packaging to CMake's generator-specific target layout.
-          # OUTPUT_NAME fixes the file name, while its directory may change with
-          # Qt/CMake/MSYS2 updates.
-          mapfile -d '' executable_candidates < <(
-            find build/windows-msys2-release -type f \
-              -iname 'Lumen.exe' -print0
-          )
-          if (( ${#executable_candidates[@]} != 1 )); then
-            echo "Expected exactly one Lumen.exe, found ${#executable_candidates[@]}" >&2
-            find build/windows-msys2-release -type f -iname '*.exe' -print >&2
-            exit 1
-          fi
-          executable="${executable_candidates[0]}"
-          echo "Packaging executable: $executable"
-          package_directory='dist/Lumen'
-          mkdir -p "$package_directory"
-          cp "$executable" "$package_directory/Lumen.exe"
-          cp "$(dirname "$executable")/mvpview_crash_handler.exe" "$package_directory/"
-          # The MinGW linker appends COFF symbol data to release executables;
-          # strip the staged copies only, leaving build\ artifacts debuggable.
-          strip -s "$package_directory/Lumen.exe" "$package_directory/mvpview_crash_handler.exe"
-          # MSYS2's windeployqt cannot launch its QML import scanner reliably.
-          # Our QML module is compiled into the executable; deploy the required
-          # Qt runtime and Qt-provided QML import trees explicitly.
-          windeployqt6 --release --compiler-runtime --no-translations \
-            --no-quick-import "$package_directory/Lumen.exe"
-          mkdir -p "$package_directory/qml"
-          qt_qml_directory="$(qtpaths6 --query QT_INSTALL_QML)"
-          test -d "$qt_qml_directory" || {
-            echo "Qt QML directory is missing: $qt_qml_directory" >&2
-            exit 1
-          }
-          for qml_module in QtCore QtQml QtQuick; do
-            source_module="$qt_qml_directory/$qml_module"
-            test -f "$source_module/qmldir" || {
-              echo "Required Qt QML module is missing: $source_module/qmldir" >&2
-              exit 1
-            }
-            cp -a "$source_module" "$package_directory/qml/"
-            test -f "$package_directory/qml/$qml_module/qmldir" || {
-              echo "Failed to stage Qt QML module: $qml_module" >&2
-              exit 1
-            }
-          done
-          # Use the same tested runtime pruning list as local release packages.
-          cmake \
-            -DPACKAGE_ROOT="$package_directory" \
-            -DPACKAGE_PLATFORM=windows \
-            -DPACKAGE_PRUNE_OPTIONAL_COMPONENTS=ON \
-            -P scripts/prune_qt_runtime.cmake
-          # windeployqt places platforms/, imageformats/, etc. beside the EXE.
-          # Point Qt at that location instead of a non-existent plugins/ dir.
-          printf '[Paths]\nPrefix = .\nPlugins = .\nQmlImports = qml\n' \
-            > "$package_directory/qt.conf"
-
-          # MSYS2 Qt links dynamically to GCC and distro libraries which
-          # windeployqt --compiler-runtime does not deploy. Resolve the import
-          # graph for the EXE, Qt plugins, and QML plugins recursively.
-          ./scripts/deploy_msys2_runtime.sh "$package_directory"
-          test -n "$(find "$package_directory" -maxdepth 1 -iname 'libexiv2*.dll' -print -quit)"
-          test -n "$(find "$package_directory" -maxdepth 1 -iname 'libraw*.dll' -print -quit)"
-          test -n "$(find "$package_directory" -maxdepth 1 -iname 'libjxl.dll' -print -quit)"
-          test -n "$(find "$package_directory" -maxdepth 1 -iname '*OpenEXR-*.dll' -print -quit)"
-          cmake "-DNOTICE_DESTINATION=$package_directory" -P scripts/package_licenses.cmake
-          if ! python scripts/collect_runtime_licenses.py "$package_directory" \
-            --msys-root "$(cygpath -m /)"; then
-            echo "::warning::Runtime license audit is incomplete; packaging will continue."
-          fi
-
-      - name: Create Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+          MVPVIEW_GITHUB_REPOSITORY: ${{ github.repository }}
+          MVPVIEW_RUNTIME_CATALOG: ${{ vars.MVPVIEW_RUNTIME_CATALOG_WINDOWS }}
+          MVPVIEW_UPDATE_PUBLIC_KEY: ${{ vars.MVPVIEW_SPARKLE_PUBLIC_KEY }}
         run: |
-          $match = Select-String -LiteralPath "CMakeLists.txt" `
-            -Pattern "project\(Lumen VERSION ([0-9]+\.[0-9]+\.[0-9]+)" | Select-Object -First 1
-          if ($null -eq $match) { throw "Could not read the project version" }
-          $version = $match.Matches[0].Groups[1].Value
-          $installer = Join-Path $PWD "dist\Lumen-$($env:RELEASE_TAG)-$($env:ASSET_SUFFIX)-setup.exe"
-          $stageDir = Join-Path $PWD "dist\Lumen"
-          $icon = Join-Path $PWD "assets\icons\windows\Lumen.ico"
-          $manifestPath = Join-Path $stageDir "install-manifest.txt"
-          if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
-          $stageRoot = (Resolve-Path -LiteralPath $stageDir).Path.TrimEnd('\', '/')
-          $manifestLines = New-Object System.Collections.Generic.List[string]
-          Get-ChildItem -LiteralPath $stageRoot -Recurse -File | ForEach-Object {
-            $manifestLines.Add("F|$($_.FullName.Substring($stageRoot.Length + 1))")
+          $mirrorHost = ""
+          if (-not [string]::IsNullOrWhiteSpace($env:COS_BUCKET) -and -not [string]::IsNullOrWhiteSpace($env:COS_REGION)) {
+            $mirrorHost = "$($env:COS_BUCKET).cos.$($env:COS_REGION).myqcloud.com"
+          } elseif ($env:GITHUB_REPOSITORY -eq "L1xiaolong/Lumen") {
+            Write-Host "::warning::Configure COS_BUCKET and COS_REGION repository variables to use the COS update mirror; falling back to GitHub Releases."
           }
-          Get-ChildItem -LiteralPath $stageRoot -Recurse -Directory |
-            Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
-            $manifestLines.Add("D|$($_.FullName.Substring($stageRoot.Length + 1))")
-          }
-          [System.IO.File]::WriteAllLines($manifestPath, $manifestLines, [System.Text.UTF8Encoding]::new($false))
-          & makensis.exe /V3 "/DSTAGE_DIR=$stageDir" "/DOUTPUT_FILE=$installer" `
-            "/DAPP_VERSION=$version" "/DAPP_ICON=$icon" "packaging\windows\installer.nsi"
-          if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE" }
-          if (-not (Test-Path -LiteralPath $installer)) { throw "Installer was not created" }
+          $installerName = "Lumen-$($env:RELEASE_TAG)-$($env:ASSET_SUFFIX)-setup.exe"
+          & .\build_windows.ps1 `
+            -Mode package `
+            -Toolchain msys2 `
+            -Msys2Ucrt64 "C:\msys64\ucrt64" `
+            -NoZip `
+            -GitHubRepository $env:MVPVIEW_GITHUB_REPOSITORY `
+            -UpdateMirrorHost $mirrorHost `
+            -UpdatePublicKey $env:MVPVIEW_UPDATE_PUBLIC_KEY `
+            -InstallerFileName $installerName
+          if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed with exit code $LASTEXITCODE" }
+          $installerPath = Join-Path $PWD "dist\$installerName"
+          if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer was not created: $installerPath" }
 
       - name: Upload release asset
         uses: actions/upload-artifact@v7

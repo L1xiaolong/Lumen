@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 // Minimalist Codex/Linear-style sidebar:
@@ -20,8 +21,8 @@ Rectangle {
     property string iconPrefix: Theme.iconPrefix
     property real topBarOffset: 8
     property real topBarHeight: Theme.toolbarHeight
-    property string openFolderShortcutText: Qt.platform.os === "osx" ? "⌘O" : "Ctrl+O"
-    property string navigatorShortcutText: Qt.platform.os === "osx" ? "⌥⌘S" : "Ctrl+B"
+    property string openFolderShortcutText: PlatformInfo.shortcut("⌘O", "Ctrl+O")
+    property string navigatorShortcutText: PlatformInfo.shortcut("⌥⌘S", "Ctrl+B")
 
     signal newFolderRequested(string path)
     signal renameFolderRequested(string path, string name)
@@ -36,7 +37,7 @@ Rectangle {
     color: Theme.shellSurface
     clip: true
 
-    readonly property bool macOS: Qt.platform.os === "osx"
+    readonly property bool macOS: PlatformInfo.isMacOS
     readonly property string currentPath: controller ? controller.currentDirectory : ""
     readonly property int paneCount: workspaceController && workspaceController.paneCount !== undefined
         ? workspaceController.paneCount : 1
@@ -61,23 +62,15 @@ Rectangle {
     property bool contextPinned: false
 
     function normalizePath(path) {
-        let s = String(path || "").replace(/\\/g, "/")
-        while (s.length > 1 && s.endsWith("/")) s = s.slice(0, -1)
-        return Qt.platform.os === "windows" ? s.toLowerCase() : s
+        return PlatformInfo.canonicalPathKey(String(path || ""))
     }
 
     function pathsMatch(a, b) {
-        const na = normalizePath(a)
-        const nb = normalizePath(b)
-        return na.length > 0 && na === nb
+        return PlatformInfo.samePath(String(a || ""), String(b || ""))
     }
 
     function isPathInside(candidate, ancestor) {
-        const nc = normalizePath(candidate)
-        const na = normalizePath(ancestor)
-        if (nc.length === 0 || na.length === 0) return false
-        if (nc === na) return true
-        return nc.indexOf(na + "/") === 0
+        return PlatformInfo.isPathInside(String(candidate || ""), String(ancestor || ""))
     }
 
     function paneNumberForPath(path) {
@@ -126,16 +119,15 @@ Rectangle {
             const proj = projectItems[i]
             if (!pathsMatch(cur, proj.path) && isPathInside(cur, proj.path)) {
                 const next = Object.assign({}, expandedPaths)
-                const rel = cur.slice(proj.path.length).replace(/^\/+/, "")
-                const parts = rel.split("/").filter(function(p) { return p.length > 0 })
-                let walk = proj.path
+                const parts = PlatformInfo.relativePathSegments(cur, proj.path)
+                let walk = PlatformInfo.normalizePath(proj.path)
                 const rootKey = normalizePath(walk)
                 if (!next[rootKey]) {
                     next[rootKey] = true
                     refreshNodeChildren(walk)
                 }
                 for (let j = 0; j < parts.length - 1; ++j) {
-                    walk = walk + "/" + parts[j]
+                    walk = PlatformInfo.joinPath(walk, parts[j])
                     const wk = normalizePath(walk)
                     if (!next[wk]) {
                         next[wk] = true
@@ -269,7 +261,7 @@ Rectangle {
                 width: 16
                 height: 16
                 source: actionBtn.iconName.length > 0 ? root.iconPrefix + actionBtn.iconName : ""
-                sourceSize: Qt.size(32, 32)
+                sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true
@@ -394,7 +386,7 @@ Rectangle {
                         Image {
                             anchors.fill: parent
                             source: "qrc:/brand/logo.svg"
-                            sourceSize: Qt.size(40, 40)
+                            sourceSize: Theme.iconSourceSize(20, 20, Screen.devicePixelRatio)
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
@@ -429,7 +421,7 @@ Rectangle {
                         width: 11
                         height: 11
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(22, 22)
+                        sourceSize: Theme.iconSourceSize(11, 11, Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -558,7 +550,7 @@ Rectangle {
                     width: 10
                     height: 10
                     source: root.iconPrefix + "chevron-down.svg"
-                    sourceSize: Qt.size(20, 20)
+                    sourceSize: Theme.iconSourceSize(10, 10, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
@@ -746,7 +738,7 @@ Rectangle {
                         visible: !nodeItem.showChevronOverIcon
                         source: root.iconPrefix + ((nodeItem.isCurrentActive || nodeItem.modelData.expanded)
                                                    ? "folder-open.svg" : "folder.svg")
-                        sourceSize: Qt.size(32, 32)
+                        sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -759,7 +751,7 @@ Rectangle {
                         height: 12
                         visible: nodeItem.showChevronOverIcon
                         source: root.iconPrefix + "chevron-down.svg"
-                        sourceSize: Qt.size(24, 24)
+                        sourceSize: Theme.iconSourceSize(12, 12, Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
@@ -1115,7 +1107,7 @@ Rectangle {
                     width: 16
                     height: 16
                     source: root.iconPrefix + "settings.svg"
-                    sourceSize: Qt.size(32, 32)
+                    sourceSize: Theme.iconSourceSize(16, 16, Screen.devicePixelRatio)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true

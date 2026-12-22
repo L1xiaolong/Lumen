@@ -23,6 +23,8 @@
 #include "qml/windows_launch_bridge.h"
 #include "qml/windows_startup_preview.h"
 #include <QScopeGuard>
+#elif defined(Q_OS_LINUX)
+#include "qml/linux_launch_bridge.h"
 #endif
 
 #ifdef MVPVIEW_ENABLE_UI_TESTS
@@ -258,6 +260,18 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         mergeStartupFiles = result == Bridge::Result::Primary &&
                             startup.mode == mvpview::LaunchMode::Viewer && startup.paths.size() == 1;
     }
+#elif defined(Q_OS_LINUX)
+    mvpview::LinuxLaunchBridge launchBridge;
+    if (!legacyLaunch && screenshotPath.isEmpty() &&
+        qEnvironmentVariableIsEmpty("LUMEN_WORKSPACE_TEST_DIRECTORY") &&
+        qEnvironmentVariableIsEmpty("LUMEN_FULLSCREEN_TEST_DIRECTORY") &&
+        qEnvironmentVariableIsEmpty("LUMEN_VIEWER_TEST_DIRECTORY")) {
+        using Bridge = mvpview::LinuxLaunchBridge;
+        startup.requestedAtMs = QDateTime::currentMSecsSinceEpoch();
+        const auto result = launchBridge.start(startup);
+        if (result == Bridge::Result::Forwarded) return 0;
+        if (result == Bridge::Result::Unconfirmed) return 1;
+    }
 #endif
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     const QString uiTestDirectory = qEnvironmentVariable("LUMEN_FULLSCREEN_TEST_DIRECTORY");
@@ -356,9 +370,11 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             QJsonObject context{{"graphicsApi", static_cast<int>(renderer->graphicsApi())}};
             if (rhi) {
                 const auto driver = rhi->driverInfo();
+                context.insert(QStringLiteral("backendName"), QString::fromLatin1(rhi->backendName()));
                 context.insert(QStringLiteral("device"), QString::fromUtf8(driver.deviceName));
                 context.insert(QStringLiteral("deviceType"), static_cast<int>(driver.deviceType));
                 context.insert(QStringLiteral("textureSizeMax"), rhi->resourceLimit(QRhi::TextureSizeMax));
+                context.insert(QStringLiteral("r16Supported"), rhi->isTextureFormatSupported(QRhiTexture::R16));
             }
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::render(),
                 QStringLiteral("scenegraph.initialized"), mvpview::diagnostics::startupContext(std::move(context)), true);
@@ -691,7 +707,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         bool canReceiveOpen = false;
 #ifdef Q_OS_MACOS
         canReceiveOpen = bool(app.fileOpened);
-#elif defined(Q_OS_WIN)
+#elif defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         canReceiveOpen = launchBridge.isListening();
 #endif
 #ifdef MVPVIEW_ENABLE_UI_TESTS
@@ -784,9 +800,14 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     if (!viewerFixtures.isEmpty() || viewerStandbyProfile) app.fileOpened = openSystemFile;
 #endif
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    QObject::connect(&launchBridge,
 #ifdef Q_OS_WIN
-    QObject::connect(&launchBridge, &mvpview::WindowsLaunchBridge::launchRequested, &app,
-                     [&](const mvpview::LaunchIntent& request) {
+                     &mvpview::WindowsLaunchBridge::launchRequested,
+#else
+                     &mvpview::LinuxLaunchBridge::launchRequested,
+#endif
+                     &app, [&](const mvpview::LaunchIntent& request) {
         if (request.mode == mvpview::LaunchMode::Viewer) {
             auto intent = mvpview::launchIntent(request.paths, true);
             intent.requestedAtMs = request.requestedAtMs;
@@ -828,7 +849,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     });
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] {
         quitting = true;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         launchBridge.setAccepting(false);
         launchBridge.close();
 #endif

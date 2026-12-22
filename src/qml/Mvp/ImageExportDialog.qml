@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "."
 
 Item {
@@ -77,7 +78,7 @@ Item {
             }
             if (!format) return
             root.destinationFolderUrl = root.folderUrlFromDestination(destination, root.batch)
-            root.destinationFolderPath = decodeURIComponent(root.destinationFolderUrl.toString().replace(/^file:\/\//, ""))
+            root.destinationFolderPath = PlatformInfo.urlToLocalPath(root.destinationFolderUrl)
             root.completed = 0
             root.cancelling = false
             root.running = true

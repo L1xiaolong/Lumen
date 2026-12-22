@@ -66,14 +66,15 @@ QRhiTextureSubresourceUploadDescription planeUpload(const PlaneBufferSet& storag
     return upload;
 }
 
-QRhiTextureSubresourceUploadDescription p010PlaneUpload(const PlaneBufferSet& storage, int index,
-                                                        const QSize& size, bool littleEndian) {
-    if (littleEndian)
+QRhiTextureSubresourceUploadDescription uint16PlaneUpload(const PlaneBufferSet& storage, int index,
+                                                          const QSize& size, bool littleEndian) {
+    const bool matchesHostEndian = littleEndian == (Q_BYTE_ORDER == Q_LITTLE_ENDIAN);
+    if (matchesHostEndian)
         return planeUpload(storage, index, size);
     const PlaneBuffer& plane = storage.planes.at(index);
     QByteArray normalized(plane.byteSize, Qt::Uninitialized);
     const char* source = storage.storage.constData() + plane.offset;
-    for (qsizetype offset = 0; offset < plane.byteSize; offset += 2) {
+    for (qsizetype offset = 0; offset + 1 < plane.byteSize; offset += 2) {
         normalized[offset] = source[offset + 1];
         normalized[offset + 1] = source[offset];
     }
@@ -208,6 +209,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         qint64 detailKey = 0;
         bool gpuYuv = false;
         bool gpuBayer = false;
+        BayerRaw16Storage bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
 
         void resetTextures() {
             sideBindings.reset();
@@ -222,6 +224,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             encodedSourceRect = {};
             gpuYuv = false;
             gpuBayer = false;
+            bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
         }
 
         void resetAll() {
@@ -270,6 +273,8 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiGraphicsPipeline> encodedComparePipeline_;
     std::unique_ptr<QRhiGraphicsPipeline> yuvComparePipeline_;
     std::unique_ptr<QRhiGraphicsPipeline> bayerComparePipeline_;
+    QVector<quint32> pipelinePassFormat_;
+    int pipelineSampleCount_ = 0;
     std::shared_ptr<PixelMemoryLedger> gpuLedger_;
     PixelMemoryOwnership gpuOwnership_;
 
@@ -309,6 +314,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         encodedComparePipeline_.reset();
         yuvComparePipeline_.reset();
         bayerComparePipeline_.reset();
+        pipelinePassFormat_.clear();
+        pipelineSampleCount_ = 0;
     }
 
     void resetAll() {
@@ -400,7 +407,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             !ensureTexture(slot.v, QRhiTexture::R8, planar ? chroma : QSize(1, 1))) return false;
         const auto plane = [&storage, &parameters, highBitDepth, &frame](int index, const QSize& size) {
             if (frame->uploadPlanes) return planeUpload(*frame->uploadPlanes, index, size);
-            return highBitDepth ? p010PlaneUpload(storage, index, size, parameters.littleEndian)
+            return highBitDepth ? uint16PlaneUpload(storage, index, size, parameters.littleEndian)
                                 : planeUpload(storage, index, size);
         };
         updates->uploadTexture(slot.y.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
@@ -423,20 +430,68 @@ class Renderer final : public QQuickRhiItemRenderer {
             return false;
         const auto* source = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&frame->storage);
         const PlaneBufferSet& storage = **source;
-        const int stride = static_cast<int>(storage.planes.constFirst().stride);
-        const QSize storageSize(stride, frame->rawParameters->size.height());
+        const RawImageParameters& parameters = *frame->rawParameters;
+        const PlaneBuffer& plane = storage.planes.constFirst();
+        slot.bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
+
+        // Upload RAW16 at native pixel width (R16, falling back to RG8) so high-resolution
+        // sensors up to TextureSizeMax (16,384 px wide) stay on the GPU instead of hitting
+        // the 2x-width R8 limit at 8,192 px.
+        const bool evenRaw16 = parameters.format == RawPixelFormat::Raw16 &&
+                               (plane.stride & 1) == 0 && (plane.byteSize & 1) == 0 &&
+                               plane.stride >= qsizetype(parameters.size.width()) * 2;
+        if (evenRaw16) {
+            if (ensureTexture(slot.raw, QRhiTexture::R16, parameters.size)) {
+                slot.bayerRaw16Storage = BayerRaw16Storage::NormalizedR16;
+                updates->uploadTexture(
+                    slot.raw.get(),
+                    QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                        0, 0, uint16PlaneUpload(storage, 0, parameters.size, parameters.littleEndian))));
+                uploadedBytes += plane.byteSize;
+                return true;
+            }
+            if (ensureTexture(slot.raw, QRhiTexture::RG8, parameters.size)) {
+                slot.bayerRaw16Storage = BayerRaw16Storage::BytePairsRG8;
+                updates->uploadTexture(
+                    slot.raw.get(),
+                    QRhiTextureUploadDescription(QRhiTextureUploadEntry(
+                        0, 0, planeUpload(storage, 0, parameters.size))));
+                uploadedBytes += plane.byteSize;
+                return true;
+            }
+        }
+
+        const int stride = static_cast<int>(plane.stride);
+        const QSize storageSize(stride, parameters.size.height());
         if (!ensureTexture(slot.raw, QRhiTexture::R8, storageSize)) return false;
         updates->uploadTexture(slot.raw.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                                                    0, 0, planeUpload(storage, 0, storageSize))));
-        uploadedBytes += storage.planes.constFirst().byteSize;
+        uploadedBytes += plane.byteSize;
         return true;
     }
 
-    void ensurePlaceholder(std::unique_ptr<QRhiTexture>& texture, QRhiTexture::Format format) {
+    void ensurePlaceholder(std::unique_ptr<QRhiTexture>& texture, QRhiTexture::Format format,
+                           QRhiResourceUpdateBatch* updates) {
         if (texture)
             return;
         texture.reset(rhi_->newTexture(format, QSize(1, 1), 1));
-        resourceCreated(texture->create(), "placeholder");
+        if (!resourceCreated(texture->create(), "placeholder"))
+            return;
+        if (updates) {
+            int bytesPerPixel = 4;
+            switch (format) {
+            case QRhiTexture::R8: bytesPerPixel = 1; break;
+            case QRhiTexture::RG8:
+            case QRhiTexture::R16: bytesPerPixel = 2; break;
+            default: break;
+            }
+            QByteArray zeroed(bytesPerPixel, '\0');
+            QRhiTextureSubresourceUploadDescription upload(std::move(zeroed));
+            upload.setDataStride(static_cast<quint32>(bytesPerPixel));
+            upload.setSourceSize(QSize(1, 1));
+            updates->uploadTexture(texture.get(),
+                                   QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload)));
+        }
     }
 
     bool bindSideResources(std::unique_ptr<QRhiShaderResourceBindings>& bindings,
@@ -705,10 +760,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 slot.encoded.get(),
                 QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload.description)));
 
-            ensurePlaceholder(slot.y, QRhiTexture::R8);
-            ensurePlaceholder(slot.u, QRhiTexture::RG8);
-            ensurePlaceholder(slot.v, QRhiTexture::R8);
-            ensurePlaceholder(slot.raw, QRhiTexture::R8);
+            ensurePlaceholder(slot.y, QRhiTexture::R8, updates);
+            ensurePlaceholder(slot.u, QRhiTexture::RG8, updates);
+            ensurePlaceholder(slot.v, QRhiTexture::R8, updates);
+            ensurePlaceholder(slot.raw, QRhiTexture::R8, updates);
             if (resourceFailure_) { updates->release(); return; }
             uploadedBytes += encoded.sizeInBytes();
             slotDirty_[static_cast<std::size_t>(index)] = false;
@@ -720,6 +775,13 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
 
     void createPipelines() {
+        const auto* passDesc = renderTarget() ? renderTarget()->renderPassDescriptor() : nullptr;
+        const QVector<quint32> currentFormat = passDesc ? passDesc->serializedFormat() : QVector<quint32>{};
+        const int currentSamples = renderTarget() ? renderTarget()->sampleCount() : 1;
+        if (!pipelinePassFormat_.isEmpty() &&
+            (pipelinePassFormat_ != currentFormat || pipelineSampleCount_ != currentSamples)) {
+            resetPipelines();
+        }
         // All side-by-side slots share a binding layout, including single-image viewing.
         auto* pipeline = &sidePipeline_;
         auto* bindings = slots_[0].sideBindings.get();
@@ -757,7 +819,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         target->setShaderResourceBindings(bindings);
         target->setFlags(QRhiGraphicsPipeline::UsesScissor);
         target->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
-        resourceCreated(target->create(), "pipeline");
+        if (resourceCreated(target->create(), "pipeline")) {
+            pipelinePassFormat_ = currentFormat;
+            pipelineSampleCount_ = currentSamples;
+        }
     }
 
     QMatrix4x4 matrixFor(int slot, int sourceSlot) const {
@@ -801,15 +866,17 @@ class Renderer final : public QQuickRhiItemRenderer {
         const qreal scaleY = itemSize_.height() > 0
                                  ? static_cast<qreal>(outputSize.height()) / itemSize_.height()
                                  : 1.0;
-        const int x = qRound(cell.x() * scaleX);
-        const int width = qRound(cell.width() * scaleX);
-        const int height = qRound(cell.height() * scaleY);
+        const int left = std::clamp(qRound(cell.left() * scaleX), 0, outputSize.width());
+        const int right = std::clamp(qRound(cell.right() * scaleX), left, outputSize.width());
+        const int top = std::clamp(qRound(cell.top() * scaleY), 0, outputSize.height());
+        const int bottom = std::clamp(qRound(cell.bottom() * scaleY), top, outputSize.height());
+        const int width = right - left;
+        const int height = bottom - top;
         // QQuickRhiItem renders into an offscreen texture that is sampled by
         // the scene graph. Its render-target Y axis is opposite to QQuickItem's
         // top-left geometry regardless of the final window backend.
-        const int top = qRound(cell.y() * scaleY);
-        const int y = outputSize.height() - top - height;
-        return {x, y, width, height};
+        const int y = outputSize.height() - bottom;
+        return {left, y, width, height};
     }
 
   protected:
@@ -818,7 +885,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             resetAll();
             rhi_ = rhi();
             if (rhi_) diagnostics::event(diagnostics::Level::Info, diagnostics::render(), QStringLiteral("rhi.initialized"),
-                {{"backend", static_cast<int>(rhi_->backend())}, {"device", QString::fromUtf8(rhi_->driverInfo().deviceName)}}, true);
+                {{"backend", static_cast<int>(rhi_->backend())},
+                 {"backendName", QString::fromLatin1(rhi_->backendName())},
+                 {"device", QString::fromUtf8(rhi_->driverInfo().deviceName)}}, true);
             resourcesDirty_ = true;
             slotDirty_.fill(true);
         }
@@ -919,6 +988,10 @@ class Renderer final : public QQuickRhiItemRenderer {
 
         if (resourcesChanged) accountGpuResources();
 
+        const QSize outputSize = renderTarget()->pixelSize();
+        const float dpr = (!itemSize_.isEmpty() && outputSize.width() > 0)
+            ? std::max(1.0F, static_cast<float>(outputSize.width()) / static_cast<float>(itemSize_.width()))
+            : 1.0F;
         auto* updates = rhi_->nextResourceUpdateBatch();
         for (int slot = 0; slot < std::min(kMaximumImages, static_cast<int>(frames_.size())); ++slot) {
             const QMatrix4x4 matrix = matrixFor(slot, slot == 0 ? referenceSourceSlot_ : slot);
@@ -932,7 +1005,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                         slots_[static_cast<std::size_t>(slot)].yuvUniform.get(), 0,
                         static_cast<quint32>(sizeof(values)), values.data());
                 } else {
-                    const auto values = makeBayerRenderUniformData(*frame->rawParameters);
+                    const auto values = makeBayerRenderUniformData(
+                        *frame->rawParameters, slots_[static_cast<std::size_t>(slot)].bayerRaw16Storage);
                     updates->updateDynamicBuffer(
                         slots_[static_cast<std::size_t>(slot)].bayerUniform.get(), 0,
                         static_cast<quint32>(sizeof(values)), values.data());
@@ -943,7 +1017,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 slots_[static_cast<std::size_t>(slot)].gpuYuv     ? 1.F
                 : slots_[static_cast<std::size_t>(slot)].gpuBayer ? 2.F
                                                                   : 0.F,
-                0.F, 0.F, 0.F, detail[0], detail[1], detail[2], detail[3]};
+                dpr, 0.F, 0.F, detail[0], detail[1], detail[2], detail[3]};
             updates->updateDynamicBuffer(slots_[static_cast<std::size_t>(slot)].sourceUniform.get(),
                                          0, static_cast<quint32>(sizeof(sourceValues)),
                                          sourceValues.data());
@@ -960,14 +1034,13 @@ class Renderer final : public QQuickRhiItemRenderer {
         const auto detailA = detailTransform(0);
         const auto detailB = detailTransform(1);
         const std::array<float, 16> compareValues{
-            float(presentationMode_), float((compareAmount_ - first.x()) / first.width()), 0.F, 0.F,
+            float(presentationMode_), float((compareAmount_ - first.x()) / first.width()), dpr, 0.F,
             float(first.width() / second.width()), float(first.height() / second.height()),
             float((first.x() - second.x()) / second.width()), float((first.y() - second.y()) / second.height()),
             detailA[0], detailA[1], detailA[2], detailA[3],
             detailB[0], detailB[1], detailB[2], detailB[3]};
         updates->updateDynamicBuffer(compareUniform_.get(), 0, sizeof(compareValues), compareValues.data());
 
-        const QSize outputSize = renderTarget()->pixelSize();
         commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0}, updates);
         commandBuffer->setViewport(QRhiViewport(0, 0, static_cast<float>(outputSize.width()),
                                                 static_cast<float>(outputSize.height())));
@@ -983,16 +1056,22 @@ class Renderer final : public QQuickRhiItemRenderer {
                 pipeline = bayerComparePipeline_.get();
                 bindings = bayerCompareBindings_.get();
             }
-            commandBuffer->setGraphicsPipeline(pipeline);
-            commandBuffer->setViewport(QRhiViewport(0, 0, static_cast<float>(outputSize.width()),
-                                                    static_cast<float>(outputSize.height())));
-            commandBuffer->setVertexInput(0, 1, &input);
-            commandBuffer->setShaderResources(bindings);
-            commandBuffer->setScissor(scissorFor(0, outputSize));
-            commandBuffer->draw(6);
+            const QRhiScissor scissor = scissorFor(0, outputSize);
+            if (scissor.scissor()[2] > 0 && scissor.scissor()[3] > 0) {
+                commandBuffer->setGraphicsPipeline(pipeline);
+                commandBuffer->setViewport(QRhiViewport(0, 0, static_cast<float>(outputSize.width()),
+                                                        static_cast<float>(outputSize.height())));
+                commandBuffer->setVertexInput(0, 1, &input);
+                commandBuffer->setShaderResources(bindings);
+                commandBuffer->setScissor(scissor);
+                commandBuffer->draw(6);
+            }
         } else {
             for (int slot = 0; slot < frames_.size() && slot < kMaximumImages; ++slot) {
                 if (!frames_.at(slot))
+                    continue;
+                const QRhiScissor scissor = scissorFor(slot, outputSize);
+                if (scissor.scissor()[2] <= 0 || scissor.scissor()[3] <= 0)
                     continue;
                 const auto index = static_cast<std::size_t>(slot);
                 QRhiGraphicsPipeline* pipeline = sidePipeline_.get();
@@ -1007,7 +1086,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                         static_cast<float>(outputSize.height())));
                 commandBuffer->setVertexInput(0, 1, &input);
                 commandBuffer->setShaderResources(bindings);
-                commandBuffer->setScissor(scissorFor(slot, outputSize));
+                commandBuffer->setScissor(scissor);
                 commandBuffer->draw(6);
             }
         }

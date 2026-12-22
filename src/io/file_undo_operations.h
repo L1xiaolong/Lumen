@@ -12,8 +12,10 @@ namespace mvpview {
 struct TrashedFile {
     QString originalPath;
     QFileInfo trashEntry;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN)
     QFileInfo recycleMetadata;
+#elif defined(Q_OS_LINUX)
+    QFileInfo trashInfo;
 #endif
 };
 

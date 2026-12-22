@@ -15,7 +15,7 @@ Rectangle {
     property var propertiesController: null
     property var rawController: null
     property var settingsController: null
-    readonly property bool macOS: Qt.platform.os === "osx"
+    readonly property bool macOS: PlatformInfo.isMacOS
     readonly property string openFolderShortcut: configuredShortcut("openFolder", "Ctrl+O")
     readonly property bool openShortcutUsesSelection: macOS && openFolderShortcut === "Ctrl+O" &&
                                                        !!controller && controller.selectionCount > 0
@@ -2019,29 +2019,29 @@ Rectangle {
         id: workspaceContextMenu
         objectName: "workspaceContextMenu"
         AppMenuItem {
-            text: Qt.platform.os === "osx" ? qsTr("Open in Finder")
-                                          : qsTr("Open in File Explorer")
+            text: PlatformInfo.isMacOS ? qsTr("Open in Finder")
+                : (PlatformInfo.isWindows ? qsTr("Open in File Explorer") : qsTr("Open in File Manager"))
             onTriggered: root.controller.openCurrentDirectoryInFileManager()
         }
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("Refresh")
-            shortcutText: Qt.platform.os === "osx" ? "⌘R" : "Ctrl+R"
+            shortcutText: PlatformInfo.shortcut("⌘R", "Ctrl+R")
             onTriggered: root.controller.refresh()
         }
         AppMenuItem {
             text: qsTr("Select all")
-            shortcutText: Qt.platform.os === "osx" ? "⌘A" : "Ctrl+A"
+            shortcutText: PlatformInfo.shortcut("⌘A", "Ctrl+A")
             onTriggered: root.controller.selectAll()
         }
         AppMenuItem {
             text: qsTr("Paste")
-            shortcutText: Qt.platform.os === "osx" ? "⌘V" : "Ctrl+V"
+            shortcutText: PlatformInfo.shortcut("⌘V", "Ctrl+V")
             enabled: root.controller.canPaste
             onTriggered: root.controller.pasteItems()
         }
         AppMenuItem {
-            visible: Qt.platform.os === "osx"
+            visible: PlatformInfo.supportsMoveHere
             text: qsTranslate("FolderNavigator", "Move here")
             enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
             shortcutText: "⌥⌘V"
@@ -2050,20 +2050,20 @@ Rectangle {
         AppMenuItem {
             visible: !!root.controller && root.controller.canUndoOperation
             text: qsTr("Undo")
-            shortcutText: Qt.platform.os === "osx" ? "⌘Z" : "Ctrl+Z"
+            shortcutText: PlatformInfo.shortcut("⌘Z", "Ctrl+Z")
             onTriggered: root.controller.undoOperation()
         }
         AppMenuItem {
             visible: !!root.controller && root.controller.canRedoOperation
             text: qsTranslate("BrowsePage", "Redo")
-            shortcutText: Qt.platform.os === "osx" ? "⇧⌘Z" : "Ctrl+Y"
+            shortcutText: PlatformInfo.shortcut("⇧⌘Z", "Ctrl+Y")
             onTriggered: root.controller.redoOperation()
         }
         AppMenuSeparator {}
         AppMenuItem {
             text: qsTr("New folder…")
             enabled: root.controller.currentDirectory.length > 0
-            shortcutText: Qt.platform.os === "osx" ? "⇧⌘N" : "Ctrl+Shift+N"
+            shortcutText: PlatformInfo.shortcut("⇧⌘N", "Ctrl+Shift+N")
             onTriggered: newFolderDialog.openIn(root.controller.currentDirectory)
         }
         AppMenuSeparator {}

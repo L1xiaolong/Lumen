@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import MvpViewQml
 import "Mvp"
 import "Pages"
 
@@ -148,7 +149,7 @@ ApplicationWindow {
         if (fullScreenUsesWindow) {
             // Cocoa already considers the borderless screen-sized window zoomed. Request that
             // state so Qt does not unzoom it as it would with showNormal/show.
-            if (Qt.platform.os === "osx")
+            if (PlatformInfo.fullScreenShowsMaximized)
                 imageViewer.showMaximized()
             else
                 imageViewer.showFullScreen()
@@ -382,8 +383,13 @@ ApplicationWindow {
     onVisibleChanged: if (visible) browseActivated = true
     Binding {
         target: windowChrome
+        property: "modalActive"
+        value: window.modalVisible
+    }
+    Binding {
+        target: windowChrome
         property: "captionButtonsEnabled"
-        value: !window.showingCompare && !window.showingFullScreen
+        value: !window.showingFullScreen && !window.modalVisible
     }
     WindowCaptionButtons {
         objectName: "windowCaptionButtons"
@@ -391,10 +397,10 @@ ApplicationWindow {
         anchors.right: parent.right
         z: 200
         controller: windowChrome
-        enabled: !window.fullScreenUsesWindow && !window.showingCompare
+        enabled: !window.fullScreenUsesWindow && !window.modalVisible
         maximized: window.visibility === Window.Maximized
-        forceDark: false
-        visible: windowChrome.supported && !window.showingCompare && window.visibility !== Window.FullScreen
+        forceDark: window.showingCompare
+        visible: windowChrome.supported && window.visibility !== Window.FullScreen
     }
     Rectangle {
         anchors.fill: parent
@@ -416,7 +422,7 @@ ApplicationWindow {
         sourceComponent: Component {
     ComparePage {
         titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
-        captionButtonsWidth: 0
+        captionButtonsWidth: windowChrome.captionButtonsWidth
         controller: compareController
         undoController: browseController.activePane
         externalModalVisible: window.modalVisible
