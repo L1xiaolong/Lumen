@@ -21,6 +21,7 @@
 #include <tiffio.h>
 #endif
 #ifdef LUMEN_MULTIFRAME_WEBP
+#include <webp/decode.h>
 #include <webp/demux.h>
 #include <webp/encode.h>
 #endif
@@ -855,16 +856,47 @@ SequenceImage readWebp(const DecodeRequest& request) {
     const QSize size(int(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_WIDTH)),
                      int(WebPDemuxGetI(demux.get(), WEBP_FF_CANVAS_HEIGHT)));
     const int index = request.frameIndex.value_or(0);
-    if (index >= count || !prepare(request, size, 24)) return invalid(format);
-    const std::unique_ptr<WebPAnimDecoder, decltype(&WebPAnimDecoderDelete)>
-        decoder(WebPAnimDecoderNew(&data, nullptr), WebPAnimDecoderDelete);
-    if (!decoder) return invalid(format);
-    uint8_t* pixels = nullptr;
-    int timestamp = 0;
-    for (int frame = 0; frame <= index; ++frame) {
-        if (request.isCancelled() || !WebPAnimDecoderGetNext(decoder.get(), &pixels, &timestamp)) return invalid(format);
+    if (index >= count) return invalid(format);
+
+    QImage image;
+    QSize sourceSize = size;
+    // Fast scaled decode for single-frame WebP thumbnails/previews: decodes directly into
+    // target bounds via libwebp's native scaler instead of allocating a full-res 4K/8K canvas.
+    if (count == 1 && index == 0 && !request.maximumSize.isEmpty() &&
+        (size.width() > request.maximumSize.width() || size.height() > request.maximumSize.height())) {
+        const QSize target = size.scaled(request.maximumSize, Qt::KeepAspectRatio).expandedTo({1, 1});
+        if (!prepare(request, target, 12)) return invalid(format);
+        WebPDecoderConfig config{};
+        if (WebPInitDecoderConfig(&config)) {
+            config.options.use_scaling = 1;
+            config.options.scaled_width = target.width();
+            config.options.scaled_height = target.height();
+            config.output.colorspace = MODE_RGBA;
+            QImage scaled(target, QImage::Format_RGBA8888);
+            if (!scaled.isNull()) {
+                config.output.is_external_memory = 1;
+                config.output.u.RGBA.rgba = scaled.bits();
+                config.output.u.RGBA.stride = int(scaled.bytesPerLine());
+                config.output.u.RGBA.size = size_t(scaled.sizeInBytes());
+                if (WebPDecode(mapped, std::size_t(file.size()), &config) == VP8_STATUS_OK) {
+                    image = std::move(scaled);
+                }
+                WebPFreeDecBuffer(&config.output);
+            }
+        }
     }
-    QImage image = QImage(pixels, size.width(), size.height(), QImage::Format_RGBA8888).copy();
+    if (image.isNull()) {
+        if (!prepare(request, size, 24)) return invalid(format);
+        const std::unique_ptr<WebPAnimDecoder, decltype(&WebPAnimDecoderDelete)>
+            decoder(WebPAnimDecoderNew(&data, nullptr), WebPAnimDecoderDelete);
+        if (!decoder) return invalid(format);
+        uint8_t* pixels = nullptr;
+        int timestamp = 0;
+        for (int frame = 0; frame <= index; ++frame) {
+            if (request.isCancelled() || !WebPAnimDecoderGetNext(decoder.get(), &pixels, &timestamp)) return invalid(format);
+        }
+        image = QImage(pixels, size.width(), size.height(), QImage::Format_RGBA8888).copy();
+    }
     QColorSpace colorSpace;
     WebPChunkIterator chunk{};
     if (WebPDemuxGetChunk(demux.get(), "ICCP", 1, &chunk)) {
@@ -877,11 +909,14 @@ SequenceImage readWebp(const DecodeRequest& request) {
         if (WebPDemuxGetChunk(demux.get(), "EXIF", 1, &exifChunk)) {
             const uint16_t orientation = parseExifOrientation(exifChunk.chunk.bytes, exifChunk.chunk.size);
             WebPDemuxReleaseChunkIterator(&exifChunk);
-            if (orientation > 1) image = orientImage(std::move(image), orientation);
+            if (orientation > 1) {
+                image = orientImage(std::move(image), orientation);
+                if (orientation >= 5 && orientation <= 8) sourceSize.transpose();
+            }
         }
     }
     if (colorSpace.isValid()) image.setColorSpace(colorSpace);
-    return {std::move(image), count, format, {}};
+    return {std::move(image), count, format, {}, sourceSize};
 }
 
 bool writeWebp(QIODevice& file, const QImage& image) {

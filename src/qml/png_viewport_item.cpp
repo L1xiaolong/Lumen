@@ -127,7 +127,8 @@ QSGNode* PngViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         detailRect = QRectF(imageRect_.x() + r.x() * sx, imageRect_.y() + r.y() * sy,
                             r.width() * sx, r.height() * sy);
         node->detail().setImage(window(), detail.image);
-    } else if (detail.image.isNull()) {
+    } else {
+        // Release the GPU detail texture immediately whenever zoomed back out to overview.
         node->detail().setImage(window(), {});
     }
     const QRectF patch = node->detail().available() ? detailRect.intersected(target) : QRectF{};

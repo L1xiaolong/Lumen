@@ -5,6 +5,7 @@
 
 #include "io/panorama_source.h"
 
+#include "io/disk_cache_manager.h"
 #include "io/jpeg_dc_preview_p.h"
 #include "io/metadata_reader.h"
 
@@ -48,7 +49,6 @@ namespace {
 constexpr qint64 MiB = 1024 * 1024;
 constexpr qint64 maximumMetadataBytes = 4 * MiB;
 constexpr qint64 maximumCoefficientBytes = 384 * MiB;
-constexpr qint64 diskBudget = 6 * 1024 * MiB;
 constexpr int previewWidth = 4096;
 constexpr int tileBytes = panoramaTileExtent * panoramaTileExtent * 4;
 constexpr quint32 rowMagic = 0x4c505231;
@@ -375,6 +375,7 @@ void trimCache(const QString& directory, qint64 reservation) {
         orphanLock.setStaleLockTime(30'000);
         if (orphanLock.tryLock(0)) orphanLock.unlock();
     }
+    const qint64 panoramaBudget = DiskCacheManager::budgetFor(DiskCacheManager::Category::Panorama);
     qint64 total = reservation;
     for (const auto& entry : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
         if (entry.absoluteFilePath() == directory || entry.fileName().size() != 64) continue;
@@ -383,13 +384,14 @@ void trimCache(const QString& directory, qint64 reservation) {
         qint64 size = 0;
         const QDir folder(entry.absoluteFilePath());
         for (const auto& part : folder.entryInfoList(QDir::Files)) size += part.size();
-        if (total + size <= diskBudget || !lock.tryLock(0)) {
+        if (total + size <= panoramaBudget || !lock.tryLock(0)) {
             total += size;
         } else {
             const QWriteLocker writeGuard(&panoramaCacheLock());
             QDir(entry.absoluteFilePath()).removeRecursively();
         }
     }
+    DiskCacheManager::enforceGlobalQuota(directory);
 }
 
 } // namespace

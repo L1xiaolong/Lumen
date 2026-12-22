@@ -8,6 +8,8 @@
 #include "qml/image_properties_controller.h"
 #include "qml/raw_parameters_controller.h"
 
+#include <QQmlEngine>
+
 #include <utility>
 
 namespace mvpview {
@@ -108,6 +110,12 @@ void WorkspaceServices::closeCompareSession() {
 void WorkspaceServices::closeFullScreenSession() {
     if (!fullScreenController_) return;
     fullScreenController_->closeSession();
+}
+
+void WorkspaceServices::trimQmlEngineCache() {
+    if (auto* engine = qmlEngine(this)) {
+        engine->trimComponentCache();
+    }
 }
 
 QString WorkspaceServices::currentFullScreenPath() const {

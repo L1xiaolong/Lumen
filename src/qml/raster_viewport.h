@@ -2,6 +2,7 @@
 
 #include "core/comparison_pixel_probe.h"
 #include "core/display_color_space.h"
+#include "core/pixel_memory_ledger.h"
 
 #include <QFutureWatcher>
 #include <functional>
@@ -18,6 +19,7 @@ struct RasterDetail {
 class RasterViewport {
 public:
     void setSource(const PngRaster& raster);
+    void setPixelLedger(std::shared_ptr<PixelMemoryLedger> ledger);
     void setView(QRect visible, double scale, int previewWidth);
     const RasterDetail& detail() const { return detail_; }
     bool detailVisible() const { return detail_.region.intersects(visible_); }
@@ -40,6 +42,8 @@ private:
     Request attempted_;
     Request loaded_;
     RasterDetail detail_;
+    std::shared_ptr<PixelMemoryLedger> ledger_;
+    PixelMemoryOwnership detailOwnership_;
     QFutureWatcher<RasterDetail> read_;
 };
 

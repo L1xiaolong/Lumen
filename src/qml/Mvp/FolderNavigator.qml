@@ -209,7 +209,52 @@ Rectangle {
         }
     }
     onCurrentPathChanged: revealCurrentPathInProjects()
-    onProjectItemsChanged: revealCurrentPathInProjects()
+    onProjectItemsChanged: {
+        pruneChildrenCache()
+        revealCurrentPathInProjects()
+    }
+
+    function pruneChildrenCache() {
+        const roots = []
+        for (let i = 0; i < projectItems.length; ++i) {
+            const p = normalizePath(projectItems[i].path)
+            if (p.length > 0) roots.push(p)
+        }
+        const keys = Object.keys(childrenCache)
+        if (keys.length === 0) return
+        const next = {}
+        let kept = 0
+        let changed = false
+        for (let i = 0; i < keys.length; ++i) {
+            const k = keys[i]
+            let belongs = false
+            for (let r = 0; r < roots.length; ++r) {
+                const rt = roots[r]
+                if (k === rt || k.startsWith(rt + "/") || k.startsWith(rt + "\\")) {
+                    belongs = true
+                    break
+                }
+            }
+            if (belongs) {
+                next[k] = childrenCache[k]
+                ++kept
+            } else {
+                changed = true
+            }
+        }
+        if (kept > 128) {
+            const keptKeys = Object.keys(next)
+            for (let i = 0; i < keptKeys.length && kept > 128; ++i) {
+                const k = keptKeys[i]
+                if (!expandedFolders[k]) {
+                    delete next[k]
+                    --kept
+                    changed = true
+                }
+            }
+        }
+        if (changed) childrenCache = next
+    }
 
     Connections {
         target: root.workspaceController
@@ -219,6 +264,17 @@ Rectangle {
             const next = Object.assign({}, root.childrenCache)
             if (available) {
                 next[key] = children || []
+                const allKeys = Object.keys(next)
+                if (allKeys.length > 128) {
+                    let excess = allKeys.length - 128
+                    for (let i = 0; i < allKeys.length && excess > 0; ++i) {
+                        const candidate = allKeys[i]
+                        if (candidate !== key && !root.expandedFolders[candidate]) {
+                            delete next[candidate]
+                            --excess
+                        }
+                    }
+                }
             } else {
                 delete next[key]
             }

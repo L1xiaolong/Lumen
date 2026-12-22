@@ -6,6 +6,7 @@
 
 #include "io/png_preview_decoder.h"
 
+#include "io/disk_cache_manager.h"
 #include "io/image_decoder.h"
 #include "io/png_indexed_decoder.h"
 #include "io/encoded_color_management.h"
@@ -89,8 +90,6 @@ QColorSpace pngColorSpace(png_structp png, png_infop info) {
     return QColorSpace(QColorSpace::Primaries::SRgb, transferGamma);
 }
 
-constexpr qint64 cacheLimit = 12LL * 1024 * 1024 * 1024;
-
 } // namespace
 
 QString pngCacheKey(const QFileInfo& source) {
@@ -152,7 +151,9 @@ bool prepareRaster(PngReadState& state, const DecodeRequest& request, const Rast
     const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if (root.isEmpty()) return false;
     const QDir directory(root + QStringLiteral("/png-rasters-v1"));
-    if (!layout.isValid() || layout.bytes() <= 0 || layout.bytes() > cacheLimit ||
+    const qint64 singleFileCap = DiskCacheManager::totalBudgetBytes();
+    const qint64 categoryBudget = DiskCacheManager::budgetFor(DiskCacheManager::Category::PngRaster);
+    if (!layout.isValid() || layout.bytes() <= 0 || layout.bytes() > singleFileCap ||
         !directory.mkpath(QStringLiteral("."))) return false;
     state.cachePath = directory.filePath(pngCacheKey(QFileInfo(request.path)) + QStringLiteral(".pixels"));
     if (openRaster(state, layout)) return true;
@@ -183,7 +184,7 @@ bool prepareRaster(PngReadState& state, const DecodeRequest& request, const Rast
         for (const auto& entry : files) {
             if (entry.absoluteFilePath() == state.cachePath) {
                 QFile::remove(entry.absoluteFilePath());
-            } else if (entry.size() > cacheLimit - used) {
+            } else if (used > categoryBudget || entry.size() > categoryBudget - used) {
                 QLockFile entryLock(entry.absoluteFilePath() + QStringLiteral(".lock"));
                 entryLock.setStaleLockTime(30'000);
                 if (entryLock.tryLock(0)) QFile::remove(entry.absoluteFilePath());
@@ -193,6 +194,7 @@ bool prepareRaster(PngReadState& state, const DecodeRequest& request, const Rast
             }
         }
     }
+    DiskCacheManager::enforceGlobalQuota(state.cachePath);
     const QStorageInfo volume(directory);
     if (volume.isValid() && volume.bytesAvailable() < layout.bytes() + 512LL * 1024 * 1024)
         return false;

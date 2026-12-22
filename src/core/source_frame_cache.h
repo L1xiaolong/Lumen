@@ -51,6 +51,19 @@ public:
         flushRetired(retired, retirer);
     }
     qsizetype cost() const { QMutexLocker lock(&mutex_); return cache_.cost(); }
+    qsizetype evictLeastRecentlyUsed() {
+        qsizetype freed = 0;
+        QVector<PendingRetirement> retired;
+        WeightedLruCache<SourceFrame>::Retirer retirer;
+        {
+            QMutexLocker lock(&mutex_);
+            freed = cache_.evictLeastRecentlyUsed();
+            retired = std::move(pendingRetired_);
+            retirer = retirer_;
+        }
+        flushRetired(retired, retirer);
+        return freed;
+    }
     template<typename Predicate>
     void eraseIf(Predicate matches) {
         QVector<PendingRetirement> retired;

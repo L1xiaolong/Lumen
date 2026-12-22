@@ -1,5 +1,6 @@
 #include "io/png_indexed_decoder.h"
 #include "io/png_parallel_preview_p.h"
+#include "io/disk_cache_manager.h"
 #include "io/image_decoder.h"
 
 #include <QColorSpace>
@@ -643,12 +644,14 @@ void storeOverview(const QString& path, const QImage& overview) {
     static QMutex evictionMutex;
     const QMutexLocker evictionLock(&evictionMutex);
     const QString keepPath = QFileInfo(path).absoluteFilePath();
+    const qint64 overviewBudget = DiskCacheManager::budgetFor(DiskCacheManager::Category::PngOverview);
     qint64 used = 0;
     for (const auto& file : directory.entryInfoList({"*.idx8"}, QDir::Files, QDir::Time)) {
         used += file.size();
-        if (used > 256 * MiB && file.absoluteFilePath() != keepPath)
+        if (used > overviewBudget && file.absoluteFilePath() != keepPath)
             QFile::remove(file.absoluteFilePath());
     }
+    DiskCacheManager::enforceGlobalQuota(keepPath);
 }
 
 // Weak entries let the gallery, fullscreen and comparison views share a raster.

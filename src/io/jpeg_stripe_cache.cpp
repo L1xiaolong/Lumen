@@ -1,5 +1,7 @@
 #include "io/jpeg_stripe_cache.h"
 
+#include "io/disk_cache_manager.h"
+
 #include <QBuffer>
 #include <QColorSpace>
 #include <QCryptographicHash>
@@ -55,16 +57,18 @@ void trim(const QDir& directory, const QString& keepPath) {
         orphanLock.setStaleLockTime(30'000);
         if (orphanLock.tryLock(0)) orphanLock.unlock();
     }
+    const qint64 stripeBudget = DiskCacheManager::budgetFor(DiskCacheManager::Category::JpegStripes);
     qint64 total = 0;
     const auto entries = directory.entryInfoList({QStringLiteral("*.stripes")}, QDir::Files, QDir::Time);
     for (const auto& entry : entries) {
         total += entry.size();
-        if (total > (512LL << 20) && entry.absoluteFilePath() != keepPath) {
+        if (total > stripeBudget && entry.absoluteFilePath() != keepPath) {
             QLockFile entryLock(entry.absoluteFilePath() + QStringLiteral(".lock"));
             entryLock.setStaleLockTime(30'000);
             if (entryLock.tryLock(0)) QFile::remove(entry.absoluteFilePath());
         }
     }
+    DiskCacheManager::enforceGlobalQuota(keepPath);
 }
 
 bool decodeBand(QByteArray& bytes, QSize expected, QRect local, int scale, uchar* output, int stride,

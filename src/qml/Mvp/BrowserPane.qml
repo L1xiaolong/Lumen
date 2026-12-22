@@ -947,7 +947,7 @@ Rectangle {
         boundsBehavior: Flickable.StopAtBounds
         interactive: root.contentInteractionEnabled
         reuseItems: true
-        cacheBuffer: Math.max(0, height)
+        cacheBuffer: Math.round(Math.max(0, height) * 0.5)
         keyNavigationEnabled: root.active
         activeFocusOnTab: true
         onContentYChanged: if (!moving) root.controller.rememberViewportScroll(contentY)

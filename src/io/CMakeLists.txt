@@ -118,6 +118,8 @@ qt_add_library(mvpview_io STATIC
     default_image_decoder.cpp
     supported_image_formats.h
     supported_image_formats.cpp
+    disk_cache_manager.h
+    disk_cache_manager.cpp
     camera_raw_decoder.h
     raw_image_decoder.h
     raw_image_decoder.cpp

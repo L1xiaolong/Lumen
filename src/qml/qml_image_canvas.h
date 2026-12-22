@@ -6,7 +6,6 @@
 #include "qml/raster_viewport.h"
 
 #include <QQuickRhiItem>
-#include <QTimer>
 #include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 #include <array>
@@ -128,7 +127,6 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool pixelInspectionEnabled_ = true;
     bool sampleRasterOnHover_ = true;
     bool viewportTextureEnabled_ = false;
-    QTimer hoverProbeTimer_;
     std::array<RasterViewport, 4> rasterViewports_;
     RasterPixelProbe rasterProbe_;
     QPointer<QWindow> hoverWindow_;
@@ -158,7 +156,6 @@ class QmlImageCanvas : public QQuickRhiItem {
     [[nodiscard]] QPointF liveCursorScenePosition() const;
     [[nodiscard]] bool liveCursorIsInside() const;
     void emitPixelAt(const QPointF& position);
-    void pollCursorForPixelProbe();
 };
 
 } // namespace mvpview

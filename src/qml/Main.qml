@@ -201,7 +201,11 @@ ApplicationWindow {
             return
         workspaceServices.closeCompareSession()
         showingCompare = false
-        Qt.callLater(function() { if (browsePage) browsePage.forceActiveFocus() })
+        compareLoader.active = false
+        Qt.callLater(function() {
+            workspaceServices.trimQmlEngineCache()
+            if (browsePage) browsePage.forceActiveFocus()
+        })
     }
 
     function closeFullScreen() {
@@ -232,11 +236,15 @@ ApplicationWindow {
         }
         fullScreenUsesWindow = false
         imageViewer = null
+        fullScreenLoader.active = false
         if (viewer)
             viewer.destroy()
         if (sourcePane && lastViewedPath.length > 0)
             sourcePane.selectViewedImage(lastViewedPath)
-        Qt.callLater(function() { if (browsePage) browsePage.forceActiveFocus() })
+        Qt.callLater(function() {
+            workspaceServices.trimQmlEngineCache()
+            if (browsePage) browsePage.forceActiveFocus()
+        })
     }
 
     function beginApplicationExit() {
@@ -510,6 +518,12 @@ ApplicationWindow {
             UpdateDialog {
                 parent: window.presentationOverlay
                 controller: appSettings
+                onClosed: Qt.callLater(function() {
+                    if (updateDialogLoader.item && !updateDialogLoader.item.visible) {
+                        updateDialogLoader.active = false
+                        workspaceServices.trimQmlEngineCache()
+                    }
+                })
             }
         }
     }
@@ -528,6 +542,12 @@ ApplicationWindow {
                 parent: window.presentationOverlay
                 settingsController: appSettings
                 onCheckForUpdatesRequested: window.checkForUpdatesFromMenu()
+                onClosed: Qt.callLater(function() {
+                    if (aboutLoader.item && !aboutLoader.item.visible) {
+                        aboutLoader.active = false
+                        workspaceServices.trimQmlEngineCache()
+                    }
+                })
             }
         }
     }
@@ -549,6 +569,12 @@ ApplicationWindow {
                         target.forceActiveFocus()
                     else if (window.browsePage && window.browsePage.visible)
                         window.browsePage.forceActiveFocus()
+                    Qt.callLater(function() {
+                        if (settingsLoader.item && !settingsLoader.item.visible) {
+                            settingsLoader.active = false
+                            workspaceServices.trimQmlEngineCache()
+                        }
+                    })
                 }
                 diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
             }

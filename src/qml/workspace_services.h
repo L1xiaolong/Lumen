@@ -48,6 +48,7 @@ public:
 
     Q_INVOKABLE void closeCompareSession();
     Q_INVOKABLE void closeFullScreenSession();
+    Q_INVOKABLE void trimQmlEngineCache();
     Q_INVOKABLE QString currentFullScreenPath() const;
     Q_INVOKABLE bool fullScreenRawParametersRequired() const;
 

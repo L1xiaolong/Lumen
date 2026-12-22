@@ -1,5 +1,6 @@
 #include "io/image_edit_snapshot.h"
 
+#include "io/disk_cache_manager.h"
 #include "io/image_transformer.h"
 #include "io/raw_preset_store.h"
 
@@ -48,7 +49,9 @@ bool copyContents(QFile& source, QSaveFile& destination) {
 } // namespace
 
 ImageEditSnapshot::ImageEditSnapshot(const QString& path)
-    : path_(path), directory_(QDir::temp().filePath(QStringLiteral("lumen-undo-XXXXXX"))) {}
+    : path_(path),
+      directory_(QDir(DiskCacheManager::undoSnapshotsDirectory())
+                     .filePath(QStringLiteral("lumen-undo-XXXXXX"))) {}
 
 std::shared_ptr<ImageEditSnapshot> ImageEditSnapshot::capture(const QString& path, bool restoringOriginal,
                                                               QString& error) {

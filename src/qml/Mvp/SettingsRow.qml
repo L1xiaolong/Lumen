@@ -12,15 +12,20 @@ Item {
     width: parent ? parent.width : 600
     implicitHeight: Math.max(root.description.length > 0 ? 56 : 48, labels.implicitHeight + 14, controlHost.childrenRect.height + 14)
     height: implicitHeight
-    data: [AppIconButton {
-        visible: root.leadingIcon.toString().length > 0
+    data: [Loader {
+        active: root.leadingIcon.toString().length > 0
+        visible: active
         x: 10
         anchors.verticalCenter: parent.verticalCenter
-        controlSize: 36
-        renderedIconSize: 32
-        iconSource: root.leadingIcon
-        toolTipText: root.iconLabel
-        onClicked: root.iconClicked()
+        sourceComponent: Component {
+            AppIconButton {
+                controlSize: 36
+                renderedIconSize: 32
+                iconSource: root.leadingIcon
+                toolTipText: root.iconLabel
+                onClicked: root.iconClicked()
+            }
+        }
     }, Column {
         id: labels
         anchors.left: parent.left

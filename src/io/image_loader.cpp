@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QMetaObject>
 #include <QMutexLocker>
@@ -24,6 +25,14 @@
 #include <limits>
 #include <new>
 #include <exception>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#elif defined(Q_OS_MACOS)
+#include <sys/sysctl.h>
+#elif defined(Q_OS_LINUX)
+#include <unistd.h>
+#endif
 
 namespace mvpview {
 namespace {
@@ -116,7 +125,7 @@ ImageLoader::ImageLoader(std::shared_ptr<const IImageDecoder> decoder, QObject* 
     previewCache_.setRetirer(cacheRetirer);
     fullCache_.setRetirer(cacheRetirer);
     sourceCache_->setRetirer(cacheRetirer);
-    setMemoryBudget(kDefaultMemoryBudget);
+    setMemoryBudget(recommendedMemoryBudget());
     pool_.setMaxThreadCount(qBound(2, QThread::idealThreadCount() - 1, 6));
     pool_.setExpiryTimeout(10'000);
     serializedPool_.setMaxThreadCount(1);
@@ -129,15 +138,32 @@ ImageLoader::ImageLoader(std::shared_ptr<const IImageDecoder> decoder, QObject* 
     dispatchWake_.setSingleShot(true);
     dispatchWake_.setInterval(0);
     connect(&dispatchWake_, &QTimer::timeout, this, &ImageLoader::dispatch);
-    resourceMaintenanceTimer_.setInterval(100);
+    // Demand-driven single-shot reclamation timer (0 Hz when idle).
+    resourceMaintenanceTimer_.setSingleShot(true);
+    resourceMaintenanceTimer_.setInterval(150);
     connect(&resourceMaintenanceTimer_, &QTimer::timeout, this, &ImageLoader::reclaimInactiveResources);
-    resourceMaintenanceTimer_.start();
+    backgroundTrimTimer_.setSingleShot(true);
+    backgroundTrimTimer_.setInterval(5000);
+    connect(&backgroundTrimTimer_, &QTimer::timeout, this, &ImageLoader::trimForBackground);
+    if (auto* guiApp = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        sawActiveApplication_ = guiApp->applicationState() == Qt::ApplicationActive;
+        connect(guiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            if (state == Qt::ApplicationActive) {
+                sawActiveApplication_ = true;
+                backgroundTrimTimer_.stop();
+                restoreFromBackground();
+            } else if (sawActiveApplication_ && !viewerStandby_) {
+                if (!backgroundTrimTimer_.isActive()) backgroundTrimTimer_.start();
+            }
+        });
+    }
 }
 
 ImageLoader::~ImageLoader() {
     dispatchTimer_.stop();
     dispatchWake_.stop();
     resourceMaintenanceTimer_.stop();
+    backgroundTrimTimer_.stop();
     for (auto& job : inFlight_) job.activeConsumers->store(-1);
     resultBufferBudget_->close(); // Wake workers before waiting for them on the GUI thread.
     decodeWorkingBudget_->close();
@@ -705,12 +731,13 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                 }
                 if (result.frame && !request.isCancelled() && request.purpose != DecodePurpose::Thumbnail &&
                     !request.metadataSource && !request.requireDisplayImage) {
-                    auto prepared = std::make_shared<ImageFrame>(*result.frame);
-                    if (const auto* image = prepared->qImage(); image && image->format() == QImage::Format_RGBA64 &&
-                        image->constBits() != prepared->mappedPixels.constBits())
-                        prepared->uploadImage = image->convertedTo(QImage::Format_RGBA16FPx4);
-                    if (prepared->rawParameters && prepared->rawParameters->format == RawPixelFormat::P010 &&
-                        !prepared->rawParameters->littleEndian) {
+                    // Do not eagerly duplicate 16-bit RGBA64 frames into a second 400+ MB
+                    // RGBA16FPx4 uploadImage copy; QmlImageCanvas converts on the fly only when
+                    // an HDR RGBA16F render target is actually active.
+                    if (result.frame->rawParameters &&
+                        result.frame->rawParameters->format == RawPixelFormat::P010 &&
+                        !result.frame->rawParameters->littleEndian) {
+                        auto prepared = std::make_shared<ImageFrame>(*result.frame);
                         if (const auto* planes = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&prepared->storage)) {
                             auto normalized = std::make_shared<PlaneBufferSet>(**planes);
                             normalized->displayImage = {};
@@ -721,8 +748,8 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                             }
                             prepared->uploadPlanes = std::move(normalized);
                         }
+                        result.frame = std::move(prepared);
                     }
-                    result.frame = std::move(prepared);
                 }
                 decodeElapsedMs = qMax<qint64>(0, decodeTimer.elapsed() - workingWaitMs);
                 if (result.frame && !request.isCancelled()) {
@@ -942,6 +969,7 @@ void ImageLoader::dispatch() {
     if (!completions_.empty() && !dispatchWake_.isActive())
         dispatchWake_.start(std::max(1, 16 - int(completionClock_.elapsed())));
     if (inFlight_.isEmpty() && completions_.empty()) dispatchTimer_.stop();
+    scheduleResourceMaintenance();
 }
 
 void ImageLoader::startQueuedRequests() {
@@ -1204,13 +1232,17 @@ void ImageLoader::setViewerStandby(bool idle) {
     if (viewerStandby_ == idle) return;
     viewerStandby_ = idle;
     if (!idle) {
-        sourceCache_->setBudget(std::min<qsizetype>(96LL * 1024 * 1024, memoryBudget_ / 4));
-        previewCache_.setMaximumCost(std::min(kDefaultMemoryBudget, memoryBudget_));
-        resourceMaintenanceTimer_.start();
+        backgroundTrimmed_ = false;
+        sourceCache_->setBudget(std::min<qsizetype>(64LL * 1024 * 1024, memoryBudget_ / 4));
+        previewCache_.setMaximumCost(memoryBudget_);
+        fullCache_.setMaximumCost(memoryBudget_);
+        thumbnailCache_.setMaximumCost(memoryBudget_);
+        scheduleResourceMaintenance();
         return;
     }
 
     resourceMaintenanceTimer_.stop();
+    backgroundTrimTimer_.stop();
     ++stripeSchedule_;
     for (const auto& handle : imagePrefetchHandles_) handle.cancel();
     for (const auto& handle : rawPrefetchHandles_) handle.cancel();
@@ -1342,6 +1374,32 @@ PixelMemoryOwnership ImageLoader::accountImagePixels(const QImage& image) const 
     return ownership;
 }
 
+qsizetype ImageLoader::recommendedMemoryBudget() {
+    constexpr qsizetype kMinBudget = 64LL * 1024 * 1024;
+    constexpr qsizetype kMaxBudget = 256LL * 1024 * 1024;
+    constexpr qsizetype kFallbackBudget = 192LL * 1024 * 1024;
+    quint64 physicalBytes = 0;
+#ifdef Q_OS_WIN
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof(status);
+    if (GlobalMemoryStatusEx(&status)) physicalBytes = status.ullTotalPhys;
+#elif defined(Q_OS_MACOS)
+    uint64_t memSize = 0;
+    size_t len = sizeof(memSize);
+    if (sysctlbyname("hw.memsize", &memSize, &len, nullptr, 0) == 0) physicalBytes = memSize;
+#elif defined(Q_OS_LINUX)
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long pageSize = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && pageSize > 0) physicalBytes = quint64(pages) * quint64(pageSize);
+#endif
+    if (physicalBytes == 0) return kFallbackBudget;
+    // Target ~3% of physical RAM, bounded to [64 MiB, 256 MiB] so small machines stay
+    // safe from OOM and large workstations never hoard excessive resident cache.
+    const qsizetype target = static_cast<qsizetype>(
+        std::min<quint64>(physicalBytes / 33ULL, static_cast<quint64>(kMaxBudget)));
+    return std::clamp(target, kMinBudget, kMaxBudget);
+}
+
 void ImageLoader::setMemoryBudget(qsizetype bytes) {
     Q_ASSERT(thread() == QThread::currentThread());
     memoryBudget_ = std::max<qsizetype>(bytes, 1);
@@ -1349,11 +1407,49 @@ void ImageLoader::setMemoryBudget(qsizetype bytes) {
     // The per-worker admission limits must follow a reduced loader budget too.
     decodeWorkingBudget_->setMaximumBytes(memoryBudget_ / 2);
     resultBufferBudget_->setMaximumBytes(memoryBudget_ / 4);
-    if (!viewerStandby_)
-        sourceCache_->setBudget(std::min<qsizetype>(96LL * 1024 * 1024, memoryBudget_ / 4));
+    if (!viewerStandby_ && !backgroundTrimmed_) {
+        thumbnailCache_.setMaximumCost(memoryBudget_);
+        previewCache_.setMaximumCost(memoryBudget_);
+        fullCache_.setMaximumCost(memoryBudget_);
+        sourceCache_->setBudget(std::min<qsizetype>(64LL * 1024 * 1024, memoryBudget_ / 4));
+    }
     automaticFullLoadBudget_ =
-        std::min<qsizetype>(256LL * 1024LL * 1024LL, memoryBudget_);
+        std::min<qsizetype>(192LL * 1024LL * 1024LL, memoryBudget_);
     enforceMemoryBudget(DecodePurpose::Full);
+    scheduleResourceMaintenance();
+}
+
+void ImageLoader::scheduleResourceMaintenance() {
+    if (viewerStandby_) return;
+    if (!resourceMaintenanceTimer_.isActive() && residentResourceBytes() > memoryBudget_) {
+        resourceMaintenanceTimer_.start();
+    }
+}
+
+void ImageLoader::trimForBackground() {
+    if (viewerStandby_ || backgroundTrimmed_) return;
+    backgroundTrimmed_ = true;
+    constexpr qsizetype kBackgroundBudget = 32LL * 1024 * 1024;
+    const qsizetype limit = std::min(kBackgroundBudget, memoryBudget_);
+    for (const auto& handle : imagePrefetchHandles_) handle.cancel();
+    for (const auto& handle : rawPrefetchHandles_) handle.cancel();
+    imagePrefetchHandles_.clear();
+    rawPrefetchHandles_.clear();
+    sourceCache_->setBudget(0);
+    fullCache_.clear();
+    previewCache_.setMaximumCost(limit / 2);
+    thumbnailCache_.setMaximumCost(limit);
+    enforceMemoryBudget(DecodePurpose::Thumbnail);
+}
+
+void ImageLoader::restoreFromBackground() {
+    if (!backgroundTrimmed_) return;
+    backgroundTrimmed_ = false;
+    if (viewerStandby_) return;
+    thumbnailCache_.setMaximumCost(memoryBudget_);
+    previewCache_.setMaximumCost(memoryBudget_);
+    fullCache_.setMaximumCost(memoryBudget_);
+    sourceCache_->setBudget(std::min<qsizetype>(64LL * 1024 * 1024, memoryBudget_ / 4));
 }
 
 qsizetype ImageLoader::estimatedFullFrameCost(const ImageFrame& preview) {
@@ -1441,8 +1537,7 @@ bool ImageLoader::canAutomaticallyLoadFull(
 }
 
 void ImageLoader::enforceMemoryBudget(DecodePurpose insertedPurpose) {
-    constexpr qsizetype thumbnailReserve = 64LL * 1024 * 1024;
-    constexpr qsizetype previewReserve = 64LL * 1024 * 1024;
+    const qsizetype reserve = std::min<qsizetype>(48LL * 1024 * 1024, memoryBudget_ / 4);
     auto evictOne = [](WeightedLruCache<ImageFrame>& cache) {
         return cache.evictLeastRecentlyUsed() > 0;
     };
@@ -1453,11 +1548,17 @@ void ImageLoader::enforceMemoryBudget(DecodePurpose insertedPurpose) {
              fullCache_.cost() > memoryBudget_ / 2)) {
             evicted = evictOne(fullCache_);
         }
-        if (!evicted && previewCache_.cost() > previewReserve) {
+        if (!evicted && sourceCache_->cost() > memoryBudget_ / 8) {
+            evicted = sourceCache_->evictLeastRecentlyUsed() > 0;
+        }
+        if (!evicted && previewCache_.cost() > reserve) {
             evicted = evictOne(previewCache_);
         }
-        if (!evicted && thumbnailCache_.cost() > thumbnailReserve) {
+        if (!evicted && thumbnailCache_.cost() > reserve) {
             evicted = evictOne(thumbnailCache_);
+        }
+        if (!evicted && sourceCache_->cost() > 0) {
+            evicted = sourceCache_->evictLeastRecentlyUsed() > 0;
         }
         if (!evicted && fullCache_.cost() > 0) {
             evicted = evictOne(fullCache_);
@@ -1519,12 +1620,17 @@ void ImageLoader::reclaimInactiveResources() {
 
     retirementPending_->store(true);
     const auto pending = retirementPending_;
+    const QPointer<ImageLoader> self(this);
     // Run memory retirement on a dedicated thread so disk cache / JPEG stripe builds
     // in writePool_ never block cache reclamation.
-    retirePool_.start([owners = std::move(retired), pending]() mutable {
+    retirePool_.start([owners = std::move(retired), pending, self]() mutable {
         owners.clear();
-
         pending->store(false);
+        if (self) {
+            QMetaObject::invokeMethod(self, [self] {
+                if (self) self->scheduleResourceMaintenance();
+            }, Qt::QueuedConnection);
+        }
     }, 100);
 }
 

@@ -1196,16 +1196,10 @@ QmlImageCanvas::QmlImageCanvas(QQuickItem* parent) : QQuickRhiItem(parent) {
     };
     connect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::refreshRasterViewports);
     connect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::updateColorBufferFormat);
-    // Native hover events can be swallowed when a QQuickRhiItem is composited below
-    // ordinary Qt Quick overlay items. Polling the cursor while this short-lived canvas
-    // exists makes pixel inspection independent of that delivery path on macOS/Windows.
-    hoverProbeTimer_.setInterval(16);
-    hoverProbeTimer_.setObjectName(QStringLiteral("pixelProbeTimer"));
-    hoverProbeTimer_.setTimerType(Qt::PreciseTimer);
-    connect(&hoverProbeTimer_, &QTimer::timeout, this,
-            &QmlImageCanvas::pollCursorForPixelProbe);
     connect(this, &QQuickItem::visibleChanged, this, &QmlImageCanvas::updateHoverPolling);
-    // Observe window-level movement too when overlay items intercept canvas hover events.
+    // Observe window-level movement directly via an event filter instead of polling
+    // on a 62.5 Hz timer, keeping idle CPU wakeups at 0 Hz while still receiving
+    // pointer movement even when Qt Quick overlay items sit above this canvas.
     connect(this, &QQuickItem::windowChanged, this, &QmlImageCanvas::attachHoverWindow);
     attachHoverWindow(window());
     connect(this, &QQuickItem::widthChanged, this,
@@ -1226,7 +1220,6 @@ QmlImageCanvas::~QmlImageCanvas() {
                &QmlImageCanvas::handleItemGeometryChanged);
     disconnect(this, &QQuickItem::heightChanged, this,
                &QmlImageCanvas::handleItemGeometryChanged);
-    hoverProbeTimer_.stop();
     if (hoverWindow_) {
         hoverWindow_->removeEventFilter(this);
         disconnect(hoverWindow_, &QWindow::visibleChanged, this, &QmlImageCanvas::updateHoverPolling);
@@ -1243,6 +1236,9 @@ void QmlImageCanvas::itemChange(ItemChange change, const ItemChangeData& data) {
 void QmlImageCanvas::handleItemGeometryChanged() {
     emit dividerPositionChanged();
     notifyNavigationChanged();
+    if (cursorInside_ && pixelInspectionEnabled_ && window()) {
+        probeHoverScenePosition(liveCursorScenePosition(), true);
+    }
 }
 
 void QmlImageCanvas::attachHoverWindow(QWindow* window) {
@@ -1268,11 +1264,10 @@ void QmlImageCanvas::updateHoverPolling() {
     const bool needed = pixelInspectionEnabled_ && isVisible() && !frames_.isEmpty() &&
         hoverWindow_ && hoverWindow_->isVisible() &&
         !hoverWindow_->windowStates().testFlag(Qt::WindowMinimized);
-    if (needed) {
-        if (!hoverProbeTimer_.isActive()) hoverProbeTimer_.start();
-    } else {
-        hoverProbeTimer_.stop();
+    if (!needed) {
         clearPixelProbe();
+    } else if (cursorInside_ || liveCursorIsInside()) {
+        probeHoverScenePosition(liveCursorScenePosition(), true);
     }
 }
 
@@ -1284,12 +1279,20 @@ bool QmlImageCanvas::eventFilter(QObject* watched, QEvent* event) {
         return QQuickRhiItem::eventFilter(watched, event);
     }
     switch (event->type()) {
+    case QEvent::Enter:
+        if (isVisible() && hoverWindow_ && hoverWindow_->isVisible()) {
+            probeHoverScenePosition(liveCursorScenePosition());
+        }
+        break;
     case QEvent::HoverEnter:
     case QEvent::HoverMove:
         probePlatformHoverPosition(static_cast<QHoverEvent*>(event)->scenePosition());
         break;
     case QEvent::MouseMove:
         probePlatformHoverPosition(static_cast<QMouseEvent*>(event)->scenePosition());
+        break;
+    case QEvent::Wheel:
+        probePlatformHoverPosition(static_cast<QWheelEvent*>(event)->scenePosition());
         break;
     case QEvent::HoverLeave:
     case QEvent::Leave:
@@ -1544,6 +1547,7 @@ void QmlImageCanvas::refreshRasterViewports() {
     for (int index = 0; index < kMaximumImages; ++index) {
         auto& viewport = rasterViewports_[size_t(index)];
         const auto frame = frameAt(index);
+        viewport.setPixelLedger(frame ? frame->pixelOwnership.ledger() : nullptr);
         viewport.setSource(frame ? frame->mappedPixels : PngRaster{});
         if (!frame || frame->mappedPixels.isNull()) continue;
         // Both side-by-side and scissor-clipped split compare draw each slot with its own
@@ -1725,21 +1729,6 @@ void QmlImageCanvas::clearPixelProbe() {
         // Qt publishes a leave to both the window and the item, so clearing stays idempotent.
         emit pixelHovered(-1, {}, {}, false);
     }
-}
-
-void QmlImageCanvas::pollCursorForPixelProbe() {
-    QQuickWindow* quickWindow = window();
-    if (!isVisible() || !quickWindow || !quickWindow->isVisible()) {
-        if (cursorInside_) {
-            clearPixelProbe();
-        }
-        hasLastHoverScenePosition_ = false;
-        return;
-    }
-
-    // Polling covers platforms that never deliver hover events to this item. Scene coordinates
-    // come from the integer cursor position, so an unchanged cursor does not re-run the probe.
-    probeHoverScenePosition(quickWindow->mapFromGlobal(QCursor::pos()));
 }
 
 void QmlImageCanvas::wheelEvent(QWheelEvent* event) {

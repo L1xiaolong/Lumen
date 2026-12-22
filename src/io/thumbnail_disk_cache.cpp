@@ -1,6 +1,7 @@
 #include "io/thumbnail_disk_cache.h"
 
 #include "core/display_color_space.h"
+#include "io/disk_cache_manager.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -38,8 +39,6 @@ constexpr quint32 kRecordMagic = 0x52454333; // "REC3"
 constexpr quint8 kFormatJpeg = 1;
 constexpr quint8 kFormatPng = 2;
 constexpr quint32 kMaxPayloadBytes = 8U * 1024U * 1024U;
-constexpr qint64 kMaxPackBytes = 512LL * 1024 * 1024;
-constexpr qint64 kCompactionTargetBytes = 420LL * 1024 * 1024;
 
 #pragma pack(push, 1)
 struct PackFileHeader {
@@ -470,7 +469,7 @@ bool ThumbnailDiskCache::store(const QString& key, const QImage& image,
             payloadOffset, rec.payloadSize, rec.crc32, rec.format, rec.colorSpaceTag,
             rec.validBits, rec.sourceWidth, rec.sourceHeight, it
         });
-        triggerCompact = packSize_ > kMaxPackBytes;
+        triggerCompact = packSize_ > DiskCacheManager::budgetFor(DiskCacheManager::Category::Thumbnails);
     }
 
     if (triggerCompact) {
@@ -493,16 +492,18 @@ QString ThumbnailDiskCache::pathForKey(const QString& key) const {
 
 void ThumbnailDiskCache::compactIfNeeded() const {
     const QWriteLocker wlock(&lock_);
-    if (!opened_ || packSize_ <= kMaxPackBytes || !packFile_.isOpen()) return;
+    const qint64 maxPackBytes = DiskCacheManager::budgetFor(DiskCacheManager::Category::Thumbnails);
+    const qint64 targetBytes = (maxPackBytes * 80) / 100;
+    if (!opened_ || packSize_ <= maxPackBytes || !packFile_.isOpen()) return;
 
-    // Keep the most recent entries fitting within kCompactionTargetBytes.
+    // Keep the most recent entries fitting within targetBytes.
     std::vector<QByteArray> keepKeys;
     qint64 keptBytes = sizeof(PackFileHeader);
     for (auto it = lruOrder_.rbegin(); it != lruOrder_.rend(); ++it) {
         const auto found = index_.constFind(*it);
         if (found == index_.cend()) continue;
         const qint64 recBytes = static_cast<qint64>(sizeof(PackRecordHeader)) + found->payloadSize;
-        if (keptBytes + recBytes > kCompactionTargetBytes) break;
+        if (keptBytes + recBytes > targetBytes) break;
         keptBytes += recBytes;
         keepKeys.push_back(*it);
     }

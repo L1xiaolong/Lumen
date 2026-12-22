@@ -39,6 +39,17 @@ void runRead(QFutureWatcher<Result>& watcher, Work work, Deliver deliver) {
 
 } // namespace
 
+void RasterViewport::setPixelLedger(std::shared_ptr<PixelMemoryLedger> ledger) {
+    ledger_ = std::move(ledger);
+    if (ledger_ && !detail_.image.isNull()) {
+        PixelStorageFootprint footprint;
+        footprint.add(detail_.image);
+        detailOwnership_.attach(ledger_, std::move(footprint));
+    } else if (!ledger_) {
+        detailOwnership_ = {};
+    }
+}
+
 void RasterViewport::setSource(const PngRaster& raster) {
     const auto space = currentDisplayColorSpace();
     const bool applyProfile = EncodedColorManagement::isEnabled();
@@ -52,13 +63,30 @@ void RasterViewport::setSource(const PngRaster& raster) {
     attempted_ = {};
     loaded_ = {};
     detail_ = {};
+    detailOwnership_ = {};
 }
 
 void RasterViewport::setView(QRect visible, double scale, int previewWidth) {
     visible_ = {};
-    if (source_.isNull() || scale <= 0 || scale * source_.width() <= previewWidth) return;
+    if (source_.isNull() || scale <= 0 || scale * source_.width() <= previewWidth) {
+        const bool hadDetail = !detail_.image.isNull();
+        attempted_ = {};
+        loaded_ = {};
+        detail_ = {};
+        detailOwnership_ = {};
+        if (hadDetail && changed) changed();
+        return;
+    }
     visible_ = visible.intersected(source_.rect());
-    if (visible_.isEmpty()) return;
+    if (visible_.isEmpty()) {
+        const bool hadDetail = !detail_.image.isNull();
+        attempted_ = {};
+        loaded_ = {};
+        detail_ = {};
+        detailOwnership_ = {};
+        if (hadDetail && changed) changed();
+        return;
+    }
     step_ = 1;
     while (step_ < 65536 && scale * step_ <= 0.5) step_ *= 2;
     // Snap to the same source grid throughout a zoom level. Bound the output
@@ -97,6 +125,11 @@ void RasterViewport::startRead() {
             if (request.region.intersects(visible_)) {
                 loaded_ = request;
                 detail_ = std::move(result);
+                if (ledger_) {
+                    PixelStorageFootprint footprint;
+                    footprint.add(detail_.image);
+                    detailOwnership_.attach(ledger_, std::move(footprint));
+                }
                 if (changed) changed();
             } else {
                 attempted_ = {};

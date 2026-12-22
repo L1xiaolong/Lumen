@@ -101,6 +101,8 @@ class ImageLoader final : public QObject {
     [[nodiscard]] PixelMemoryOwnership accountImagePixels(const QImage& image) const;
     [[nodiscard]] qsizetype memoryBudget() const { return memoryBudget_; }
     void setMemoryBudget(qsizetype bytes);
+    // Computes a RAM-aware default cache budget: clamp(3% of physical RAM, 64 MiB, 256 MiB).
+    [[nodiscard]] static qsizetype recommendedMemoryBudget();
     [[nodiscard]] bool
     canAutomaticallyLoadFull(const QVector<ImageFramePtr>& previewFrames) const;
     using AnalysisWork = std::function<QVariantMap(const std::function<bool()>&)>;
@@ -194,6 +196,9 @@ class ImageLoader final : public QObject {
     void startQueuedRequests();
     quint64 stripeSchedule_ = 0;
     void scheduleDispatch();
+    void scheduleResourceMaintenance();
+    void trimForBackground();
+    void restoreFromBackground();
     void reclaimInactiveResources();
     void retireCacheOwner(std::shared_ptr<const void> owner, qsizetype cost);
     int viewportPriority(const QString& path) const;
@@ -206,8 +211,11 @@ class ImageLoader final : public QObject {
     QTimer dispatchTimer_;
     QTimer dispatchWake_;
     QTimer resourceMaintenanceTimer_;
+    QTimer backgroundTrimTimer_;
     bool preserveViewerPreviews_ = false;
     bool viewerStandby_ = false;
+    bool backgroundTrimmed_ = false;
+    bool sawActiveApplication_ = false;
     std::shared_ptr<std::atomic_bool> retirementPending_ = std::make_shared<std::atomic_bool>(false);
     struct CacheRetirementState {
         std::atomic_int owners{0};

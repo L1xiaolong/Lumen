@@ -2,6 +2,7 @@
 
 #include "core/platform_path.h"
 #include "diagnostics/diagnostics.h"
+#include "io/disk_cache_manager.h"
 #include "io/supported_image_formats.h"
 
 #include <QCollator>
@@ -31,8 +32,9 @@ constexpr quint32 kVersion = 2;
 constexpr int kMaximumSnapshots = 12;
 
 QString defaultRootDirectory() {
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-        QStringLiteral("/directory-snapshots");
+    // Store ephemeral directory snapshots under CacheLocation (not AppLocalDataLocation)
+    // so OS backup tools (Time Machine, cloud sync) do not back up transient cache files.
+    return DiskCacheManager::directorySnapshotsDirectory();
 }
 
 QByteArray hashForDirectory(const QString& directory) {

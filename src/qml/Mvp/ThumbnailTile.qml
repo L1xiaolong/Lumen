@@ -75,6 +75,15 @@ Item {
 
     width: GridView.view ? GridView.view.cellWidth - 16 : 160
     height: detailsMode ? detailsColumns.rowHeight : width * 0.75 + (displayMode === 2 ? 36 : 48)
+    // Quantize requested thumbnail resolution to discrete power-friendly tiers matching
+    // rendered cellWidth * DPR so small grid cards never over-allocate 384x384 textures.
+    readonly property int thumbnailSourceEdge: {
+        const physical = Math.ceil(Math.max(width, 64) * Screen.devicePixelRatio)
+        if (physical <= 128) return 128
+        if (physical <= 192) return 192
+        if (physical <= 256) return 256
+        return 384
+    }
 
     Loader {
         id: visualLoader
@@ -128,8 +137,10 @@ Item {
                     opacity: root.directory || status === Image.Ready ? 1 : 0
                     scale: !root.directory && tileMouse.containsMouse && status === Image.Ready ? 1.02 : 1.0
                     asynchronous: true
-                    cache: true
-                    sourceSize: root.directory ? Qt.size(192, 192) : Qt.size(384, 384)
+                    cache: root.directory
+                    sourceSize: root.directory
+                                ? Qt.size(128, 128)
+                                : Qt.size(root.thumbnailSourceEdge, root.thumbnailSourceEdge)
                     fillMode: root.directory ? Image.PreserveAspectFit : root.thumbnailFillMode
                     smooth: root.directory || !root.settingsController || root.settingsController.smoothDisplay
                     mipmap: root.directory || !root.settingsController || root.settingsController.smoothDisplay
@@ -306,6 +317,7 @@ Item {
                         source: root.requestThumbnail && !root.directory ? root.thumbnailUrl : ""
                         visible: status === Image.Ready
                         asynchronous: true
+                        cache: false
                         sourceSize: Qt.size(48, 48)
                         fillMode: Image.PreserveAspectFit
                         smooth: !root.settingsController || root.settingsController.smoothDisplay

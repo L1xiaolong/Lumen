@@ -476,8 +476,15 @@ protected:
 
     void render(QRhiCommandBuffer* cb) override {
         const QColor background = backgroundColor_.isValid() ? backgroundColor_ : QColor(QStringLiteral("#17191d"));
-        if (preview_.isNull() || !prepare(cb)) {
-            if (!preview_.isNull()) fail();
+        if (preview_.isNull()) {
+            // Release the 52-64 MiB GPU tile atlas and lookup textures immediately when closing panorama mode.
+            if (atlas_ || previewTexture_ || pages_) clearResources();
+            cb->beginPass(renderTarget(), background, {1.F, 0});
+            cb->endPass();
+            return;
+        }
+        if (!prepare(cb)) {
+            fail();
             cb->beginPass(renderTarget(), background, {1.F, 0});
             cb->endPass();
             return;
