@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QWindow>
+#include <QtQml/qqmlregistration.h>
 
 namespace mvpview {
 
@@ -11,6 +12,8 @@ namespace mvpview {
 // preserve Windows snap/drag gestures without mixing two caption click handlers.
 class WindowChromeController final : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(bool supported READ supported CONSTANT)
     Q_PROPERTY(qreal captionButtonsWidth READ captionButtonsWidth NOTIFY metricsChanged)
     Q_PROPERTY(int hoveredCaptionButton READ hoveredCaptionButton NOTIFY captionStateChanged)

@@ -9,6 +9,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QTimer>
+#include <QtQml/qqmlregistration.h>
 
 namespace mvpview {
 
@@ -17,6 +18,8 @@ namespace mvpview {
 // C++; QML receives only immutable field rows and plot-ready channel data.
 class ImagePropertiesController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QString path READ path NOTIFY stateChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY stateChanged)
     Q_PROPERTY(bool directory READ directory NOTIFY stateChanged)

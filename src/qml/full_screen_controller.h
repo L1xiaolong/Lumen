@@ -13,6 +13,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
+#include <QtQml/qqmlregistration.h>
 
 #include <atomic>
 #include <memory>
@@ -29,6 +30,8 @@ struct ViewState;
 // creating dialogs, menus, or windows.
 class FullScreenController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QStringList paths READ paths NOTIFY stateChanged)
     Q_PROPERTY(int currentIndex READ currentIndex NOTIFY stateChanged)
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY stateChanged)

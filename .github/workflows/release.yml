@@ -256,6 +256,12 @@ jobs:
           test -s "$source_image"
           mv "$source_image" "$installer"
           hdiutil verify "$installer"
+          python3 scripts/verify_release_gates.py \
+            --bundle dist/Lumen.app \
+            --installer "$installer" \
+            --max-bundle-mib 95 \
+            --max-installer-mib 36 \
+            --require-thin-arm64
 
       - name: Sign the macOS update and its appcast
         if: runner.os == 'macOS' && vars.MVPVIEW_SPARKLE_PUBLIC_KEY != ''
@@ -319,6 +325,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed with exit code $LASTEXITCODE" }
           $installerPath = Join-Path $PWD "dist\$installerName"
           if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer was not created: $installerPath" }
+          $gateArgs = @(
+            "scripts/verify_release_gates.py",
+            "--bundle", (Join-Path $PWD "dist\Lumen-windows-x64"),
+            "--installer", $installerPath,
+            "--max-bundle-mib", $(if ($env:WINDOWS_TOOLCHAIN -eq "msvc") { "90" } else { "140" }),
+            "--max-installer-mib", $(if ($env:WINDOWS_TOOLCHAIN -eq "msvc") { "32" } else { "50" })
+          )
+          if ($env:WINDOWS_TOOLCHAIN -eq "msvc") { $gateArgs += "--forbid-icu" }
+          python @gateArgs
+          if ($LASTEXITCODE -ne 0) { throw "Windows release gate verification failed with exit code $LASTEXITCODE" }
 
       - name: Upload release asset
         uses: actions/upload-artifact@v7

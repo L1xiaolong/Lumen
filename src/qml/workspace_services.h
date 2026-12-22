@@ -1,7 +1,10 @@
 #pragma once
 
+#include "platform/full_screen_presentation_controller.h"
+
 #include <QObject>
 #include <QPointer>
+#include <QtQml/qqmlregistration.h>
 
 #include <functional>
 
@@ -23,13 +26,15 @@ class RawParametersController;
 // use so cold workspace startup constructs only BrowseWorkspaceController.
 class WorkspaceServices final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QObject* compareController READ compareController CONSTANT)
     Q_PROPERTY(QObject* imagePropertiesController READ imagePropertiesController CONSTANT)
     Q_PROPERTY(QObject* rawParametersController READ rawParametersController CONSTANT)
     Q_PROPERTY(QObject* fullScreenController READ fullScreenController CONSTANT)
     Q_PROPERTY(QObject* fullScreenPropertiesController READ fullScreenPropertiesController CONSTANT)
     Q_PROPERTY(QObject* fullScreenRawParametersController READ fullScreenRawParametersController CONSTANT)
-    Q_PROPERTY(QObject* fullScreenPresentation READ fullScreenPresentation CONSTANT)
+    Q_PROPERTY(mvpview::FullScreenPresentationController* fullScreenPresentation READ fullScreenPresentation CONSTANT)
 
 public:
     WorkspaceServices(ImageLoader* loader,
@@ -44,7 +49,7 @@ public:
     [[nodiscard]] QObject* fullScreenController();
     [[nodiscard]] QObject* fullScreenPropertiesController();
     [[nodiscard]] QObject* fullScreenRawParametersController();
-    [[nodiscard]] QObject* fullScreenPresentation();
+    [[nodiscard]] FullScreenPresentationController* fullScreenPresentation();
 
     Q_INVOKABLE void closeCompareSession();
     Q_INVOKABLE void closeFullScreenSession();

@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Window
-import "."
+import MvpViewQml
 
 Rectangle {
     id: root
@@ -47,10 +47,13 @@ Rectangle {
     function value(key, fallback) {
         return controller && controller.values[key] !== undefined ? controller.values[key] : fallback
     }
+    function commitEditor(editor: var) {
+        if (editor && typeof editor.commit === "function") editor.commit()
+    }
     function finishEditing() {
-        const item = root.Window.window ? root.Window.window.activeFocusItem : null
-        if (ownsFocus(item)) {
-            if (typeof item.commit === "function") item.commit()
+        const focusItem = root.Window.window ? root.Window.window.activeFocusItem : null
+        if (ownsFocus(focusItem)) {
+            commitEditor(focusItem)
             root.forceActiveFocus()
         }
         if (controller) controller.finishPendingChanges()

@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MvpViewQml
-import "../Mvp"
 
 Item {
     id: root
@@ -882,9 +881,10 @@ Item {
             active: root.visible
             source: Qt.resolvedUrl("../Mvp/ProductionCompareCanvas.qml")
             onLoaded: {
-                if (item) {
-                    item.controller = root.controller
-                    item.settingsController = root.settingsController
+                const canvas = root.comparisonCanvas
+                if (canvas) {
+                    canvas.controller = root.controller
+                    canvas.settingsController = root.settingsController
                 }
             }
         }

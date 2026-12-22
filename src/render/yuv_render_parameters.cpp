@@ -1,28 +1,21 @@
 #include "render/yuv_render_parameters.h"
 #include "core/color_conversion.h"
 
+#include <cstring>
+
 namespace mvpview {
 
-std::array<float, 28> makeYuvRenderUniformData(const RawImageParameters& parameters) {
-    std::array<float, 28> values{};
+YuvRenderUniforms makeYuvRenderUniforms(const RawImageParameters& parameters) {
+    YuvRenderUniforms ubo{};
     switch (parameters.yuvMatrix) {
     case YuvMatrix::BT601:
-        values[0] = 1.402F;
-        values[1] = 0.344136F;
-        values[2] = 0.714136F;
-        values[3] = 1.772F;
+        ubo.yuvCoefficients = {1.402F, 0.344136F, 0.714136F, 1.772F};
         break;
     case YuvMatrix::BT2020:
-        values[0] = 1.4746F;
-        values[1] = 0.164553F;
-        values[2] = 0.571353F;
-        values[3] = 1.8814F;
+        ubo.yuvCoefficients = {1.4746F, 0.164553F, 0.571353F, 1.8814F};
         break;
     case YuvMatrix::BT709:
-        values[0] = 1.5748F;
-        values[1] = 0.187324F;
-        values[2] = 0.468124F;
-        values[3] = 1.8556F;
+        ubo.yuvCoefficients = {1.5748F, 0.187324F, 0.468124F, 1.8556F};
         break;
     }
 
@@ -30,37 +23,49 @@ std::array<float, 28> makeYuvRenderUniformData(const RawImageParameters& paramet
     const float denominator = highBitDepth ? 65535.0F : 255.0F;
     const float alignment = highBitDepth && parameters.msbAligned ? 64.0F : 1.0F;
     const float levelScale = highBitDepth ? 4.0F : 1.0F;
-    values[4] = parameters.range == QuantizationRange::Limited
-                    ? 16.0F * levelScale * alignment / denominator
-                    : 0.0F;
-    values[5] = parameters.range == QuantizationRange::Limited
-                    ? 219.0F * levelScale * alignment / denominator
-                    : ((highBitDepth ? 1023.0F : 255.0F) * alignment / denominator);
-    values[6] = (highBitDepth ? 512.0F : 128.0F) * alignment / denominator;
-    values[7] = parameters.range == QuantizationRange::Limited
-                    ? 224.0F * levelScale * alignment / denominator
-                    : ((highBitDepth ? 1023.0F : 255.0F) * alignment / denominator);
-    values[8] = parameters.format == RawPixelFormat::I420 ? 1.0F : 0.0F;
-    values[9] = parameters.format == RawPixelFormat::NV21 ? 1.0F : 0.0F;
-    values[10] = static_cast<float>(parameters.orientation);
-    values[11] = static_cast<float>(parameters.yuvTransfer);
+    ubo.rangeAndBias[0] = parameters.range == QuantizationRange::Limited
+                              ? 16.0F * levelScale * alignment / denominator
+                              : 0.0F;
+    ubo.rangeAndBias[1] = parameters.range == QuantizationRange::Limited
+                              ? 219.0F * levelScale * alignment / denominator
+                              : ((highBitDepth ? 1023.0F : 255.0F) * alignment / denominator);
+    ubo.rangeAndBias[2] = (highBitDepth ? 512.0F : 128.0F) * alignment / denominator;
+    ubo.rangeAndBias[3] = parameters.range == QuantizationRange::Limited
+                              ? 224.0F * levelScale * alignment / denominator
+                              : ((highBitDepth ? 1023.0F : 255.0F) * alignment / denominator);
+
+    ubo.layoutAndTransfer[0] = parameters.format == RawPixelFormat::I420 ? 1.0F : 0.0F;
+    ubo.layoutAndTransfer[1] = parameters.format == RawPixelFormat::NV21 ? 1.0F : 0.0F;
+    ubo.layoutAndTransfer[2] = static_cast<float>(parameters.orientation);
+    ubo.layoutAndTransfer[3] = static_cast<float>(parameters.yuvTransfer);
+
     const DisplayColorSpace displaySpace = currentDisplayColorSpace();
     const auto primaryMatrix =
         yuvPrimariesToDisplayMatrix(parameters.yuvPrimaries, displayPrimaries(displaySpace));
+    std::array<std::array<float, 4>*, 3> cols{
+        &ubo.primaryMatrixCol0, &ubo.primaryMatrixCol1, &ubo.primaryMatrixCol2};
     for (std::size_t column = 0; column < 3; ++column) {
         for (std::size_t row = 0; row < 3; ++row) {
-            values[12 + column * 4 + row] =
-                static_cast<float>(primaryMatrix[row * 3 + column]);
+            (*cols[column])[row] = static_cast<float>(primaryMatrix[row * 3 + column]);
         }
     }
-    values[24] = static_cast<float>(parameters.chromaLocation);
-    values[25] = static_cast<float>(parameters.size.width());
-    values[26] = static_cast<float>(parameters.size.height());
+
+    ubo.chromaAndDisplay[0] = static_cast<float>(parameters.chromaLocation);
+    ubo.chromaAndDisplay[1] = static_cast<float>(parameters.size.width());
+    ubo.chromaAndDisplay[2] = static_cast<float>(parameters.size.height());
     // The shaders switch on this value, so the enum order is part of the uniform contract.
     static_assert(static_cast<int>(DisplayTransfer::Srgb) == 0, "Shader contract");
     static_assert(static_cast<int>(DisplayTransfer::AdobeGamma1998) == 1, "Shader contract");
     static_assert(static_cast<int>(DisplayTransfer::Bt2020) == 2, "Shader contract");
-    values[27] = static_cast<float>(displayTransfer(displaySpace));
+    ubo.chromaAndDisplay[3] = static_cast<float>(displayTransfer(displaySpace));
+    return ubo;
+}
+
+std::array<float, 28> makeYuvRenderUniformData(const RawImageParameters& parameters) {
+    const YuvRenderUniforms ubo = makeYuvRenderUniforms(parameters);
+    std::array<float, 28> values{};
+    static_assert(sizeof(values) == sizeof(ubo), "YUV UBO float array size mismatch");
+    std::memcpy(values.data(), &ubo, sizeof(ubo));
     return values;
 }
 

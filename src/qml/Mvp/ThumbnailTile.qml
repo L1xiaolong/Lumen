@@ -1,9 +1,7 @@
 pragma ComponentBehavior: Bound
-// qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "."
 
 Item {
     id: root
@@ -23,7 +21,7 @@ Item {
     property bool rawParametersRequired: false
     property string fileSizeText
     property date modifiedAt
-    required property QtObject detailsColumns
+    required property var detailsColumns
     property bool alternateRow: false
     property bool activePane: true
     property bool contextMenuVisible: false
@@ -64,7 +62,8 @@ Item {
     readonly property color formatBadgeText: isYuvFormat ? Theme.yuvBadgeText
                                                         : isRawFile ? Theme.rawBadgeText
                                                                     : Theme.encodedBadgeText
-    readonly property bool textTruncated: Boolean(visualLoader.item && visualLoader.item.textTruncated)
+    readonly property var visualItem: visualLoader.item
+    readonly property bool textTruncated: Boolean(visualItem && visualItem.textTruncated)
     readonly property bool draggingActive: tileDragHandler.active
     signal activated
     signal selectionRequested(bool extend, bool toggle)

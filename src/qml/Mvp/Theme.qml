@@ -1,11 +1,12 @@
 pragma Singleton
+pragma ComponentBehavior: Bound
 import QtQuick
 import MvpViewQml
 
 QtObject {
-    property bool darkMode: typeof appSettings !== "undefined" && appSettings.darkTheme
-    property string canvasBackgroundMode: typeof appSettings !== "undefined"
-        ? appSettings.canvasBackground : "dark"
+    property bool darkMode: AppRuntime.appSettings ? AppRuntime.appSettings.darkTheme : false
+    property string canvasBackgroundMode: AppRuntime.appSettings
+        ? AppRuntime.appSettings.canvasBackground : "dark"
 
     // Neutral Zinc-inspired flat surfaces (Linear / Notion / Codex layered aesthetic).
     readonly property color shellSurface: darkMode ? "#101012" : "#F5F5F7"

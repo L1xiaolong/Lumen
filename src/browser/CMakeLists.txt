@@ -14,3 +14,4 @@ target_link_libraries(mvpview_browser_backend
     PUBLIC mvpview_core mvpview_io mvpview_platform Qt6::Gui
 )
 mvpview_enable_warnings(mvpview_browser_backend)
+add_library(lumen_browser ALIAS mvpview_browser_backend)

@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import "."
+import MvpViewQml
 
 // Styled checkbox for dialog option rows. Uses the shared input tokens so it
 // reads as part of the same control family as AppTextField and SettingsButton.

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import "."
+import MvpViewQml
 
 Item {
     id: root
@@ -29,8 +29,9 @@ Item {
         height: 32
         sourceComponent: root.editor
         onLoaded: {
-            if (item && root.label.length > 0 && (!item.Accessible.name || item.Accessible.name.length === 0)) {
-                item.Accessible.name = Qt.binding(function() { return root.label })
+            const editorItem = item as Item
+            if (editorItem && root.label.length > 0 && (!editorItem.Accessible.name || editorItem.Accessible.name.length === 0)) {
+                editorItem.Accessible.name = Qt.binding(function() { return root.label })
             }
         }
     }

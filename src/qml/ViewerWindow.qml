@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import "Mvp"
+import MvpViewQml
 
 ApplicationWindow {
     id: viewer
@@ -11,6 +12,7 @@ ApplicationWindow {
     required property var viewerRawParameters
     required property var viewerClipboard
     readonly property var imageCanvas: canvas.item
+    readonly property var controlsItem: controls.item
     readonly property Item presentationOverlay: Overlay.overlay
     property var pendingContextMenuPosition: null
     property bool pendingOpenFilePicker: false
@@ -25,13 +27,13 @@ ApplicationWindow {
     palette.button: Theme.raisedSurface
     palette.buttonText: Theme.graphiteInk
     palette.highlight: Theme.explorerSelectionBg
-    palette.highlightedText: Theme.explorerSelectionText
+    palette.highlightedText: Theme.graphiteInk
     topPadding: 0
     visible: false
 
     function prepareForImages() {
-        if (controls.item)
-            controls.item.prepareForImages()
+        if (viewer.controlsItem)
+            viewer.controlsItem.prepareForImages()
     }
 
     Loader {
@@ -40,26 +42,26 @@ ApplicationWindow {
         active: viewer.visible && !viewer.viewerController.panoramaEnabled
         sourceComponent: ProductionFullScreenCanvas {
             controller: viewer.viewerController
-            settingsController: appSettings
-            pixelValueEnabled: controls.item ? controls.item.pixelValueVisible : false
+            settingsController: AppRuntime.appSettings
+            pixelValueEnabled: viewer.controlsItem ? viewer.controlsItem.pixelValueVisible : false
             onImageFrameRendered: {
                 viewer.host.reportImageDrawn()
                 controls.active = true
             }
             onCloseRequested: {
-                if (!controls.item)
+                if (!viewer.controlsItem)
                     viewer.host.close()
             }
             onContextMenuRequested: function(position) {
-                if (controls.item)
+                if (viewer.controlsItem)
                     return
                 viewer.pendingContextMenuPosition = position
                 controls.asynchronous = false
                 controls.active = true
-                if (controls.item) {
+                if (viewer.controlsItem) {
                     const pos = viewer.pendingContextMenuPosition
                     viewer.pendingContextMenuPosition = null
-                    controls.item.showContextMenuAt(pos)
+                    viewer.controlsItem.showContextMenuAt(pos)
                 }
             }
         }
@@ -73,17 +75,20 @@ ApplicationWindow {
         asynchronous: true
         Component.onCompleted: setSource("StandaloneViewerControls.qml", { viewerWindow: viewer })
         onLoaded: {
-            item.forceActiveFocus()
+            const loadedControls = viewer.controlsItem
+            if (!loadedControls)
+                return
+            loadedControls.forceActiveFocus()
             if (viewer.viewerController.rawParametersRequired)
-                item.editRawParameters()
+                loadedControls.editRawParameters()
             if (viewer.pendingContextMenuPosition !== null) {
                 const pos = viewer.pendingContextMenuPosition
                 viewer.pendingContextMenuPosition = null
-                item.showContextMenuAt(pos)
+                loadedControls.showContextMenuAt(pos)
             }
             if (viewer.pendingOpenFilePicker) {
                 viewer.pendingOpenFilePicker = false
-                item.openFilePickerRequested()
+                loadedControls.openFilePickerRequested()
             }
         }
     }
@@ -131,9 +136,9 @@ ApplicationWindow {
             viewer.pendingOpenFilePicker = true
             controls.asynchronous = false
             controls.active = true
-            if (controls.item) {
+            if (viewer.controlsItem) {
                 viewer.pendingOpenFilePicker = false
-                controls.item.openFilePickerRequested()
+                viewer.controlsItem.openFilePickerRequested()
             }
         }
     }
@@ -166,7 +171,7 @@ ApplicationWindow {
     }
     readonly property bool rawParametersRequired: viewerController.rawParametersRequired
     onRawParametersRequiredChanged: {
-        if (rawParametersRequired && visible && controls.item)
-            controls.item.editRawParameters()
+        if (rawParametersRequired && visible && viewer.controlsItem)
+            viewer.controlsItem.editRawParameters()
     }
 }

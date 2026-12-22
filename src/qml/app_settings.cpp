@@ -1,10 +1,8 @@
 #include "diagnostics/diagnostics.h"
 #include "qml/app_settings.h"
-#include "platform/platform_shortcuts.h"
+#include "qml/preferences_store.h"
 #include "core/display_color_space.h"
 #include "core/ed25519_verify.h"
-#include "io/encoded_color_management.h"
-#include "io/qt_image_decoder.h"
 #ifdef MVPVIEW_HAS_SPARKLE
 #include "qml/mac_update_driver.h"
 #endif
@@ -167,10 +165,6 @@ constexpr auto kRestoreLastDirectoryKey = "general/restoreLastDirectory";
 constexpr auto kKeepViewerRunningKey = "viewer/keepRunning";
 constexpr auto kConfirmTrashKey = "general/confirmTrash";
 constexpr auto kAutomaticUpdateChecksKey = "updates/automaticChecks";
-constexpr auto kApplyEmbeddedColorProfilesKey = "color/applyEmbeddedProfiles";
-constexpr auto kPreserveHighBitDepthKey = "color/preserveHighBitDepth";
-constexpr auto kDisplayColorSpaceKey = "color/displayColorSpace";
-constexpr auto kHonorExifOrientationKey = "display/honorExifOrientation";
 constexpr auto kCanvasBackgroundKey = "display/canvasBackground";
 constexpr auto kThumbnailPresentationKey = "display/thumbnailPresentation";
 constexpr auto kShowThumbnailFormatBadgesKey = "display/showThumbnailFormatBadges";
@@ -267,67 +261,6 @@ bool isInstalledWindowsCopy() {
             QFileInfo(QCoreApplication::applicationFilePath());
 }
 #endif
-
-struct ShortcutDefinition {
-    const char* id;
-    const char* defaultSequence;
-};
-
-constexpr ShortcutDefinition kShortcutDefinitions[] = {
-    {"openFolder", "Ctrl+O"},      {"find", "Ctrl+F"}, {"settings", "Ctrl+,"},
-#ifdef Q_OS_MACOS
-    {"toggleNavigator", "Ctrl+Alt+S"}, {"compare", "C"}, {"rename", "Return"},
-#else
-    {"toggleNavigator", "Ctrl+B"}, {"compare", "C"},   {"rename", "F2"},
-#endif
-    {"newFolder", "Ctrl+Shift+N"},
-};
-
-// Include platform-specific StandardKey alternatives and chord prefixes: a custom
-// multi-stroke binding must not swallow the first stroke of an existing action.
-bool shortcutsOverlap(const QString& first, const QString& second) {
-    const auto a = QKeySequence::fromString(first, QKeySequence::PortableText);
-    const auto b = QKeySequence::fromString(second, QKeySequence::PortableText);
-    return a.matches(b) != QKeySequence::NoMatch || b.matches(a) != QKeySequence::NoMatch;
-}
-
-bool isReservedShortcut(const QString& sequence, const QString& action) {
-    for (const auto key : {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo, QKeySequence::Redo,
-                           QKeySequence::SelectAll}) {
-        for (const auto& binding : QKeySequence::keyBindings(key)) {
-            if (shortcutsOverlap(sequence, binding.toString(QKeySequence::PortableText)))
-                return true;
-        }
-    }
-    for (const auto* binding : {"F", "1", "B", "F5", "F6", "Ctrl+D", "Ctrl+Shift+Z", "Ctrl+Y", "Esc", "Tab", "Backtab",
-                                "Space", "Left", "Right", "Up", "Down", "Home", "End",
-                                "PgUp", "PgDown"}) {
-        if (shortcutsOverlap(sequence, QLatin1String(binding)))
-            return true;
-    }
-    if (shortcutsOverlap(sequence, QStringLiteral("M")) ||
-        (action != QStringLiteral("compare") && shortcutsOverlap(sequence, QStringLiteral("C"))))
-        return true;
-    static const auto fileBindings = fileShortcutBindings();
-    for (auto it = fileBindings.cbegin(); it != fileBindings.cend(); ++it) {
-        if (it.key() == QStringLiteral("rename")) continue; // Checked as a configurable binding.
-        for (const QString& binding : it.value().toStringList()) {
-            // On macOS the default Open chord opens a selection, or the picker when there is none.
-            if (action == QStringLiteral("openFolder") && sequence == QStringLiteral("Ctrl+O") && binding == sequence)
-                continue;
-            if (shortcutsOverlap(sequence, binding)) return true;
-        }
-    }
-    return false;
-}
-
-const ShortcutDefinition* shortcutDefinition(const QString& action) {
-    for (const auto& definition : kShortcutDefinitions) {
-        if (action == QLatin1String(definition.id))
-            return &definition;
-    }
-    return nullptr;
-}
 } // namespace
 
 QString AppSettings::repositorySlug() {
@@ -369,61 +302,14 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
     automaticUpdateChecks_ =
         settings.value(QLatin1String(kAutomaticUpdateChecksKey), true).toBool();
     ignoredUpdateVersion_ = settings.value(QLatin1String(kIgnoredUpdateVersionKey)).toString();
-    applyEmbeddedColorProfiles_ =
-        settings.value(QLatin1String(kApplyEmbeddedColorProfilesKey), true).toBool();
-    preserveHighBitDepth_ = settings.value(QLatin1String(kPreserveHighBitDepthKey), true).toBool();
-    displayColorSpace_ = normalizedDisplayColorSpace(
-        settings.value(QLatin1String(kDisplayColorSpaceKey), QStringLiteral("auto")).toString());
-    honorExifOrientation_ = settings.value(QLatin1String(kHonorExifOrientationKey), true).toBool();
+    colorService_.loadFromSettings(settings);
     canvasBackground_ = normalizedCanvasBackground(
         settings.value(QLatin1String(kCanvasBackgroundKey), QStringLiteral("neutral")).toString());
     thumbnailPresentation_ = settings.value(QLatin1String(kThumbnailPresentationKey)).toString() == QStringLiteral("fill")
                                  ? QStringLiteral("fill") : QStringLiteral("fit");
     showThumbnailFormatBadges_ = settings.value(QLatin1String(kShowThumbnailFormatBadgesKey), true).toBool();
     smoothDisplay_ = settings.value(QLatin1String(kSmoothDisplayKey), true).toBool();
-    EncodedColorManagement::setEnabled(applyEmbeddedColorProfiles_);
-    applyDisplayColorSpace();
-    QtImageDecoder::setPreserveHighBitDepth(preserveHighBitDepth_);
-    QtImageDecoder::setAutoOrientationEnabled(honorExifOrientation_);
-    for (const auto& definition : kShortcutDefinitions) {
-        const QString action = QLatin1String(definition.id);
-        const QString stored = settings
-                                   .value(QStringLiteral("shortcuts/") + action,
-                                          QLatin1String(definition.defaultSequence))
-                                   .toString();
-        const QString normalized = normalizedShortcut(stored);
-        shortcuts_.insert(action, (normalized.isEmpty() || isReservedShortcut(normalized, action))
-                                      ? QLatin1String(definition.defaultSequence) : normalized);
-    }
-
-    // Repair older saved assignments too. Reset conflicting custom bindings until
-    // the entire map is valid, including collisions with a restored default.
-    bool repaired = true;
-    while (repaired) {
-        repaired = false;
-        for (const auto& first : kShortcutDefinitions) {
-            for (const auto& second : kShortcutDefinitions) {
-                if (QString::fromLatin1(first.id) >= QString::fromLatin1(second.id) ||
-                    !shortcutsOverlap(shortcuts_.value(QLatin1String(first.id)),
-                                      shortcuts_.value(QLatin1String(second.id))))
-                    continue;
-                for (const auto* definition : {&first, &second}) {
-                    const QString action = QLatin1String(definition->id);
-                    const QString fallback = QLatin1String(definition->defaultSequence);
-                    if (shortcuts_.value(action) != fallback) {
-                        shortcuts_.insert(action, fallback);
-                        repaired = true;
-                    }
-                }
-            }
-        }
-    }
-    for (const auto& definition : kShortcutDefinitions) {
-        const QString action = QLatin1String(definition.id);
-        const QString key = QStringLiteral("shortcuts/") + action;
-        if (settings.contains(key) && settings.value(key).toString() != shortcuts_.value(action))
-            settings.setValue(key, shortcuts_.value(action));
-    }
+    shortcutManager_.loadFromSettings(settings);
 
     applyLanguage();
     const QString pendingVersion = settings.value(QLatin1String(kPendingUpdateVersionKey)).toString();
@@ -483,56 +369,20 @@ bool AppSettings::keepViewerRunning() const { return keepViewerRunning_; }
 bool AppSettings::confirmTrash() const { return confirmTrash_; }
 
 bool AppSettings::automaticUpdateChecks() const { return automaticUpdateChecks_; }
-bool AppSettings::applyEmbeddedColorProfiles() const { return applyEmbeddedColorProfiles_; }
-bool AppSettings::preserveHighBitDepth() const { return preserveHighBitDepth_; }
-QString AppSettings::displayColorSpace() const { return displayColorSpace_; }
-
-QString AppSettings::resolvedDisplayColorSpace() const {
-    return displayColorSpaceName(currentDisplayColorSpace());
-}
-
-// "auto" follows the window surface, which is what the compositor will assume for the canvas
-// buffer. Everything else pins one of the spaces the viewer can encode.
-void AppSettings::applyDisplayColorSpace() {
-    const DisplayColorSpace resolved =
-        displayColorSpace_ == QStringLiteral("auto")
-            ? displayColorSpaceForSurface(surfaceColorSpace_, DisplayColorSpace::Srgb)
-            : displayColorSpaceFromKey(displayColorSpace_);
-    if (resolved == appliedDisplayColorSpace_ && appliedOnce_) {
-        return;
-    }
-    appliedDisplayColorSpace_ = resolved;
-    appliedOnce_ = true;
-    setCurrentDisplayColorSpace(resolved);
-    // "auto" before the platform window reports a surface would only ever log the placeholder
-    // fallback, so the event waits for the real report.
-    if (displayColorSpace_ != QStringLiteral("auto") || surfaceColorSpace_.isValid()) {
-        diagnostics::event(diagnostics::Level::Info, diagnostics::settings(),
-                           QStringLiteral("settings.display_color_space"),
-                           {{"preference", displayColorSpace_},
-                            {"resolved", displayColorSpaceKey(resolved)},
-                            {"surface", surfaceColorSpace_.isValid()
-                                            ? surfaceColorSpace_.description()
-                                            : QStringLiteral("unknown")}},
-                           true);
-    }
-    emit colorDisplayChanged();
-}
+bool AppSettings::applyEmbeddedColorProfiles() const { return colorService_.applyEmbeddedColorProfiles(); }
+bool AppSettings::preserveHighBitDepth() const { return colorService_.preserveHighBitDepth(); }
+QString AppSettings::displayColorSpace() const { return colorService_.displayColorSpace(); }
+QString AppSettings::resolvedDisplayColorSpace() const { return colorService_.resolvedDisplayColorSpace(); }
 
 void AppSettings::setSurfaceColorSpace(const QColorSpace& surface) {
-    if (surface == surfaceColorSpace_)
-        return;
-    surfaceColorSpace_ = surface;
-    if (displayColorSpace_ == QStringLiteral("auto")) {
-        applyDisplayColorSpace();
-    }
+    if (colorService_.setSurfaceColorSpace(surface)) emit colorDisplayChanged();
 }
-bool AppSettings::honorExifOrientation() const { return honorExifOrientation_; }
+bool AppSettings::honorExifOrientation() const { return colorService_.honorExifOrientation(); }
 QString AppSettings::canvasBackground() const { return canvasBackground_; }
 QString AppSettings::thumbnailPresentation() const { return thumbnailPresentation_; }
 bool AppSettings::showThumbnailFormatBadges() const { return showThumbnailFormatBadges_; }
 bool AppSettings::smoothDisplay() const { return smoothDisplay_; }
-bool AppSettings::colorManagementAvailable() const { return EncodedColorManagement::isAvailable(); }
+bool AppSettings::colorManagementAvailable() const { return colorService_.colorManagementAvailable(); }
 
 QString AppSettings::updateState() const { return updateState_; }
 
@@ -544,26 +394,9 @@ int AppSettings::updateDownloadProgress() const { return updateDownloadProgress_
 
 QString AppSettings::updateError() const { return updateError_; }
 
+QVariantList AppSettings::shortcutEntries() const { return shortcutManager_.entries(); }
 
-QVariantList AppSettings::shortcutEntries() const {
-    QVariantList entries;
-    for (const auto& definition : kShortcutDefinitions) {
-        const QString action = QLatin1String(definition.id);
-        const QString sequence = shortcutFor(action);
-        const QString defaultSequence = QLatin1String(definition.defaultSequence);
-        entries.push_back(QVariantMap{
-            {QStringLiteral("id"), action},
-            {QStringLiteral("sequence"), sequence},
-            {QStringLiteral("nativeSequence"),
-             QKeySequence::fromString(sequence, QKeySequence::PortableText)
-                 .toString(QKeySequence::NativeText)},
-            {QStringLiteral("isDefault"), sequence == defaultSequence},
-        });
-    }
-    return entries;
-}
-
-int AppSettings::shortcutsRevision() const { return shortcutsRevision_; }
+int AppSettings::shortcutsRevision() const { return shortcutManager_.revision(); }
 
 QString AppSettings::applicationVersion() const { return QCoreApplication::applicationVersion(); }
 
@@ -620,39 +453,19 @@ void AppSettings::setAutomaticUpdateChecks(bool enabled) {
 }
 
 void AppSettings::setApplyEmbeddedColorProfiles(bool enabled) {
-    if (applyEmbeddedColorProfiles_ == enabled)
-        return;
-    applyEmbeddedColorProfiles_ = enabled;
-    EncodedColorManagement::setEnabled(enabled);
-    QSettings().setValue(QLatin1String(kApplyEmbeddedColorProfilesKey), enabled);
-    emit colorDisplayChanged();
+    if (colorService_.setApplyEmbeddedColorProfiles(enabled)) emit colorDisplayChanged();
 }
 
 void AppSettings::setPreserveHighBitDepth(bool enabled) {
-    if (preserveHighBitDepth_ == enabled)
-        return;
-    preserveHighBitDepth_ = enabled;
-    QtImageDecoder::setPreserveHighBitDepth(enabled);
-    QSettings().setValue(QLatin1String(kPreserveHighBitDepthKey), enabled);
-    emit colorDisplayChanged();
+    if (colorService_.setPreserveHighBitDepth(enabled)) emit colorDisplayChanged();
 }
 
 void AppSettings::setDisplayColorSpace(const QString& space) {
-    const QString normalized = normalizedDisplayColorSpace(space);
-    if (displayColorSpace_ == normalized)
-        return;
-    displayColorSpace_ = normalized;
-    QSettings().setValue(QLatin1String(kDisplayColorSpaceKey), normalized);
-    applyDisplayColorSpace();
+    if (colorService_.setDisplayColorSpace(space)) emit colorDisplayChanged();
 }
 
 void AppSettings::setHonorExifOrientation(bool enabled) {
-    if (honorExifOrientation_ == enabled)
-        return;
-    honorExifOrientation_ = enabled;
-    QtImageDecoder::setAutoOrientationEnabled(enabled);
-    QSettings().setValue(QLatin1String(kHonorExifOrientationKey), enabled);
-    emit colorDisplayChanged();
+    if (colorService_.setHonorExifOrientation(enabled)) emit colorDisplayChanged();
 }
 
 void AppSettings::setCanvasBackground(const QString& background) {
@@ -689,96 +502,38 @@ void AppSettings::setSmoothDisplay(bool enabled) {
 }
 
 QString AppSettings::shortcutFor(const QString& action) const {
-    if (const auto it = shortcuts_.constFind(action); it != shortcuts_.cend())
-        return it.value();
-    if (const auto* definition = shortcutDefinition(action))
-        return QLatin1String(definition->defaultSequence);
-    return {};
+    return shortcutManager_.shortcutFor(action);
 }
 
 QString AppSettings::nativeShortcutText(const QString& sequence) const {
-    return QKeySequence::fromString(sequence, QKeySequence::PortableText)
-        .toString(QKeySequence::NativeText);
+    return ShortcutManager::nativeText(sequence);
 }
 
 QString AppSettings::standardShortcutText(int standardKey) const {
-    QStringList labels;
-    for (const auto& binding : QKeySequence::keyBindings(static_cast<QKeySequence::StandardKey>(standardKey))) {
-        const QString label = binding.toString(QKeySequence::NativeText);
-        if (!label.isEmpty() && !labels.contains(label))
-            labels.push_back(label);
-    }
-    return labels.join(QStringLiteral(" / "));
+    return ShortcutManager::standardText(standardKey);
 }
 
 QVariantMap AppSettings::shortcutSequenceForKey(int key, int modifiers) const {
-    if (key <= 0 || key == Qt::Key_unknown || key == Qt::Key_Escape ||
-        key == Qt::Key_Shift || key == Qt::Key_Control || key == Qt::Key_Meta ||
-        key == Qt::Key_Alt || key == Qt::Key_AltGr)
-        return {};
-    const auto keyboardModifiers = Qt::KeyboardModifiers(modifiers) &
-        (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier | Qt::KeypadModifier);
-    const QKeySequence sequence(QKeyCombination(keyboardModifiers, static_cast<Qt::Key>(key)));
-    return {{QStringLiteral("sequence"), sequence.toString(QKeySequence::PortableText)},
-            {QStringLiteral("nativeSequence"), sequence.toString(QKeySequence::NativeText)}};
+    return ShortcutManager::sequenceForKey(key, modifiers);
 }
 
 QString AppSettings::validateShortcut(const QString& action, const QString& sequence) const {
-    if (!shortcutDefinition(action))
-        return QStringLiteral("unknown");
-    const QString normalized = normalizedShortcut(sequence);
-    if (normalized.isEmpty())
-        return QStringLiteral("invalid");
-    if (isReservedShortcut(normalized, action))
-        return QStringLiteral("reserved");
-    for (auto it = shortcuts_.cbegin(); it != shortcuts_.cend(); ++it) {
-        if (it.key() != action && shortcutsOverlap(it.value(), normalized))
-            return it.key();
-    }
-    return {};
+    return shortcutManager_.validate(action, sequence);
 }
 
 QString AppSettings::setShortcut(const QString& action, const QString& sequence) {
-    const QString validation = validateShortcut(action, sequence);
-    if (!validation.isEmpty())
-        return validation;
-    const QString normalized = normalizedShortcut(sequence);
-    if (shortcutFor(action) == normalized)
-        return {};
-    shortcuts_.insert(action, normalized);
-    QSettings().setValue(QStringLiteral("shortcuts/") + action, normalized);
-    ++shortcutsRevision_;
-    emit shortcutsChanged();
-    return {};
+    bool changed = false;
+    const QString error = shortcutManager_.setShortcut(action, sequence, &changed);
+    if (changed) emit shortcutsChanged();
+    return error;
 }
 
 void AppSettings::resetShortcut(const QString& action) {
-    const auto* definition = shortcutDefinition(action);
-    if (!definition)
-        return;
-    const QString defaultSequence = QLatin1String(definition->defaultSequence);
-    if (shortcuts_.value(action) == defaultSequence)
-        return;
-    shortcuts_.insert(action, defaultSequence);
-    QSettings().remove(QStringLiteral("shortcuts/") + action);
-    ++shortcutsRevision_;
-    emit shortcutsChanged();
+    if (shortcutManager_.resetShortcut(action)) emit shortcutsChanged();
 }
 
 void AppSettings::resetShortcuts() {
-    bool changed = false;
-    QSettings settings;
-    for (const auto& definition : kShortcutDefinitions) {
-        const QString action = QLatin1String(definition.id);
-        const QString defaultSequence = QLatin1String(definition.defaultSequence);
-        changed = changed || shortcuts_.value(action) != defaultSequence;
-        shortcuts_.insert(action, defaultSequence);
-        settings.remove(QStringLiteral("shortcuts/") + action);
-    }
-    if (changed) {
-        ++shortcutsRevision_;
-        emit shortcutsChanged();
-    }
+    if (shortcutManager_.resetAll()) emit shortcutsChanged();
 }
 
 void AppSettings::startAutomaticUpdateCheck() {
@@ -1431,14 +1186,6 @@ void AppSettings::setUpdateState(const QString& state, const QString& latestVers
     emit updateStateChanged();
 }
 
-QString AppSettings::normalizedShortcut(const QString& sequence) {
-    const QKeySequence parsed =
-        QKeySequence::fromString(sequence.trimmed(), QKeySequence::PortableText);
-    if (parsed.isEmpty())
-        return {};
-    return parsed.toString(QKeySequence::PortableText);
-}
-
 QString AppSettings::normalizedLanguage(const QString& language) {
     return language == QStringLiteral("zh_CN") || language == QStringLiteral("en")
                ? language
@@ -1456,20 +1203,6 @@ QString AppSettings::normalizedCanvasBackground(const QString& background) {
                    background == QStringLiteral("white")
                ? background
                : QStringLiteral("neutral");
-}
-
-// "auto" plus the four encodings the pipeline can target; anything else falls back to "auto".
-QString AppSettings::normalizedDisplayColorSpace(const QString& space) {
-    const QString normalized = space.trimmed().toLower();
-    if (normalized == QStringLiteral("auto")) {
-        return normalized;
-    }
-    for (const DisplayColorSpace candidate : availableDisplayColorSpaces()) {
-        if (displayColorSpaceKey(candidate) == normalized) {
-            return normalized;
-        }
-    }
-    return QStringLiteral("auto");
 }
 
 } // namespace mvpview

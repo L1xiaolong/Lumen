@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import "."
+import MvpViewQml
 
 // Single sort-mode menu shared by the toolbar control and the workspace context
 // menu, so both always offer the same wording and mode order.

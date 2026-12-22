@@ -1,3 +1,4 @@
+#include "core/image_orientation.h"
 #include "io/sequence_image_codec.h"
 #include "io/qt_image_decoder.h"
 
@@ -46,16 +47,7 @@ bool prepare(const DecodeRequest& request, QSize size, qsizetype bytesPerPixel) 
 }
 
 QImage orientImage(QImage image, uint16_t orientation) {
-    switch (orientation) {
-    case 2: return image.flipped(Qt::Horizontal);
-    case 3: return image.flipped(Qt::Horizontal | Qt::Vertical);
-    case 4: return image.flipped(Qt::Vertical);
-    case 5: return image.flipped(Qt::Vertical).transformed(QTransform().rotate(90));
-    case 6: return image.transformed(QTransform().rotate(90));
-    case 7: return image.flipped(Qt::Horizontal).transformed(QTransform().rotate(90));
-    case 8: return image.transformed(QTransform().rotate(270));
-    default: return image;
-    }
+    return applyExifOrientation(std::move(image), static_cast<int>(orientation));
 }
 
 #ifdef LUMEN_MULTIFRAME_WEBP

@@ -1,5 +1,6 @@
 #include "io/camera_raw_decoder.h"
 #include "core/bayer_image_renderer.h"
+#include "core/format_registry.h"
 #include "io/encoded_color_management.h"
 #include "io/qt_image_decoder.h"
 
@@ -17,23 +18,14 @@
 #include <memory>
 #include <mutex>
 
-#if MVPVIEW_HAS_LIBRAW
 #include <libraw.h>
-#endif
 
 namespace mvpview {
 namespace {
 
-QStringList cameraRawSuffixes() {
-    return {QStringLiteral("dng"), QStringLiteral("cr2"), QStringLiteral("cr3"),
-            QStringLiteral("crw"), QStringLiteral("nef"), QStringLiteral("nrw"),
-            QStringLiteral("arw"), QStringLiteral("sr2"), QStringLiteral("srf"),
-            QStringLiteral("raf"), QStringLiteral("rw2"), QStringLiteral("orf"),
-            QStringLiteral("pef"), QStringLiteral("srw"), QStringLiteral("x3f"),
-            QStringLiteral("rwl")};
+const QStringList& cameraRawSuffixes() {
+    return FormatRegistry::cameraRawSuffixes();
 }
-
-#if MVPVIEW_HAS_LIBRAW
 
 struct ProcessedImageDeleter {
     void operator()(libraw_processed_image_t* image) const {
@@ -759,31 +751,21 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     return result;
 }
 
-#endif
-
 } // namespace
 
 bool CameraRawDecoder::isAvailable() {
-#if MVPVIEW_HAS_LIBRAW
     return true;
-#else
-    return false;
-#endif
 }
 
 QStringList CameraRawDecoder::supportedSuffixes() {
-    return isAvailable() ? cameraRawSuffixes() : QStringList{};
+    return cameraRawSuffixes();
 }
 
 QString CameraRawDecoder::cacheIdentity() const {
-#if MVPVIEW_HAS_LIBRAW
     return QStringLiteral("camera-raw-v11|libraw-%1|display-%2|orientation-%3|embedded-%4")
         .arg(QString::fromLatin1(libraw_version()),
              displayColorSpaceKey(currentDisplayColorSpace()))
         .arg(QtImageDecoder::autoOrientationEnabled()).arg(EncodedColorManagement::isEnabled());
-#else
-    return QStringLiteral("camera-raw-disabled");
-#endif
 }
 
 DecodeExecutionMode CameraRawDecoder::executionMode(const QString& path) const {
@@ -791,7 +773,7 @@ DecodeExecutionMode CameraRawDecoder::executionMode(const QString& path) const {
 }
 
 bool CameraRawDecoder::canDecode(const QString& path) const {
-    return isAvailable() && cameraRawSuffixes().contains(QFileInfo(path).suffix().toLower());
+    return cameraRawSuffixes().contains(QFileInfo(path).suffix().toLower());
 }
 
 DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
@@ -799,7 +781,6 @@ DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
         return {{},
                 QStringLiteral("Camera RAW support is unavailable or the format is unsupported")};
     }
-#if MVPVIEW_HAS_LIBRAW
     // Separate lightweight embedded thumbnail extraction from heavy full-sensor RAW development
     // so thumbnail browsing never stalls behind a slow full demosaic.
     static std::mutex thumbnailMutex;
@@ -817,9 +798,6 @@ DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
     } catch (...) {
         return {{}, QStringLiteral("Unknown LibRaw exception")};
     }
-#else
-    return {{}, QStringLiteral("This build does not include LibRaw")};
-#endif
 }
 
 } // namespace mvpview

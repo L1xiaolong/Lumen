@@ -1,8 +1,13 @@
 set_source_files_properties(Mvp/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_policy(SET QTP0004 NEW)
 
-qt_add_executable(LumenQml
-    main.cpp
+# Reusable application library containing all QML pages, UI components, controllers,
+# translations, and icons. Shared by the clean production executable (LumenQml) and
+# the optional dedicated UI test harness (LumenUiTestRunner) with zero test code
+# compiled into production binaries.
+qt_add_library(lumen_app STATIC
+    app_entry.h
+    app_entry.cpp
     launch_intent.cpp
     launch_intent.h
     standalone_viewer.cpp
@@ -13,9 +18,23 @@ qt_add_executable(LumenQml
     window_chrome_controller.cpp
     workspace_services.h
     workspace_services.cpp
+    app_context.h
+    app_context.cpp
+    cli_parser.h
+    cli_parser.cpp
+    preferences_store.h
+    preferences_store.cpp
+    shortcut_manager.h
+    shortcut_manager.cpp
+    color_management_service.h
+    color_management_service.cpp
     app_settings.h
     app_settings.cpp
     file_catalog_bus.h
+    file_operations_service.h
+    file_operations_service.cpp
+    directory_session_service.h
+    directory_session_service.cpp
     browse_controller.h
     browse_controller.cpp
     browse_workspace_controller.h
@@ -25,14 +44,6 @@ qt_add_executable(LumenQml
     thumbnail_image_provider.cpp
     icon_image_provider.h
     icon_image_provider.cpp
-    qml_image_canvas.h
-    qml_image_canvas.cpp
-    png_viewport_item.h
-    png_viewport_item.cpp
-    raster_viewport.h
-    raster_viewport.cpp
-    panorama_canvas.h
-    panorama_canvas.cpp
     compare_controller.h
     compare_controller.cpp
     image_properties_controller.h
@@ -45,31 +56,26 @@ qt_add_executable(LumenQml
     raw_parameters_controller.cpp
 )
 if(WIN32)
-    target_sources(LumenQml PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h
+    target_sources(lumen_app PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h
         windows_startup_preview.cpp windows_startup_preview.h)
-    target_link_libraries(LumenQml PRIVATE comctl32 advapi32 user32 shell32 gdi32 dwmapi wintrust crypt32)
-    # Keep the MinGW COFF symbol table out of the file launched by Explorer.
-    # Preserve the matching symbols next to the development binary for GDB.
-    string(TOLOWER "${CMAKE_BUILD_TYPE}" lumen_build_type)
-    if(MINGW AND lumen_build_type STREQUAL "release" AND CMAKE_OBJCOPY AND CMAKE_STRIP)
-        add_custom_command(TARGET LumenQml POST_BUILD
-            COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:LumenQml>" "$<TARGET_FILE:LumenQml>.debug"
-            COMMAND "${CMAKE_STRIP}" -s "$<TARGET_FILE:LumenQml>"
-            COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:LumenQml>.debug" "$<TARGET_FILE:LumenQml>"
-            VERBATIM)
-    endif()
+    target_link_libraries(lumen_app PUBLIC comctl32 advapi32 user32 shell32 gdi32 dwmapi wintrust crypt32)
 elseif(UNIX AND NOT APPLE)
-    target_sources(LumenQml PRIVATE linux_launch_bridge.cpp linux_launch_bridge.h)
+    target_sources(lumen_app PRIVATE linux_launch_bridge.cpp linux_launch_bridge.h)
 endif()
 
-qt_add_qml_module(LumenQml
+qt_add_qml_module(lumen_app
     URI MvpViewQml
     VERSION 1.0
+    RESOURCE_PREFIX "/"
+    OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/MvpViewQml"
     SOURCES
+        app_runtime.h
+        app_runtime.cpp
         file_shortcuts.h
         native_file_dialog_qml.h
         native_file_dialog_qml.cpp
         platform_info.h
+        render_qml_types.h
         window_trash_shortcut.h
     QML_FILES
         Main.qml
@@ -104,7 +110,11 @@ qt_add_qml_module(LumenQml
         Mvp/ItemContextMenu.qml
         Mvp/SortMenu.qml
         Mvp/BrowserPane.qml
+        Mvp/DropHighlightOverlay.qml
+        Mvp/GalleryStage.qml
         Mvp/PaneHeader.qml
+        Mvp/PaneSplitLayout.qml
+        Mvp/SplitDividerHandle.qml
         Mvp/CompareStagingDock.qml
         Mvp/CompareLumaHistogram.qml
         Mvp/BatchRenameDialog.qml
@@ -133,7 +143,7 @@ qt_add_qml_module(LumenQml
         Mvp/ProductionCompareCanvas.qml
         Mvp/ProductionFullScreenCanvas.qml
         Mvp/ProductionPanoramaCanvas.qml
-        Mvp/TopToolbar.ui.qml
+        Mvp/TopToolbar.qml
         Mvp/WorkspaceViewControls.qml
         Mvp/WindowCaptionButtons.qml
         Mvp/ApplicationNotices.qml
@@ -149,10 +159,16 @@ qt_add_qml_module(LumenQml
         Pages/FullScreenPage.qml
 )
 
-qt_add_translations(LumenQml
+# Preserve LumenQml_qmllint target name for developer workflows and CI.
+if(TARGET lumen_app_qmllint)
+    add_custom_target(LumenQml_qmllint DEPENDS lumen_app_qmllint)
+endif()
+
+qt_add_translations(lumen_app
     IMMEDIATE_CALL
     SOURCE_TARGETS
-        LumenQml
+        lumen_app
+        mvpview_render_backend
         mvpview_diagnostics
         mvpview_io
         lumen_codec_libraw
@@ -226,7 +242,7 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/sun.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/moon.svg
 )
-qt_add_resources(LumenQml "mvpview_qml_icons"
+qt_add_resources(lumen_app "mvpview_qml_icons"
     PREFIX "/icons/ui"
     BASE "${PROJECT_SOURCE_DIR}/assets/icons/ui"
     FILES ${_mvpview_qml_icons}
@@ -236,28 +252,23 @@ set(_mvpview_brand_assets
     ${PROJECT_SOURCE_DIR}/assets/brand/app_icon.png
     ${PROJECT_SOURCE_DIR}/assets/brand/logo.svg
 )
-qt_add_resources(LumenQml "mvpview_brand_assets"
+qt_add_resources(lumen_app "mvpview_brand_assets"
     PREFIX "/brand"
     BASE "${PROJECT_SOURCE_DIR}/assets/brand"
     FILES ${_mvpview_brand_assets}
 )
 
-target_include_directories(LumenQml PRIVATE ${PROJECT_SOURCE_DIR}/src)
-target_compile_definitions(LumenQml PRIVATE
+target_include_directories(lumen_app PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_definitions(lumen_app PUBLIC
     MVPVIEW_PROJECT_VERSION="${PROJECT_VERSION}"
     MVPVIEW_GITHUB_REPOSITORY="${MVPVIEW_GITHUB_REPOSITORY}"
     MVPVIEW_UPDATE_MIRROR_HOST="${MVPVIEW_UPDATE_MIRROR_HOST}"
     MVPVIEW_UPDATE_PUBLIC_KEY="${MVPVIEW_UPDATE_PUBLIC_KEY}"
 )
-target_link_libraries(LumenQml PRIVATE
+target_link_libraries(lumen_app PUBLIC
     mvpview_browser_backend
-    mvpview_render_backend
+    lumen_render
     mvpview_io
-    # QmlImageCanvas implements the QQuickRhiItem renderer directly and uses
-    # QRhi resource types.  Do not rely on another Qt target to leak the
-    # versioned private QtGui include directory: framework builds on macOS may
-    # do that incidentally, while MSYS2/MinGW correctly keeps it private.
-    Qt6::GuiPrivate
     Qt6::Network
     Qt6::Quick
     Qt6::QuickControls2
@@ -265,40 +276,24 @@ target_link_libraries(LumenQml PRIVATE
     Qt6::QuickTemplates2
     Qt6::Svg
 )
+mvpview_enable_warnings(lumen_app)
+
+# Clean production executable — links lumen_app only, zero test code or test deps.
+qt_add_executable(LumenQml main.cpp)
+target_link_libraries(LumenQml PRIVATE lumen_app lumen_appplugin)
 mvpview_enable_warnings(LumenQml)
 
-if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
-    find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
-    target_sources(LumenQml PRIVATE fullscreen_menu_test.cpp fullscreen_menu_test.h
-        workspace_file_test.cpp workspace_file_test.h
-        standalone_viewer_test.cpp standalone_viewer_test.h)
-    target_link_libraries(LumenQml PRIVATE Qt6::Test OpenEXR::OpenEXR)
-    if(APPLE)
-        target_link_libraries(LumenQml PRIVATE "-framework CoreGraphics")
-    elseif(WIN32)
-        target_link_libraries(LumenQml PRIVATE user32)
+if(WIN32)
+    # Keep the MinGW COFF symbol table out of the file launched by Explorer.
+    # Preserve the matching symbols next to the development binary for GDB.
+    string(TOLOWER "${CMAKE_BUILD_TYPE}" lumen_build_type)
+    if(MINGW AND lumen_build_type STREQUAL "release" AND CMAKE_OBJCOPY AND CMAKE_STRIP)
+        add_custom_command(TARGET LumenQml POST_BUILD
+            COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug "$<TARGET_FILE:LumenQml>" "$<TARGET_FILE:LumenQml>.debug"
+            COMMAND "${CMAKE_STRIP}" -s "$<TARGET_FILE:LumenQml>"
+            COMMAND "${CMAKE_OBJCOPY}" "--add-gnu-debuglink=$<TARGET_FILE:LumenQml>.debug" "$<TARGET_FILE:LumenQml>"
+            VERBATIM)
     endif()
-    target_compile_definitions(LumenQml PRIVATE MVPVIEW_ENABLE_UI_TESTS)
-    add_test(NAME workspace_files COMMAND LumenQml)
-    set_tests_properties(workspace_files PROPERTIES
-        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-workspace;QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 30)
-    add_test(NAME workspace_file_drag COMMAND LumenQml)
-    set_tests_properties(workspace_file_drag PROPERTIES
-        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-file-drag;LUMEN_WORKSPACE_TEST_MODE=file_drag;QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 15)
-    foreach(mode IN ITEMS windowed maximized screen-switch)
-        add_test(NAME fullscreen_menu_${mode} COMMAND LumenQml)
-        set_tests_properties(fullscreen_menu_${mode} PROPERTIES
-            ENVIRONMENT "LUMEN_FULLSCREEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-fullscreen-${mode};LUMEN_FULLSCREEN_TEST_MODE=${mode}"
-            RUN_SERIAL TRUE TIMEOUT 60)
-    endforeach()
-    foreach(mode IN ITEMS cli file-open hot-open standby)
-        add_test(NAME standalone_viewer_${mode} COMMAND LumenQml)
-        set_tests_properties(standalone_viewer_${mode} PROPERTIES
-            ENVIRONMENT "LUMEN_VIEWER_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-viewer-${mode};LUMEN_VIEWER_TEST_MODE=${mode}"
-            RUN_SERIAL TRUE TIMEOUT 30)
-    endforeach()
 endif()
 
 # The QML executable is the sole production application artifact.
@@ -328,11 +323,11 @@ if(APPLE)
     set(MVPVIEW_SPARKLE_FRAMEWORK "" CACHE PATH "Path to Sparkle.framework for in-app macOS updates")
     if(MVPVIEW_SPARKLE_FRAMEWORK)
         enable_language(OBJCXX)
-        set_target_properties(LumenQml PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
-        target_sources(LumenQml PRIVATE mac_update_driver.mm mac_update_driver.h)
+        set_target_properties(lumen_app PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
+        target_sources(lumen_app PRIVATE mac_update_driver.mm mac_update_driver.h)
         set_source_files_properties(mac_update_driver.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-        target_compile_definitions(LumenQml PRIVATE MVPVIEW_HAS_SPARKLE)
-        target_link_libraries(LumenQml PRIVATE "${MVPVIEW_SPARKLE_FRAMEWORK}" "-framework Foundation")
+        target_compile_definitions(lumen_app PRIVATE MVPVIEW_HAS_SPARKLE)
+        target_link_libraries(lumen_app PUBLIC "${MVPVIEW_SPARKLE_FRAMEWORK}" "-framework Foundation")
         set_property(TARGET LumenQml APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
         add_custom_command(TARGET LumenQml POST_BUILD
             COMMAND /usr/bin/ditto "${MVPVIEW_SPARKLE_FRAMEWORK}"
@@ -394,13 +389,6 @@ if(WIN32 AND EXISTS "${_mvpview_qml_windows_icon}")
     )
 endif()
 
-unset(_mvpview_qml_icons)
-unset(_mvpview_brand_assets)
-unset(_mvpview_qml_macos_icon)
-unset(_mvpview_qml_windows_icon)
-unset(_mvpview_qml_windows_icon_rc)
-unset(_mvpview_qml_windows_icon_rc_content)
-
 if(WIN32)
     add_dependencies(LumenQml mvpview_crash_handler)
     if(MSVC)
@@ -456,3 +444,94 @@ if(APPLE AND MVPVIEW_HAS_CRASHPAD)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MVPVIEW_CRASHPAD_HANDLER}"
             "$<TARGET_FILE_DIR:LumenQml>/../Helpers/crashpad_handler")
 endif()
+
+# Dedicated UI test runner executable — links lumen_app + Qt6::Test so production
+# LumenQml never compiles or links test code.
+if(BUILD_TESTING AND MVPVIEW_ENABLE_UI_TESTS)
+    find_package(Qt6 6.9 REQUIRED COMPONENTS Test)
+    qt_add_executable(LumenUiTestRunner
+        ui_test_main.cpp
+        fullscreen_menu_test.cpp
+        fullscreen_menu_test.h
+        workspace_file_test.cpp
+        workspace_file_test.h
+        standalone_viewer_test.cpp
+        standalone_viewer_test.h
+    )
+    target_link_libraries(LumenUiTestRunner PRIVATE
+        lumen_app
+        lumen_appplugin
+        Qt6::Test
+        OpenEXR::OpenEXR
+    )
+    if(APPLE)
+        target_link_libraries(LumenUiTestRunner PRIVATE "-framework CoreGraphics")
+        set_target_properties(LumenUiTestRunner PROPERTIES
+            MACOSX_BUNDLE ON
+            MACOSX_BUNDLE_BUNDLE_NAME "LumenUiTestRunner"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "com.mvpview.viewer.uitest"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/packaging/macos/Info.plist.in"
+        )
+        add_custom_command(TARGET LumenUiTestRunner POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LumenUiTestRunner>/PlugIns/codecs"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:lumen_codec_libraw>
+                $<TARGET_FILE:lumen_codec_jxl_exr>
+                $<TARGET_FILE:lumen_metadata_exiv2>
+                $<TARGET_FILE:lumen_color_lcms2>
+                "$<TARGET_BUNDLE_CONTENT_DIR:LumenUiTestRunner>/PlugIns/codecs"
+        )
+    elseif(WIN32)
+        target_link_libraries(LumenUiTestRunner PRIVATE user32)
+        add_custom_command(TARGET LumenUiTestRunner POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LumenUiTestRunner>/codecs"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:lumen_codec_libraw>
+                $<TARGET_FILE:lumen_codec_jxl_exr>
+                $<TARGET_FILE:lumen_metadata_exiv2>
+                $<TARGET_FILE:lumen_color_lcms2>
+                "$<TARGET_FILE_DIR:LumenUiTestRunner>/codecs"
+        )
+    else()
+        add_custom_command(TARGET LumenUiTestRunner POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LumenUiTestRunner>/codecs"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:lumen_codec_libraw>
+                $<TARGET_FILE:lumen_codec_jxl_exr>
+                $<TARGET_FILE:lumen_metadata_exiv2>
+                $<TARGET_FILE:lumen_color_lcms2>
+                "$<TARGET_FILE_DIR:LumenUiTestRunner>/codecs"
+        )
+    endif()
+    mvpview_enable_warnings(LumenUiTestRunner)
+
+    add_test(NAME workspace_files COMMAND LumenUiTestRunner)
+    set_tests_properties(workspace_files PROPERTIES
+        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-workspace;QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30)
+    add_test(NAME workspace_file_drag COMMAND LumenUiTestRunner)
+    set_tests_properties(workspace_file_drag PROPERTIES
+        ENVIRONMENT "LUMEN_WORKSPACE_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-file-drag;LUMEN_WORKSPACE_TEST_MODE=file_drag;QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 15)
+    foreach(mode IN ITEMS windowed maximized screen-switch)
+        add_test(NAME fullscreen_menu_${mode} COMMAND LumenUiTestRunner)
+        set_tests_properties(fullscreen_menu_${mode} PROPERTIES
+            ENVIRONMENT "LUMEN_FULLSCREEN_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-fullscreen-${mode};LUMEN_FULLSCREEN_TEST_MODE=${mode}"
+            RUN_SERIAL TRUE TIMEOUT 60)
+    endforeach()
+    foreach(mode IN ITEMS cli file-open hot-open standby)
+        add_test(NAME standalone_viewer_${mode} COMMAND LumenUiTestRunner)
+        set_tests_properties(standalone_viewer_${mode} PROPERTIES
+            ENVIRONMENT "LUMEN_VIEWER_TEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/test-viewer-${mode};LUMEN_VIEWER_TEST_MODE=${mode}"
+            RUN_SERIAL TRUE TIMEOUT 30)
+    endforeach()
+endif()
+
+unset(_mvpview_qml_icons)
+unset(_mvpview_brand_assets)
+unset(_mvpview_qml_macos_icon)
+unset(_mvpview_qml_windows_icon)
+unset(_mvpview_qml_windows_icon_rc)
+unset(_mvpview_qml_windows_icon_rc_content)

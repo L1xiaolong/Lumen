@@ -7,7 +7,7 @@ class QWindow;
 
 namespace mvpview {
 
-class FullScreenPresentationController final : public QObject {
+class FullScreenPresentationController : public QObject {
     Q_OBJECT
 
 public:

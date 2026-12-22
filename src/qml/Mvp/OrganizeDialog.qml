@@ -3,7 +3,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import MvpViewQml
-import "."
 
 Dialog {
     id: root
@@ -121,17 +120,18 @@ Dialog {
             model: root.children
             ScrollBar.vertical: ScrollBar {}
             delegate: ItemDelegate {
+                id: folderDelegate
                 required property var modelData
                 width: folders.width
                 height: 30
                 contentItem: Text {
-                    text: modelData.name
+                    text: folderDelegate.modelData.name
                     elide: Text.ElideMiddle
                     font.family: Theme.uiFont
                     color: Theme.graphiteInk
                     verticalAlignment: Text.AlignVCenter
                 }
-                onClicked: root.choose(modelData.path)
+                onClicked: root.choose(folderDelegate.modelData.path)
             }
         }
         AppTextField {

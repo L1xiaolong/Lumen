@@ -1,8 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 import MvpViewQml
-import "."
 
 // Linear / Codex-style brand application menu opened from the '[Logo] Lumen ⌄' trigger.
 AppMenu {

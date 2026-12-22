@@ -3,6 +3,7 @@
 #define __USE_MINGW_SETJMP_NON_SEH 1
 #endif
 
+#include "core/image_orientation.h"
 #include "io/panorama_source.h"
 
 #include "io/disk_cache_manager.h"
@@ -424,17 +425,8 @@ QImage quickJpegPreview(const QString& path, bool autoOrient, const PanoramaCanc
     const QColorSpace colorSpace = metadata.profile.isEmpty()
         ? QColorSpace{}
         : QColorSpace::fromIccProfile(metadata.profile);
-    if (autoOrient) {
-        switch (metadata.orientation) {
-        case 2: image = image.flipped(Qt::Horizontal); break;
-        case 3: image = image.flipped(Qt::Horizontal | Qt::Vertical); break;
-        case 4: image = image.flipped(Qt::Vertical); break;
-        case 5: image = image.transformed(QTransform(0, 1, 1, 0, 0, 0)); break;
-        case 6: image = image.transformed(QTransform().rotate(90)); break;
-        case 7: image = image.transformed(QTransform(0, -1, -1, 0, 0, 0)); break;
-        case 8: image = image.transformed(QTransform().rotate(270)); break;
-        default: break;
-        }
+    if (autoOrient && metadata.orientation > 1) {
+        image = applyExifOrientation(std::move(image), metadata.orientation);
     }
     if (colorSpace.isValid()) image.setColorSpace(colorSpace);
     return image;

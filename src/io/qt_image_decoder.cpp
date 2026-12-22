@@ -1,3 +1,5 @@
+#include "core/decode_options.h"
+#include "core/format_registry.h"
 #include "io/qt_image_decoder.h"
 
 #include "io/encoded_color_management.h"
@@ -21,8 +23,6 @@
 
 namespace mvpview {
 namespace {
-std::atomic_bool autoOrientation{true};
-std::atomic_bool keepHighBitDepth{true};
 
 const QList<QByteArray>& availableFormats() {
     static const QList<QByteArray> formats = [] {
@@ -43,10 +43,7 @@ bool containsAny(const QList<QByteArray>& formats,
 }
 
 QByteArray readerFormatForSuffix(const QString& suffix) {
-    if (suffix == QStringLiteral("dib")) {
-        return QByteArrayLiteral("bmp");
-    }
-    return suffix.toLatin1();
+    return FormatRegistry::canonicalQtFormat(suffix);
 }
 
 bool swapsImageAxes(const QImageReader& reader) {
@@ -90,11 +87,11 @@ bool needsStreamingPng(const QImageReader& reader, QSize source) {
 }
 
 bool QtImageDecoder::autoOrientationEnabled() {
-    return autoOrientation.load(std::memory_order_relaxed);
+    return DecodeOptions::autoOrientationEnabled();
 }
 
 bool QtImageDecoder::preserveHighBitDepth() {
-    return keepHighBitDepth.load(std::memory_order_relaxed);
+    return DecodeOptions::preserveHighBitDepth();
 }
 
 QStringList QtImageDecoder::supportedSuffixes() {
@@ -131,11 +128,11 @@ bool QtImageDecoder::isDisabledFormat(QByteArrayView format) {
 }
 
 void QtImageDecoder::setAutoOrientationEnabled(bool enabled) {
-    autoOrientation.store(enabled, std::memory_order_relaxed);
+    DecodeOptions::setAutoOrientationEnabled(enabled);
 }
 
 void QtImageDecoder::setPreserveHighBitDepth(bool enabled) {
-    keepHighBitDepth.store(enabled, std::memory_order_relaxed);
+    DecodeOptions::setPreserveHighBitDepth(enabled);
 }
 
 QString QtImageDecoder::cacheIdentity() const {

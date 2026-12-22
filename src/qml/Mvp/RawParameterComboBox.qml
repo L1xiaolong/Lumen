@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import "."
+import MvpViewQml
 
 SettingsComboBox {
     font.family: Theme.uiFont

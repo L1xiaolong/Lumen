@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
-import "../Mvp"
 import MvpViewQml
 
 Item {
@@ -56,13 +55,14 @@ Item {
     property bool loadingMessageVisible: false
     readonly property bool imageLoading: root.visible && root.controller.loading
     onImageLoadingChanged: loadingMessageVisible = false
+    readonly property var rawDialog: rawDialogLoader.item
     onVisibleChanged: {
         if (visible)
             return
         // The menu lives in the window overlay, which stays visible when this page is hidden.
         fullScreenContextMenu.dismiss()
         propertiesDialog.close()
-        if (rawDialogLoader.item) rawDialogLoader.item.close()
+        if (rawDialog) rawDialog.close()
     }
     signal imageFrameReady()
 
@@ -112,7 +112,7 @@ Item {
             renameDialog.close()
             trashDialog.close()
             frameExportDialog.dismissIfIdle()
-            if (rawDialogLoader.item) rawDialogLoader.item.close()
+            if (rawDialog) rawDialog.close()
         }
         pixelText = qsTr("Move over the image")
         hasPixelReadout = false
@@ -140,7 +140,7 @@ Item {
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
     readonly property bool hasBlockingModal:
         transferStatus.conflictPending || organizeDialog.visible || propertiesDialog.visible || renameDialog.visible || trashDialog.visible ||
-        Boolean(rawDialogLoader.item && rawDialogLoader.item.visible) ||
+        Boolean(rawDialog && rawDialog.visible) ||
         frameExportDialog.blockingPopupVisible
     readonly property bool acceptsImageInput: root.visible && !externalModalVisible &&
         !hasBlockingModal && !shortcutContext.textInputFocused
@@ -149,8 +149,8 @@ Item {
     function editRawParameters() {
         if (!rawController || !root.controller.rawFile) return
         rawDialogLoader.active = true
-        if (rawDialogLoader.item)
-            rawDialogLoader.item.openForPath(root.controller.currentPath)
+        if (rawDialog)
+            rawDialog.openForPath(root.controller.currentPath)
     }
 
     Shortcut {
@@ -280,10 +280,13 @@ Item {
         anchors.fill: parent
         active: root.visible && !root.usesExternalCanvas && !root.panoramaActive
         source: Qt.resolvedUrl("../Mvp/ProductionFullScreenCanvas.qml")
-        onLoaded: if (item) {
-            item.controller = root.controller
-            item.settingsController = root.settingsController
-            item.pixelValueEnabled = Qt.binding(function() { return root.pixelValueVisible })
+        onLoaded: {
+            const canvas = root.imageCanvas
+            if (canvas) {
+                canvas.controller = root.controller
+                canvas.settingsController = root.settingsController
+                canvas.pixelValueEnabled = Qt.binding(function() { return root.pixelValueVisible })
+            }
         }
     }
 
@@ -293,7 +296,8 @@ Item {
         active: root.visible && root.panoramaActive
         source: Qt.resolvedUrl("../Mvp/ProductionPanoramaCanvas.qml")
         onLoaded: Qt.callLater(function() {
-            if (panoramaLoader.item) panoramaLoader.item.controller = root.controller
+            const panorama = root.panoramaCanvas
+            if (panorama) panorama.controller = root.controller
         })
     }
 

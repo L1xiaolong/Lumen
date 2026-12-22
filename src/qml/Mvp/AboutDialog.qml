@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import "."
+import MvpViewQml
 
 // Minimalist About card opened from the Brand Menu.
 Dialog {

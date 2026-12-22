@@ -1,9 +1,7 @@
 pragma ComponentBehavior: Bound
-// qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "."
 
 Rectangle {
     id: root
@@ -984,8 +982,13 @@ Rectangle {
         property bool keyboardExtendSelection: false
         property bool keyboardKeepSelection: false
         readonly property bool keyboardFocusVisible: activeFocus && keyboardNavigating
+        readonly property var currentCell: currentItem
+        function cellAt(x: real, y: real) : var {
+            return itemAt(x + contentX, y + contentY)
+        }
         function applyPendingKeyboardSelection() {
-            if (!keyboardSelectPending || !currentItem || !currentItem.fileTile)
+            const cell = currentCell
+            if (!keyboardSelectPending || !cell || !cell.fileTile)
                 return
             const keepOnly = keyboardKeepSelection
             const extend = keyboardExtendSelection
@@ -994,11 +997,11 @@ Rectangle {
             keyboardKeepSelection = false
             positionViewAtIndex(currentIndex, GridView.Contain)
             if (!keepOnly)
-                root.workspaceController.selectPath(root.paneIndex, currentItem.fileTile.path, extend, false)
+                root.workspaceController.selectPath(root.paneIndex, cell.fileTile.path, extend, false)
         }
         function isBlankAt(x, y) {
-            const item = itemAt(x + contentX, y + contentY)
-            return !item || !item.containsThumbnailPoint(x, y)
+            const cell = cellAt(x, y)
+            return !cell || !cell.containsThumbnailPoint(x, y)
         }
         onActiveFocusChanged: {
             keyboardNavigating = activeFocus
@@ -1028,10 +1031,10 @@ Rectangle {
                 Qt.callLater(function() { contactSheet.keyboardSelectPending = false })
                 event.accepted = false
             } else if ((event.key === Qt.Key_Space || (PlatformInfo.supportsEnterToOpen &&
-                        (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentItem) {
+                        (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) && currentCell) {
                 keyboardNavigating = true
                 root.activate()
-                const tile = currentItem.fileTile
+                const tile = currentCell.fileTile
                 root.workspaceController.selectPath(root.paneIndex, tile.path, false, event.key === Qt.Key_Space)
                 if (event.key !== Qt.Key_Space) root.controller.activatePath(tile.path)
                 event.accepted = true
@@ -1194,7 +1197,7 @@ Rectangle {
         onPositionChanged: mouse => {
             if (!(pressedButtons & Qt.LeftButton)) return
             if (!selecting) {
-                if (Math.hypot(mouse.x - startX, endY - startY) < Qt.styleHints.startDragDistance) return
+                if (Math.hypot(mouse.x - startX, endY - startY) < PlatformInfo.startDragDistance) return
                 selecting = true
                 contactSheet.forceActiveFocus(Qt.MouseFocusReason)
                 contactSheet.keyboardNavigating = false
@@ -1395,7 +1398,7 @@ Rectangle {
         root.tileContextPath = tile.path
         root.tileContextIsDirectory = tile.directory
         if (!paneItemContextMenuLoader.active) paneItemContextMenuLoader.active = true
-        const menu = paneItemContextMenuLoader.item
+        const menu = root.paneItemMenu
         if (!menu) return
         const pos = tile.mapToItem(root, localX, localY)
         menu.popup(pos.x, pos.y)

@@ -3,11 +3,14 @@
 #include "io/image_loader.h"
 
 #include <QObject>
+#include <QtQml/qqmlregistration.h>
 
 namespace mvpview {
 
 class ImageClipboard final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
 
 public:
     explicit ImageClipboard(ImageLoader* loader, QObject* parent = nullptr);

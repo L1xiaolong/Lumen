@@ -1,12 +1,14 @@
 #pragma once
 
+#include "qml/directory_session_service.h"
+#include "qml/file_operations_service.h"
 #include "qml/image_clipboard.h"
 #include "core/image_types.h"
 #include "browser/thumbnail_filter_proxy_model.h"
 #include "io/image_loader.h"
 #include "io/directory_scanner.h"
 #include "io/directory_snapshot_store.h"
-#include "qml/raster_viewport.h"
+#include "render/raster_viewport.h"
 
 #include <QModelIndex>
 #include <QMutex>
@@ -18,6 +20,7 @@
 #include <QThreadPool>
 #include <QElapsedTimer>
 #include <QWindow>
+#include <QtQml/qqmlregistration.h>
 
 #include <memory>
 #include <deque>
@@ -31,13 +34,6 @@ QT_END_NAMESPACE
 
 namespace mvpview {
 
-// Network I/O stays off the UI thread. Injectable access also lets regressions
-// simulate an unresponsive redirector without depending on a real network share.
-struct NetworkFolderAccess {
-    std::function<bool(const QString&)> isRemote;
-    std::function<std::optional<QVector<ImageFileRecord>>(const QString&)> read;
-};
-
 enum class ConflictPolicy;
 class DirectoryScanner;
 class IImageDecoder;
@@ -47,6 +43,8 @@ class ThumbnailModel;
 // visual layer never reimplements scanning, RAW inference, clipboard operations, or Trash logic.
 class BrowseController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QAbstractItemModel* thumbnails READ thumbnails CONSTANT)
     Q_PROPERTY(QString currentDirectory READ currentDirectory NOTIFY currentDirectoryChanged)
     Q_PROPERTY(QString currentFolderName READ currentFolderName NOTIFY currentDirectoryChanged)
@@ -149,13 +147,7 @@ class BrowseController final : public QObject {
     [[nodiscard]] static bool canUndoGlobal();
     [[nodiscard]] static bool canRedoGlobal();
     static void addGlobalHistoryObserver(QObject* context, std::function<void()> callback);
-    struct GlobalHistoryResult {
-        QString message;
-        bool failed = false;
-        bool imageEdit = false;
-        QStringList editedPaths;
-        QVector<QPair<QString, QString>> pathChanges;
-    };
+    using GlobalHistoryResult = FileHistoryResult;
     static bool applyGlobalHistory(bool redo, ImageLoader* loader, QObject* receiver,
                                    std::function<void(const GlobalHistoryResult&)> callback);
     static QString applyImageEdit(const QString& path, const std::optional<RawImageParameters>& loadedRaw,

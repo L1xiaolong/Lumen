@@ -1,10 +1,11 @@
 #include "qml/standalone_viewer_test.h"
 
+#include "qml/app_runtime.h"
 #include "qml/app_settings.h"
 #include "qml/browse_controller.h"
 #include "qml/browse_workspace_controller.h"
 #include "qml/launch_intent.h"
-#include "qml/qml_image_canvas.h"
+#include "render/qml_image_canvas.h"
 #include "qml/standalone_viewer.h"
 
 #include <QDir>
@@ -204,9 +205,7 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
         viewer.openInWorkspace();
         if (!QTest::qWaitFor([&] { return workspaceWindow() && !viewer.window()->isVisible(); }, 4000))
             return fail("handoff did not open the workspace and close the viewer");
-        auto* context = QQmlEngine::contextForObject(workspaceWindow());
-        auto* browser = context ? qobject_cast<BrowseWorkspaceController*>(
-            context->contextProperty(QStringLiteral("browseController")).value<QObject*>()) : nullptr;
+        auto* browser = AppRuntime::instance()->browseController();
         const QString selected = multiple ? fixtures.first() : fixtures.last();
         if (!browser || !QTest::qWaitFor([&] {
                 const auto* pane = browser->activeBrowsePane();

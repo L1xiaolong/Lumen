@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/display_color_space.h"
+#include "qml/color_management_service.h"
+#include "qml/shortcut_manager.h"
 
 #include <QColorSpace>
 #include <QHash>
@@ -10,6 +12,7 @@
 #include <QTranslator>
 #include <QUrl>
 #include <QVariantList>
+#include <QtQml/qqmlregistration.h>
 
 #include <memory>
 
@@ -27,6 +30,8 @@ class MacUpdateDriver;
 
 class AppSettings final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(bool loggingEnabled READ loggingEnabled WRITE setLoggingEnabled NOTIFY diagnosticsChanged)
     Q_PROPERTY(QString logLevel READ logLevel WRITE setLogLevel NOTIFY diagnosticsChanged)
     Q_PROPERTY(bool crashReportingEnabled READ crashReportingEnabled WRITE setCrashReportingEnabled NOTIFY diagnosticsChanged)
@@ -192,12 +197,9 @@ class AppSettings final : public QObject {
     [[nodiscard]] bool canUseSparkle() const;
     [[nodiscard]] bool hasVerifiedUpdateSignature() const;
     [[nodiscard]] bool isAllowedUpdateUrl(const QUrl& url) const;
-    [[nodiscard]] static QString normalizedShortcut(const QString& sequence);
     [[nodiscard]] static QString normalizedLanguage(const QString& language);
     [[nodiscard]] static QString normalizedTheme(const QString& theme);
     [[nodiscard]] static QString normalizedCanvasBackground(const QString& background);
-    [[nodiscard]] static QString normalizedDisplayColorSpace(const QString& space);
-    void applyDisplayColorSpace();
 
     bool loggingEnabled_ = true;
     bool crashReportingEnabled_ = true;
@@ -211,15 +213,8 @@ class AppSettings final : public QObject {
     bool confirmTrash_ = true;
     bool automaticUpdateChecks_ = true;
     bool startupUpdateCheckScheduled_ = false;
-    bool applyEmbeddedColorProfiles_ = true;
-    bool preserveHighBitDepth_ = true;
-    QString displayColorSpace_ = QStringLiteral("auto");
-    // Resolved space the pipeline last applied, so "auto" only refreshes when the surface changes
-    // what it maps to.
-    DisplayColorSpace appliedDisplayColorSpace_ = DisplayColorSpace::Srgb;
-    bool appliedOnce_ = false;
-    QColorSpace surfaceColorSpace_;
-    bool honorExifOrientation_ = true;
+    ColorManagementService colorService_;
+    ShortcutManager shortcutManager_;
     QString canvasBackground_ = QStringLiteral("dark");
     QString thumbnailPresentation_ = QStringLiteral("fit");
     bool showThumbnailFormatBadges_ = true;
@@ -244,8 +239,6 @@ class AppSettings final : public QObject {
     qint64 downloadedBytes_ = 0;
     int updateDownloadProgress_ = -1;
     bool cancelUpdateRequested_ = false;
-    QHash<QString, QString> shortcuts_;
-    int shortcutsRevision_ = 0;
     QThread updateCheckThread_;
     QObject* updateCheckWorker_ = nullptr;
     QNetworkAccessManager* networkManager_ = nullptr;

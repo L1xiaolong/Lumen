@@ -1,4 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import MvpViewQml
 
 Text {
     width: parent ? parent.width : implicitWidth

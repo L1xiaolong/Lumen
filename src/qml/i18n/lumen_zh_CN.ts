@@ -3635,45 +3635,6 @@ Choose another folder or drop images here</source>
     </message>
 </context>
 <context>
-    <name>PanoramaCanvas</name>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="554"/>
-        <source>This JPEG needs more memory to open in 360°. Convert it to a single-scan JPEG.</source>
-        <translation>打开此 JPEG 的 360° 视图需要更多内存。请将其转换为单扫描 JPEG。</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="555"/>
-        <source>Could not load the panorama.</source>
-        <translation>无法加载全景图。</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="557"/>
-        <source>Preparing full detail…</source>
-        <translation>正在生成高清瓦片…</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="590"/>
-        <source>Preview only · Full detail unavailable</source>
-        <translation>当前为预览，高清瓦片不可用</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="797"/>
-        <location filename="../panorama_canvas.cpp" line="806"/>
-        <source>Pixel unavailable</source>
-        <translation>像素值不可用</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="806"/>
-        <source>Reading pixel…</source>
-        <translation>正在读取像素…</translation>
-    </message>
-    <message>
-        <location filename="../panorama_canvas.cpp" line="985"/>
-        <source>The graphics device could not display this panorama.</source>
-        <translation>图形设备无法显示这张全景图。</translation>
-    </message>
-</context>
-<context>
     <name>ProductionPanoramaCanvas</name>
     <message>
         <location filename="../Mvp/ProductionPanoramaCanvas.qml" line="168"/>
@@ -5138,7 +5099,7 @@ Choose another folder or drop images here</source>
     </message>
 </context>
 <context>
-    <name>TopToolbar.ui</name>
+    <name>TopToolbar</name>
     <message>
         <location filename="../Mvp/TopToolbar.ui.qml" line="76"/>
         <source>Open folder</source>

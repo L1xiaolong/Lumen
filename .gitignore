@@ -2,7 +2,6 @@
 /out/
 /dist/
 /test_images*/
-/tests/
 /design/
 /.vscode/
 /vcpkg_installed/

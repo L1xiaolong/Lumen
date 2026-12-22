@@ -87,7 +87,7 @@ QObject* WorkspaceServices::fullScreenRawParametersController() {
     return fullScreenRawParametersController_;
 }
 
-QObject* WorkspaceServices::fullScreenPresentation() {
+FullScreenPresentationController* WorkspaceServices::fullScreenPresentation() {
     if (!fullScreenPresentation_) {
         fullScreenPresentation_ = new FullScreenPresentationController();
         fullScreenPresentation_->setParent(this);

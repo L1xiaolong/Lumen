@@ -1,8 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
-import "."
+import MvpViewQml
 
 Column {
     id: root
@@ -76,7 +75,7 @@ Column {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    ProgressBar {
+                    AppProgressBar {
                         Layout.fillWidth: true
                         visible: !panel.conflict
                         indeterminate: panel.job.total === 1 || !panel.job.name

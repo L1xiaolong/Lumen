@@ -2,13 +2,14 @@
 
 #include "core/image_types.h"
 #include "io/image_loader.h"
-#include "qml/raster_viewport.h"
+#include "render/raster_viewport.h"
 #include <QObject>
 #include <QStringList>
 #include <QVector>
 #include <QPointer>
 #include <QTimer>
 #include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
 #include <array>
 
 namespace mvpview {
@@ -19,6 +20,8 @@ class QmlImageCanvas;
 // asynchronous preview/full-frame lifecycle used by CompareWindow.
 class CompareController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QStringList paths READ paths NOTIFY pathsChanged)
     Q_PROPERTY(int presentationMode READ presentationMode WRITE setPresentationMode NOTIFY presentationModeChanged)
     Q_PROPERTY(qreal splitAmount READ splitAmount WRITE setSplitAmount NOTIFY splitAmountChanged)

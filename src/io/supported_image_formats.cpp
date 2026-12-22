@@ -1,5 +1,6 @@
 #include "io/supported_image_formats.h"
 
+#include "core/format_registry.h"
 #include "io/camera_raw_decoder.h"
 #include "io/jxl_exr_decoder.h"
 #include "io/qt_image_decoder.h"
@@ -22,7 +23,7 @@ struct SuffixTables {
     SuffixTables() {
         list = QtImageDecoder::supportedSuffixes();
         list.append(JxlExrDecoder::supportedSuffixes());
-        list.append({QStringLiteral("raw"), QStringLiteral("yuv"), QStringLiteral("rkraw")});
+        list.append(FormatRegistry::rawBufferSuffixes());
         list.append(CameraRawDecoder::supportedSuffixes());
         list.removeDuplicates();
         lowerSet.reserve(list.size());

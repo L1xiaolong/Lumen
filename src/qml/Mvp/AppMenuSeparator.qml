@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import "."
+import MvpViewQml
 
 MenuSeparator {
     // Mirror AppMenuItem: an invisible row must collapse instead of reserving space.

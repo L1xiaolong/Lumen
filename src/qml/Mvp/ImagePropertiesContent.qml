@@ -4,7 +4,6 @@ import QtQuick.Controls
 import QtQuick.Window
 import QtCore
 import MvpViewQml
-import "."
 
 Rectangle {
     id: root
@@ -24,8 +23,11 @@ Rectangle {
     readonly property bool hasItem: !!controller && controller.path.length > 0
     readonly property int effectiveTab: controller && controller.directory ? 0 : currentTab
     readonly property bool textSelectionActive: {
-        const item = root.Window.window ? root.Window.window.activeFocusItem : null
-        return !!item && item.readOnly === true && item.selectedText !== undefined
+        const focusItem = root.Window.window ? root.Window.window.activeFocusItem : null
+        const edit = focusItem as TextEdit
+        if (edit && edit.readOnly) return true
+        const input = focusItem as TextInput
+        return !!input && input.readOnly
     }
     readonly property var groups: !hasItem ? [] : effectiveTab === 0
         ? controller.overviewGroups : effectiveTab === 2 ? controller.advancedGroups : []

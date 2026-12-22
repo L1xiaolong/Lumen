@@ -1,5 +1,5 @@
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 
 // Fixed navigation overlays own a visible consumer independently of browser
 // viewports. Clearing source also cancels Qt's pending image response.

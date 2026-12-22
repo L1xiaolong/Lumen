@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "."
 
 Rectangle {
     id: root
@@ -83,62 +82,7 @@ Rectangle {
         return PlatformInfo.canonicalPathKey(String(p || ""))
     }
     function breadcrumbSegments(rawPath, projectList) {
-        const path = String(rawPath || "").trim()
-        if (path.length === 0) return []
-        const segments = []
-        if (path.startsWith("\\\\") || path.startsWith("//")) {
-            const cleaned = path.replace(/[\\/]+$/, "")
-            const parts = cleaned.slice(2).split(/[\\/]+/).filter(function(p) { return p.length > 0 })
-            let acc = "\\\\"
-            for (let i = 0; i < parts.length; ++i) {
-                acc = i === 0 ? "\\\\" + parts[i] : acc + "\\" + parts[i]
-                segments.push({ label: parts[i], fullPath: acc })
-            }
-        } else {
-            const winDrive = /^([A-Za-z]:)(?:[\\/](.*))?$/.exec(path)
-            if (winDrive) {
-                const drive = winDrive[1]
-                segments.push({ label: drive, fullPath: drive + "/" })
-                const rest = (winDrive[2] || "").split(/[\\/]+/).filter(function(p) { return p.length > 0 })
-                let acc = drive
-                for (let i = 0; i < rest.length; ++i) {
-                    acc += "/" + rest[i]
-                    segments.push({ label: rest[i], fullPath: acc })
-                }
-            } else {
-                const isAbsolute = path.startsWith("/")
-                const parts = path.split(/[\\/]+/).filter(function(p) { return p.length > 0 })
-                if (isAbsolute) {
-                    segments.push({ label: "/", fullPath: "/" })
-                }
-                let acc = ""
-                for (let i = 0; i < parts.length; ++i) {
-                    acc = isAbsolute ? (acc + "/" + parts[i]) : (i === 0 ? parts[i] : acc + "/" + parts[i])
-                    segments.push({ label: parts[i], fullPath: acc })
-                }
-            }
-        }
-        // Project-relative display: if inside an opened Project, slice from that Project root
-        // so "/path/to/photos/test_images" displays crisply as "test_images" (full path on hover/click).
-        const projects = projectList || []
-        const normCurrent = normalizeForCompare(path)
-        let bestMatchIndex = -1
-        for (let i = 0; i < projects.length; ++i) {
-            const projNorm = normalizeForCompare(projects[i].path)
-            if (projNorm.length === 0) continue
-            if (normCurrent === projNorm || normCurrent.indexOf(projNorm + "/") === 0) {
-                for (let s = 0; s < segments.length; ++s) {
-                    if (normalizeForCompare(segments[s].fullPath) === projNorm) {
-                        if (s > bestMatchIndex) bestMatchIndex = s
-                        break
-                    }
-                }
-            }
-        }
-        if (bestMatchIndex >= 0) {
-            return segments.slice(bestMatchIndex)
-        }
-        return segments.length > 3 ? segments.slice(segments.length - 3) : segments
+        return PlatformInfo.breadcrumbSegments(String(rawPath || ""), projectList || [])
     }
     function focusSearch() {
         if (controller.currentDirectory.length === 0) return
@@ -314,7 +258,7 @@ Rectangle {
                 controlSize: 30
                 renderedIconSize: 16
                 iconSource: root.iconPrefix + "sidebar.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "Show sidebar")
+                toolTipText: qsTranslate("TopToolbar", "Show sidebar")
                 shortcutText: root.navigatorShortcutText
                 onClicked: root.toggleSidebarRequested()
             }
@@ -323,7 +267,7 @@ Rectangle {
                 controlSize: 30
                 renderedIconSize: 16
                 iconSource: root.iconPrefix + "folder-open.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "Open folder")
+                toolTipText: qsTranslate("TopToolbar", "Open folder")
                 shortcutText: root.openFolderShortcutText
                 onClicked: root.openFolderRequested()
             }
@@ -332,7 +276,7 @@ Rectangle {
                 controlSize: 30
                 renderedIconSize: 16
                 iconSource: root.iconPrefix + "folder-pane-plus.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "Add browser pane for cross-folder comparison")
+                toolTipText: qsTranslate("TopToolbar", "Add browser pane for cross-folder comparison")
                 onClicked: root.addPaneRequested()
             }
             Rectangle {
@@ -950,7 +894,7 @@ Rectangle {
                     height: 30
                     enabled: root.controller.currentDirectory.length > 0
                     selectByMouse: true
-                    placeholderText: qsTranslate("TopToolbar.ui", "Search files")
+                    placeholderText: qsTranslate("TopToolbar", "Search files")
                     Accessible.name: placeholderText
                     leftPadding: 28
                     rightPadding: 8
@@ -1040,12 +984,12 @@ Rectangle {
             Accessible.role: Accessible.Button
             Accessible.name: hasActiveFilter
                              ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
-                             : qsTranslate("TopToolbar.ui", "Search files")
+                             : qsTranslate("TopToolbar", "Search files")
             ToolTip.visible: searchTriggerMouse.containsMouse && !clearSearchChipMouse.containsMouse
             ToolTip.delay: 500
             ToolTip.text: (hasActiveFilter
                            ? qsTr("Filtering: “%1”").arg(root.controller.filterText)
-                           : qsTranslate("TopToolbar.ui", "Search files"))
+                           : qsTranslate("TopToolbar", "Search files"))
                           + " · " + PlatformInfo.shortcut("⌘F", "Ctrl+F")
 
             MouseArea {

@@ -1,3 +1,4 @@
+#include "core/image_orientation.h"
 #include "io/jxl_exr_decoder.h"
 
 #include "core/histogram_sampling.h"
@@ -213,16 +214,7 @@ void applyJxlHdr(QImage& image, const QColorSpace& sourceSpace, bool hlg, float 
 }
 
 QImage orientJxl(QImage image, JxlOrientation orientation) {
-    switch (orientation) {
-    case JXL_ORIENT_FLIP_HORIZONTAL: return image.flipped(Qt::Horizontal);
-    case JXL_ORIENT_ROTATE_180: return image.flipped(Qt::Horizontal | Qt::Vertical);
-    case JXL_ORIENT_FLIP_VERTICAL: return image.flipped(Qt::Vertical);
-    case JXL_ORIENT_TRANSPOSE: return image.flipped(Qt::Horizontal).transformed(QTransform().rotate(270));
-    case JXL_ORIENT_ROTATE_90_CW: return image.transformed(QTransform().rotate(90));
-    case JXL_ORIENT_ANTI_TRANSPOSE: return image.flipped(Qt::Horizontal).transformed(QTransform().rotate(90));
-    case JXL_ORIENT_ROTATE_90_CCW: return image.transformed(QTransform().rotate(270));
-    default: return image;
-    }
+    return applyExifOrientation(std::move(image), static_cast<int>(orientation));
 }
 
 DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {

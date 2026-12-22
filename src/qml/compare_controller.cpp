@@ -1,8 +1,8 @@
 #include "diagnostics/diagnostics.h"
-#include "qml/browse_controller.h"
+#include "qml/file_operations_service.h"
 #include "qml/compare_controller.h"
 #include "qml/file_catalog_bus.h"
-#include "qml/qml_image_canvas.h"
+#include "render/qml_image_canvas.h"
 
 #include "core/comparison_pixel_probe.h"
 #include "core/display_histogram.h"
@@ -386,7 +386,7 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
     const QPointer<CompareController> self(this);
     const QuarterTurn direction = clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise;
     QThreadPool::globalInstance()->start([self, slot, path, loadedRaw, raw, direction] {
-        const QString error = BrowseController::applyImageEdit(path, loadedRaw, [&] {
+        const QString error = FileOperationsService::instance().applyImageEdit(path, loadedRaw, [&] {
             return ImageTransformer::rotate(path, direction, raw);
         });
         const auto updatedRaw = error.isEmpty() ? RawPresetStore::loadForFile(path) : std::nullopt;

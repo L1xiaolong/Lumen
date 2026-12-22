@@ -7,6 +7,7 @@ target_compile_definitions(mvpview_diagnostics PRIVATE
     MVPVIEW_PROJECT_VERSION="${PROJECT_VERSION}" MVPVIEW_BUILD_ID="${MVPVIEW_BUILD_ID}"
     MVPVIEW_HAS_CRASHPAD=$<BOOL:${MVPVIEW_HAS_CRASHPAD}>)
 mvpview_enable_warnings(mvpview_diagnostics)
+add_library(lumen_diagnostics ALIAS mvpview_diagnostics)
 if(WIN32)
     add_executable(mvpview_crash_handler WIN32 crash_handler_win.cpp)
     target_link_libraries(mvpview_crash_handler PRIVATE dbghelp shell32)

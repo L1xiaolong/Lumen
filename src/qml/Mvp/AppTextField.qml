@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
-import "."
+import MvpViewQml
 
 // Unified single-line text input used by dialogs. Mirrors the search-field
 // tokens so every editable field in the app shares one visual style.

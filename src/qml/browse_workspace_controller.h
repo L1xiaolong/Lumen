@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QVector>
+#include <QtQml/qqmlregistration.h>
 
 #include <atomic>
 #include <memory>
@@ -24,6 +25,8 @@ class ImageLoader;
 // browsing session while decoding and thumbnail caches remain shared.
 class BrowseWorkspaceController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QVariantList panes READ panes NOTIFY panesChanged)
     Q_PROPERTY(int paneCount READ paneCount NOTIFY panesChanged)
     Q_PROPERTY(QObject* activePane READ activePane NOTIFY activePaneChanged)

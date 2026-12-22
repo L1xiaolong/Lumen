@@ -25,7 +25,9 @@ bool checkImage(const QString& path, QImage::Format format, int width = 1027) {
         for (int x = 0; x < source.width(); ++x) {
             if (indexed) line[x] = uchar((x + 2 * y) % 3);
             else reinterpret_cast<QRgba64*>(line)[x] =
-                QRgba64::fromRgba64(x * 61, y * 119, x + y, 54321);
+                QRgba64::fromRgba64(static_cast<quint16>(x * 61),
+                                    static_cast<quint16>(y * 119),
+                                    static_cast<quint16>(x + y), 54321);
         }
     }
     if (!source.save(path)) return false;

@@ -1,3 +1,4 @@
+#include "qml/preferences_store.h"
 #include "qml/thumbnail_image_provider.h"
 #include "qml/accounted_texture_factory.h"
 
@@ -27,8 +28,11 @@ bool useDarkPlaceholder(const QUrlQuery& query) {
     const QString requested = query.queryItemValue(QStringLiteral("theme")).trimmed().toLower();
     if (requested == QStringLiteral("dark")) return true;
     if (requested == QStringLiteral("light")) return false;
-    const QString theme = QSettings().value(QStringLiteral("ui/theme"), QStringLiteral("system"))
-                              .toString().trimmed().toLower();
+    const QString theme =
+        PreferencesStore::value(PreferencesStore::Keys::kTheme, QStringLiteral("system"))
+            .toString()
+            .trimmed()
+            .toLower();
     if (theme == QStringLiteral("dark")) return true;
     if (theme == QStringLiteral("light")) return false;
     if (const auto* hints = QGuiApplication::styleHints())

@@ -6,7 +6,7 @@
 #include "io/supported_image_formats.h"
 #include "platform/platform_services.h"
 #include "qml/app_settings.h"
-#include "qml/browse_controller.h"
+#include "qml/file_operations_service.h"
 #include "qml/launch_intent.h"
 
 #include <QCursor>
@@ -148,7 +148,7 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     connect(&siblingWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& dir) {
         if (sameLocalPath(dir, scannedDirectory_)) scheduleSiblingScan();
     });
-    BrowseController::addGlobalHistoryObserver(this, [this] { emit undoStateChanged(); });
+    FileOperationsService::instance().addHistoryObserver(this, [this] { emit undoStateChanged(); });
     connect(&settings, &AppSettings::languageChanged,
             &properties_, &ImagePropertiesController::retranslate);
     connect(&settings, &AppSettings::colorDisplayChanged, &controller_, &FullScreenController::reload);
@@ -226,11 +226,11 @@ bool StandaloneViewer::isActive() const {
 }
 
 bool StandaloneViewer::canUndoOperation() const {
-    return BrowseController::canUndoGlobal();
+    return FileOperationsService::instance().canUndo();
 }
 
 bool StandaloneViewer::canRedoOperation() const {
-    return BrowseController::canRedoGlobal();
+    return FileOperationsService::instance().canRedo();
 }
 
 void StandaloneViewer::setPresentationActive(bool active) {
@@ -507,22 +507,26 @@ void StandaloneViewer::redoOperation() { applyHistory(true); }
 
 void StandaloneViewer::applyHistory(bool redo) {
     const QPointer<StandaloneViewer> self(this);
-    BrowseController::applyGlobalHistory(redo, loader_, this,
-        [self](const BrowseController::GlobalHistoryResult& result) {
-            if (!self) return;
-            if (result.imageEdit) {
-                for (const auto& path : result.editedPaths) self->reloadIfCurrent(path);
-            } else {
-                bool relevant = false;
-                for (const auto& pair : result.pathChanges) {
-                    if (!self->isRelevantPath(pair.first) && !self->isRelevantPath(pair.second)) continue;
-                    relevant = true;
-                    self->controller_.applyFileUndo(pair.first, pair.second);
-                }
-                if (relevant) self->scheduleSiblingScan();
+    FileOperationsService::HistoryApplyOptions options;
+    options.redo = redo;
+    options.loader = loader_;
+    options.receiver = this;
+    options.onCompleted = [self](const FileHistoryResult& result) {
+        if (!self) return;
+        if (result.imageEdit) {
+            for (const auto& path : result.editedPaths) self->reloadIfCurrent(path);
+        } else {
+            bool relevant = false;
+            for (const auto& pair : result.pathChanges) {
+                if (!self->isRelevantPath(pair.first) && !self->isRelevantPath(pair.second)) continue;
+                relevant = true;
+                self->controller_.applyFileUndo(pair.first, pair.second);
             }
-            emit self->undoOperationFinished(result.message, result.failed);
-        });
+            if (relevant) self->scheduleSiblingScan();
+        }
+        emit self->undoOperationFinished(result.message, result.failed);
+    };
+    FileOperationsService::instance().applyHistory(std::move(options));
 }
 
 void StandaloneViewer::openFiles(const QList<QUrl>& urls) {

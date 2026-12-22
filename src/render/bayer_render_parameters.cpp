@@ -1,6 +1,8 @@
 #include "render/bayer_render_parameters.h"
 #include "core/color_conversion.h"
 
+#include <cstring>
+
 namespace mvpview {
 namespace {
 
@@ -19,34 +21,38 @@ float shaderFormat(RawPixelFormat format, BayerRaw16Storage raw16Storage) {
 
 } // namespace
 
-std::array<float, 44> makeBayerRenderUniformData(const RawImageParameters& parameters,
-                                                 BayerRaw16Storage raw16Storage) {
-    std::array<float, 44> values{};
-    values[0] = static_cast<float>(parameters.size.width());
-    values[1] = static_cast<float>(parameters.size.height());
-    values[2] = static_cast<float>(bayerSampleBlockSize(parameters.bayerSampling));
-    values[3] = shaderFormat(parameters.format, raw16Storage);
-    values[4] = static_cast<float>(parameters.bayerPattern);
-    values[5] = parameters.littleEndian ? 1.0F : 0.0F;
-    values[6] = parameters.msbAligned ? 1.0F : 0.0F;
-    values[7] = static_cast<float>(parameters.validBits());
-    values[8] = static_cast<float>(parameters.blackLevel);
-    values[9] = static_cast<float>(parameters.whiteLevel > parameters.blackLevel
-                                       ? parameters.whiteLevel
-                                       : parameters.maximumSampleValue());
-    values[10] = static_cast<float>(parameters.displayGamma);
-    values[11] = static_cast<float>(parameters.orientation);
+BayerRenderUniforms makeBayerRenderUniforms(const RawImageParameters& parameters,
+                                            BayerRaw16Storage raw16Storage) {
+    BayerRenderUniforms ubo{};
+    ubo.imageAndStorage[0] = static_cast<float>(parameters.size.width());
+    ubo.imageAndStorage[1] = static_cast<float>(parameters.size.height());
+    ubo.imageAndStorage[2] = static_cast<float>(bayerSampleBlockSize(parameters.bayerSampling));
+    ubo.imageAndStorage[3] = shaderFormat(parameters.format, raw16Storage);
+
+    ubo.packing[0] = static_cast<float>(parameters.bayerPattern);
+    ubo.packing[1] = parameters.littleEndian ? 1.0F : 0.0F;
+    ubo.packing[2] = parameters.msbAligned ? 1.0F : 0.0F;
+    ubo.packing[3] = static_cast<float>(parameters.validBits());
+
+    ubo.levelsAndOrientation[0] = static_cast<float>(parameters.blackLevel);
+    ubo.levelsAndOrientation[1] = static_cast<float>(parameters.whiteLevel > parameters.blackLevel
+                                                         ? parameters.whiteLevel
+                                                         : parameters.maximumSampleValue());
+    ubo.levelsAndOrientation[2] = static_cast<float>(parameters.displayGamma);
+    ubo.levelsAndOrientation[3] = static_cast<float>(parameters.orientation);
+
     for (std::size_t channel = 0; channel < parameters.whiteBalanceGains.size(); ++channel) {
-        values[12 + channel] = static_cast<float>(parameters.whiteBalanceGains[channel]);
+        ubo.whiteBalance[channel] = static_cast<float>(parameters.whiteBalanceGains[channel]);
     }
-    if (parameters.demosaic) values[15] = 1.0F;
-    else if (!parameters.colorRendering) values[15] = -1.0F;
+    if (parameters.demosaic) ubo.whiteBalance[3] = 1.0F;
+    else if (!parameters.colorRendering) ubo.whiteBalance[3] = -1.0F;
 
     // GLSL matrices are column-major. The public parameter is row-major, so each std140
     // vec4 below receives one matrix column and leaves its padding component at zero.
+    std::array<std::array<float, 4>*, 3> ccmCols{&ubo.ccmCol0, &ubo.ccmCol1, &ubo.ccmCol2};
     for (std::size_t column = 0; column < 3; ++column) {
         for (std::size_t row = 0; row < 3; ++row) {
-            values[16 + column * 4 + row] =
+            (*ccmCols[column])[row] =
                 static_cast<float>(parameters.colorCorrectionMatrix[row * 3 + column]);
         }
     }
@@ -54,17 +60,27 @@ std::array<float, 44> makeBayerRenderUniformData(const RawImageParameters& param
     const DisplayColorSpace displaySpace = currentDisplayColorSpace();
     const auto gamutMatrix =
         yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(displaySpace));
+    std::array<std::array<float, 4>*, 3> gamutCols{
+        &ubo.displayGamutCol0, &ubo.displayGamutCol1, &ubo.displayGamutCol2};
     for (std::size_t column = 0; column < 3; ++column) {
         for (std::size_t row = 0; row < 3; ++row) {
-            values[28 + column * 4 + row] =
-                static_cast<float>(gamutMatrix[row * 3 + column]);
+            (*gamutCols[column])[row] = static_cast<float>(gamutMatrix[row * 3 + column]);
         }
     }
     static_assert(static_cast<int>(DisplayTransfer::Srgb) == 0, "Shader contract");
     static_assert(static_cast<int>(DisplayTransfer::AdobeGamma1998) == 1, "Shader contract");
     static_assert(static_cast<int>(DisplayTransfer::Bt2020) == 2, "Shader contract");
-    values[40] = static_cast<float>(displayTransfer(displaySpace));
-    values[41] = displaySpace != DisplayColorSpace::Srgb ? 1.0F : 0.0F;
+    ubo.displayColorParams[0] = static_cast<float>(displayTransfer(displaySpace));
+    ubo.displayColorParams[1] = displaySpace != DisplayColorSpace::Srgb ? 1.0F : 0.0F;
+    return ubo;
+}
+
+std::array<float, 44> makeBayerRenderUniformData(const RawImageParameters& parameters,
+                                                 BayerRaw16Storage raw16Storage) {
+    const BayerRenderUniforms ubo = makeBayerRenderUniforms(parameters, raw16Storage);
+    std::array<float, 44> values{};
+    static_assert(sizeof(values) == sizeof(ubo), "Bayer UBO float array size mismatch");
+    std::memcpy(values.data(), &ubo, sizeof(ubo));
     return values;
 }
 

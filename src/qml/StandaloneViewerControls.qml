@@ -1,6 +1,6 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import MvpViewQml
-import "Pages"
 
 FullScreenPage {
     id: page
@@ -10,7 +10,7 @@ FullScreenPage {
     controller: viewerWindow.viewerController
     propertiesController: viewerWindow.viewerProperties
     rawController: viewerWindow.viewerRawParameters
-    settingsController: appSettings
+    settingsController: AppRuntime.appSettings
     undoController: viewerWindow.host
     clipboardController: viewerWindow.viewerClipboard
     messageParent: viewerWindow.presentationOverlay
@@ -19,19 +19,21 @@ FullScreenPage {
     standaloneMode: true
     canCompareSelection: !viewerWindow.host.includeSiblings
         && controller.paths.length >= 2 && controller.paths.length <= 4
-    externalModalVisible: !!picker.item && picker.item.visible
+    readonly property NativeFileDialog pickerDialog: picker.item as NativeFileDialog
+    externalModalVisible: !!pickerDialog && pickerDialog.visible
     onImageFrameReady: viewerWindow.host.reportImageDrawn()
     onCloseRequested: viewerWindow.host.close()
     onOpenFilePickerRequested: {
         picker.active = true
-        picker.item.open()
+        if (pickerDialog)
+            pickerDialog.open()
     }
     onOpenInWorkspaceRequested: viewerWindow.host.openInWorkspace()
     onCompareRequested: viewerWindow.host.openCompare()
 
     function prepareForImages() {
-        if (picker.item)
-            picker.item.close()
+        if (pickerDialog)
+            pickerDialog.close()
         resetForOpen()
         forceActiveFocus()
     }

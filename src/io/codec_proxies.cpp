@@ -1,3 +1,5 @@
+#include "core/decode_options.h"
+#include "core/format_registry.h"
 #include "io/camera_raw_decoder.h"
 #include "io/codec_plugin_abi.h"
 #include "io/codec_plugin_loader.h"
@@ -16,16 +18,7 @@
 namespace mvpview {
 namespace {
 
-std::atomic_bool gColorManagementEnabled{true};
-
-QStringList cameraRawSuffixList() {
-    return {QStringLiteral("dng"), QStringLiteral("cr2"), QStringLiteral("cr3"),
-            QStringLiteral("crw"), QStringLiteral("nef"), QStringLiteral("nrw"),
-            QStringLiteral("arw"), QStringLiteral("sr2"), QStringLiteral("srf"),
-            QStringLiteral("raf"), QStringLiteral("rw2"), QStringLiteral("orf"),
-            QStringLiteral("pef"), QStringLiteral("srw"), QStringLiteral("x3f"),
-            QStringLiteral("rwl")};
-}
+std::atomic<const MetadataBackendVTable*> gCustomMetadataBackend{nullptr};
 
 bool hostReadJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
     const auto fn = reinterpret_cast<JxlReadNativeMetadataFn>(
@@ -39,9 +32,9 @@ bool hostReadJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
 
 const CodecHostApi* hostApi() {
     static const CodecHostApi api{
-        &QtImageDecoder::autoOrientationEnabled,
-        &QtImageDecoder::preserveHighBitDepth,
-        &EncodedColorManagement::isEnabled,
+        &DecodeOptions::autoOrientationEnabled,
+        &DecodeOptions::preserveHighBitDepth,
+        &DecodeOptions::colorManagementEnabled,
         &currentDisplayColorSpace,
         static_cast<void (*)(QImage&, ImageMetadata&)>(&EncodedColorManagement::normalizeToDisplay),
         &hostReadJxlNativeMetadata,
@@ -54,27 +47,19 @@ const CodecHostApi* hostApi() {
 // --- CameraRawDecoder (lazy LibRaw plugin) ---
 
 bool CameraRawDecoder::isAvailable() {
-#if MVPVIEW_HAS_LIBRAW
     return true;
-#else
-    return false;
-#endif
 }
 
 QStringList CameraRawDecoder::supportedSuffixes() {
-    return isAvailable() ? cameraRawSuffixList() : QStringList{};
+    return FormatRegistry::cameraRawSuffixes();
 }
 
 QString CameraRawDecoder::cacheIdentity() const {
-#if MVPVIEW_HAS_LIBRAW
     return QStringLiteral("camera-raw-v11|libraw-%1|display-%2|orientation-%3|embedded-%4")
         .arg(QStringLiteral(MVPVIEW_LIBRAW_VERSION),
              displayColorSpaceKey(currentDisplayColorSpace()))
-        .arg(QtImageDecoder::autoOrientationEnabled())
-        .arg(EncodedColorManagement::isEnabled());
-#else
-    return QStringLiteral("camera-raw-disabled");
-#endif
+        .arg(DecodeOptions::autoOrientationEnabled())
+        .arg(DecodeOptions::colorManagementEnabled());
 }
 
 DecodeExecutionMode CameraRawDecoder::executionMode(const QString& path) const {
@@ -82,7 +67,7 @@ DecodeExecutionMode CameraRawDecoder::executionMode(const QString& path) const {
 }
 
 bool CameraRawDecoder::canDecode(const QString& path) const {
-    return isAvailable() && cameraRawSuffixList().contains(QFileInfo(path).suffix().toLower());
+    return isAvailable() && FormatRegistry::isCameraRawSuffix(FormatRegistry::suffixFromPath(path));
 }
 
 DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
@@ -102,12 +87,11 @@ DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
 // --- JxlExrDecoder (lazy OpenEXR + libjxl plugin) ---
 
 QStringList JxlExrDecoder::supportedSuffixes() {
-    return {QStringLiteral("jxl"), QStringLiteral("exr")};
+    return FormatRegistry::jxlExrSuffixes();
 }
 
 bool JxlExrDecoder::supportsPath(const QString& path) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    return suffix == QStringLiteral("jxl") || suffix == QStringLiteral("exr");
+    return FormatRegistry::isJxlExrSuffix(FormatRegistry::suffixFromPath(path));
 }
 
 ExrHistogram JxlExrDecoder::analyzeExr(const QString& path, const std::function<bool()>& cancelled) {
@@ -143,26 +127,38 @@ DecodeResult JxlExrDecoder::decode(const DecodeRequest& request) const {
     return result;
 }
 
-// --- MetadataReader / MetadataWriter (lazy Exiv2 plugin) ---
+// --- MetadataReader / MetadataWriter (pluggable backend, default lazy Exiv2 plugin) ---
+
+void MetadataReader::setCustomBackend(const MetadataBackendVTable* backend) {
+    gCustomMetadataBackend.store(backend, std::memory_order_release);
+}
+
+const MetadataBackendVTable* MetadataReader::customBackend() {
+    return gCustomMetadataBackend.load(std::memory_order_acquire);
+}
 
 bool MetadataReader::isAvailable() {
-#if MVPVIEW_HAS_EXIV2
+    if (const auto* custom = customBackend(); custom && custom->isAvailable) {
+        return custom->isAvailable();
+    }
     return true;
-#else
-    return false;
-#endif
 }
 
 QString MetadataReader::version() {
-#if MVPVIEW_HAS_EXIV2
+    if (const auto* custom = customBackend(); custom && custom->version) {
+        QString out;
+        custom->version(&out);
+        return out;
+    }
     // Return the compile-time Exiv2 version without dlopening the metadata plugin.
     return QStringLiteral(MVPVIEW_EXIV2_VERSION);
-#else
-    return {};
-#endif
 }
 
 void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
+    if (const auto* custom = customBackend(); custom && custom->enrich) {
+        custom->enrich(path, metadata);
+        return;
+    }
     const auto fn = reinterpret_cast<Exiv2EnrichFn>(
         resolveCodecPluginSymbol("lumen_metadata_exiv2", "lumen_exiv2_enrich"));
     if (fn) {
@@ -175,6 +171,10 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
 void MetadataReader::decodeJpegExifApp1(QByteArrayView payload, int& orientation,
                                         QByteArray& thumbnail) {
     if (payload.isEmpty()) return;
+    if (const auto* custom = customBackend(); custom && custom->decodeJpegExifApp1) {
+        custom->decodeJpegExifApp1(payload, orientation, thumbnail);
+        return;
+    }
     const auto fn = reinterpret_cast<Exiv2DecodeApp1Fn>(
         resolveCodecPluginSymbol("lumen_metadata_exiv2", "lumen_exiv2_decode_jpeg_app1"));
     if (fn) {
@@ -185,6 +185,12 @@ void MetadataReader::decodeJpegExifApp1(QByteArrayView payload, int& orientation
 QString MetadataWriter::copyForImageTransform(const QString& sourcePath,
                                               QByteArray& encodedImage,
                                               const QSize& pixelSize) {
+    if (const auto* custom = MetadataReader::customBackend();
+        custom && custom->copyForImageTransform) {
+        QString out;
+        custom->copyForImageTransform(sourcePath, encodedImage, pixelSize, &out);
+        return out;
+    }
     const auto fn = reinterpret_cast<Exiv2CopyTransformFn>(
         resolveCodecPluginSymbol("lumen_metadata_exiv2", "lumen_exiv2_copy_transform"));
     if (!fn) {
@@ -206,11 +212,11 @@ bool EncodedColorManagement::isAvailable() {
 }
 
 bool EncodedColorManagement::isEnabled() {
-    return gColorManagementEnabled.load(std::memory_order_relaxed);
+    return DecodeOptions::colorManagementEnabled();
 }
 
 void EncodedColorManagement::setEnabled(bool enabled) {
-    gColorManagementEnabled.store(enabled, std::memory_order_relaxed);
+    DecodeOptions::setColorManagementEnabled(enabled);
 }
 
 QString EncodedColorManagement::version() {

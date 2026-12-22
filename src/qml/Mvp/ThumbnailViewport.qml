@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 
@@ -97,6 +98,9 @@ QtObject {
         target: root.view.contentItem
         function onChildrenChanged() { root.dirty = true }
     }
+    function itemPath(item: var) : string {
+        return item && item.path !== undefined ? String(item.path) : ""
+    }
     function restoreAnchor() {
         if (!anchorPending) return
         anchorPending = false
@@ -110,13 +114,13 @@ QtObject {
         const item = view.itemAtIndex(index)
         if (horizontal) {
             const rows = Math.max(1, Math.floor(view.height / view.cellHeight))
-            const itemX = item && item.path === anchorPath ? item.x
+            const itemX = item && itemPath(item) === anchorPath ? item.x
                          : view.originX + Math.floor(index / rows) * view.cellWidth
             view.contentX = Math.max(view.originX,
                 Math.min(itemX + anchorOffset, view.originX + Math.max(0, view.contentWidth - view.width)))
         } else {
             const columns = Math.max(1, Math.floor(view.width / view.cellWidth))
-            const itemY = item && item.path === anchorPath ? item.y
+            const itemY = item && itemPath(item) === anchorPath ? item.y
                          : view.originY + Math.floor(index / columns) * view.cellHeight
             view.contentY = Math.max(view.originY,
                 Math.min(itemY + anchorOffset, view.originY + Math.max(0, view.contentHeight - view.height)))

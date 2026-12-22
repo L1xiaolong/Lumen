@@ -1,5 +1,5 @@
 #include "diagnostics/diagnostics.h"
-#include "qml/browse_controller.h"
+#include "qml/file_operations_service.h"
 #include "qml/file_catalog_bus.h"
 #include "qml/full_screen_controller.h"
 
@@ -12,8 +12,8 @@
 #include "io/single_file_rename.h"
 #include "platform/platform_services.h"
 #include "platform/image_export_picker.h"
-#include "qml/qml_image_canvas.h"
-#include "qml/panorama_canvas.h"
+#include "render/qml_image_canvas.h"
+#include "render/panorama_canvas.h"
 #include "browser/file_clipboard.h"
 
 #include <QCoreApplication>
@@ -426,7 +426,7 @@ QString FullScreenController::renameCurrentTo(const QString& requestedName) {
     if (newName.isEmpty()) return error;
     if (newName == source.fileName()) return {};
     const QString destination = source.dir().filePath(newName);
-    if (!BrowseController::renameFileWithUndo(source.absoluteFilePath(), destination, error)) return error;
+    if (!FileOperationsService::instance().renameFileWithUndo(source.absoluteFilePath(), destination, error)) return error;
     paths_[currentIndex_] = destination;
     emit filesystemChanged();
     FileCatalogBus::instance().publishMoved(source.absoluteFilePath(), destination);
@@ -438,7 +438,7 @@ QString FullScreenController::moveCurrentToTrash() {
     const QString path = currentPath();
     if (path.isEmpty()) return QCoreApplication::translate("FileOperations", "No image is open.");
     QStringList errors;
-    if (BrowseController::trashFilesWithUndo({path}, errors) == 0) return errors.join(QLatin1Char('\n'));
+    if (FileOperationsService::instance().trashFilesWithUndo({path}, errors) == 0) return errors.join(QLatin1Char('\n'));
     trashedIndices_.insert(path, currentIndex_);
     removeIndex(currentIndex_);
     emit filesystemChanged();

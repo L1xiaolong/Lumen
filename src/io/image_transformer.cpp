@@ -1,4 +1,6 @@
+#include "core/format_registry.h"
 #include "io/image_transformer.h"
+#include "platform/legacy_compat.h"
 
 #include "io/jxl_exr_decoder.h"
 #include "io/metadata_writer.h"
@@ -792,7 +794,7 @@ QString loadEncoded(const QString& path, QImage& image) {
 } // namespace
 
 QString ImageTransformer::backupPath(const QString& path) {
-    return path + QStringLiteral(".mvpview-original");
+    return path + QString::fromLatin1(LegacyCompat::kOriginalBackupSuffix);
 }
 
 bool ImageTransformer::canRestore(const QString& path) {
@@ -800,7 +802,7 @@ bool ImageTransformer::canRestore(const QString& path) {
 }
 
 QString ImageTransformer::backupManifestPath(const QString& path) {
-    return path + QStringLiteral(".mvpview-original.json");
+    return path + QString::fromLatin1(LegacyCompat::kOriginalBackupManifestSuffix);
 }
 
 QStringList ImageTransformer::companionPaths(const QString& path) {
@@ -847,14 +849,9 @@ QString ImageTransformer::ensureBackup(const QString& path) {
 }
 
 bool ImageTransformer::supportsEditing(const QString& path) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
+    const QString suffix = FormatRegistry::suffixFromPath(path);
     if (suffix.isEmpty() || QtImageDecoder::isDisabledFormat(suffix.toLatin1())) return false;
-    // Strict whitelist: never allow in-place destructive editing of Camera RAW,
-    // multi-frame sequences (APNG/MPO/GIF/WebP/TIFF/DICOM), or JXL/EXR containers.
-    return suffix == QStringLiteral("jpg") || suffix == QStringLiteral("jpeg") ||
-           suffix == QStringLiteral("png") || suffix == QStringLiteral("bmp") ||
-           suffix == QStringLiteral("dib") || suffix == QStringLiteral("raw") ||
-           suffix == QStringLiteral("yuv") || suffix == QStringLiteral("rkraw");
+    return FormatRegistry::isEditableSuffix(suffix);
 }
 
 QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,

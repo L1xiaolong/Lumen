@@ -98,10 +98,11 @@ jobs:
         env:
           QT_LINT_ROOT: ${{ steps.qml_lint_qt.outputs.qt-root-dir }}
         # Reuse the build's file list, generated type metadata and Qt 6.9 import paths.
+        # Enforce zero warnings so type regressions fail CI immediately.
         run: >-
           env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH
-          "$QT_LINT_ROOT/bin/qmllint"
-          "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/LumenQml.rsp"
+          "$QT_LINT_ROOT/bin/qmllint" --max-warnings 0
+          "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/lumen_app.rsp"
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
@@ -139,4 +140,5 @@ jobs:
       - name: QML static analysis (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}
+        # src/qml/.qmllint.ini enforces MaxWarnings=0 automatically.
         run: cmake --build --preset windows-msys2-debug --target LumenQml_qmllint

@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "."
 
 // Shared right-side workspace view mode, sort, inspector, and contextual gallery
 // compare controls reused identically by both TopToolbar (Windows / multi-pane)
@@ -93,8 +92,8 @@ Row {
                 enabled: root.activePaneAvailable && root.activeDirectoryAvailable && root.gridEnabled
                 iconSource: root.iconPrefix + "grid.svg"
                 toolTipText: root.gridEnabled
-                             ? qsTranslate("TopToolbar.ui", "Grid view")
-                             : qsTranslate("TopToolbar.ui", "Grid view is available with up to 2 browser panes")
+                             ? qsTranslate("TopToolbar", "Grid view")
+                             : qsTranslate("TopToolbar", "Grid view is available with up to 2 browser panes")
                 onClicked: root.gridRequested()
             }
             AppIconButton {
@@ -107,7 +106,7 @@ Row {
                 activeState: root.displayMode === 1
                 enabled: root.activePaneAvailable && root.activeDirectoryAvailable
                 iconSource: root.iconPrefix + "list.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "List view")
+                toolTipText: qsTranslate("TopToolbar", "List view")
                 onClicked: root.listRequested()
             }
             AppIconButton {
@@ -121,7 +120,7 @@ Row {
                 activeState: root.displayMode === 2
                 enabled: root.activePaneAvailable && root.activeDirectoryAvailable && root.galleryEnabled
                 iconSource: root.iconPrefix + "gallery.svg"
-                toolTipText: qsTranslate("TopToolbar.ui", "Gallery view")
+                toolTipText: qsTranslate("TopToolbar", "Gallery view")
                 onClicked: root.galleryRequested()
             }
         }
@@ -135,10 +134,10 @@ Row {
         renderedIconSize: 16
         enabled: root.activePaneAvailable && root.activeDirectoryAvailable
         iconSource: root.iconPrefix + "sort.svg"
-        toolTipText: [qsTranslate("TopToolbar.ui", "Sort by name"),
-                      qsTranslate("TopToolbar.ui", "Sort by modified time"),
-                      qsTranslate("TopToolbar.ui", "Sort by file size"),
-                      qsTranslate("TopToolbar.ui", "Sort by file type")][root.sortMode]
+        toolTipText: [qsTranslate("TopToolbar", "Sort by name"),
+                      qsTranslate("TopToolbar", "Sort by modified time"),
+                      qsTranslate("TopToolbar", "Sort by file size"),
+                      qsTranslate("TopToolbar", "Sort by file type")][root.sortMode]
         onClicked: root.sortRequested()
     }
 
@@ -158,8 +157,8 @@ Row {
             enabled: root.activePaneAvailable && root.activeDirectoryAvailable
             iconSource: root.iconPrefix + "info.svg"
             toolTipText: root.inspectorVisible
-                         ? qsTranslate("TopToolbar.ui", "Hide inspector")
-                         : qsTranslate("TopToolbar.ui", "Show inspector (Properties, Histogram & RAW/YUV)")
+                         ? qsTranslate("TopToolbar", "Hide inspector")
+                         : qsTranslate("TopToolbar", "Show inspector (Properties, Histogram & RAW/YUV)")
             shortcutText: PlatformInfo.shortcut("⌘I", "Alt+Enter")
             onClicked: root.inspectorRequested()
         }
@@ -186,7 +185,7 @@ Row {
         padding: 0
         hoverEnabled: true
         focusPolicy: Qt.StrongFocus
-        Accessible.name: qsTranslate("TopToolbar.ui", "Compare (%1)").arg(root.compareSelectionCount)
+        Accessible.name: qsTranslate("TopToolbar", "Compare (%1)").arg(root.compareSelectionCount)
         onClicked: root.compareRequested()
         background: Rectangle {
             radius: 7
@@ -216,7 +215,7 @@ Row {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTranslate("TopToolbar.ui", "Compare (%1)").arg(root.compareSelectionCount)
+                    text: qsTranslate("TopToolbar", "Compare (%1)").arg(root.compareSelectionCount)
                     color: Theme.primaryButtonText
                     font.family: Theme.uiFont
                     font.pixelSize: 12

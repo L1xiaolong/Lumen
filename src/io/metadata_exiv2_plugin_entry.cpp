@@ -3,15 +3,12 @@
 #include "io/metadata_reader.h"
 #include "io/metadata_writer.h"
 
-#if MVPVIEW_HAS_EXIV2
 #include <exiv2/exiv2.hpp>
-#endif
 
 namespace mvpview {
 
 void MetadataReader::decodeJpegExifApp1(QByteArrayView payload, int& orientation,
                                         QByteArray& thumbnail) {
-#if MVPVIEW_HAS_EXIV2
     if (payload.isEmpty()) return;
     try {
         const std::scoped_lock lock(exiv2MetadataMutex());
@@ -30,11 +27,6 @@ void MetadataReader::decodeJpegExifApp1(QByteArrayView payload, int& orientation
         }
     } catch (const Exiv2::Error&) {
     }
-#else
-    Q_UNUSED(payload);
-    Q_UNUSED(orientation);
-    Q_UNUSED(thumbnail);
-#endif
 }
 
 MVPVIEW_PLUGIN_EXPORT void lumen_exiv2_version(QString* out) {

@@ -2,9 +2,7 @@
 
 #include "io/metadata_exiv2_lock.h"
 #include "io/native_metadata.h"
-#if MVPVIEW_HAS_EXIV2
 #include "io/qfile_exiv2_io.h"
-#endif
 
 #include <QCache>
 #include <QDateTime>
@@ -21,14 +19,10 @@
 #include <stdexcept>
 #include <string_view>
 
-#if MVPVIEW_HAS_EXIV2
 #include <exiv2/exiv2.hpp>
-#endif
 
 namespace mvpview {
 namespace {
-
-#if MVPVIEW_HAS_EXIV2
 
 constexpr qsizetype kMaximumTextLength = 4096;
 constexpr qsizetype kMaximumWarningLength = 512;
@@ -425,29 +419,18 @@ void mapDescription(const Exiv2::ExifData& exif, const Exiv2::IptcData& iptc,
     }
 }
 
-#endif
-
 } // namespace
 
 bool MetadataReader::isAvailable() {
-#if MVPVIEW_HAS_EXIV2
     return true;
-#else
-    return false;
-#endif
 }
 
 QString MetadataReader::version() {
-#if MVPVIEW_HAS_EXIV2
     return QString::fromStdString(Exiv2::versionString());
-#else
-    return {};
-#endif
 }
 
 void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
-#if MVPVIEW_HAS_EXIV2
-    // XMP has process-global initialization state. Serializing this optional adapter keeps
+    // XMP has process-global initialization state. Serializing this adapter keeps
     // decoding deterministic until profiling justifies a narrower lock.
     static QCache<QString, CachedMetadata> cache(kMaximumCachedMetadataKiB);
     const QString key = cacheKey(metadata);
@@ -514,9 +497,6 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     if (!nativeWarning.isEmpty() && !metadata.metadataWarning.startsWith(nativeWarning))
         metadata.metadataWarning.prepend(nativeWarning + QLatin1Char('\n'));
     cache.insert(key, new CachedMetadata(cachedFrom(metadata)), cacheCost(metadata));
-#else
-    readNativeMetadata(path, metadata);
-#endif
 }
 
 } // namespace mvpview

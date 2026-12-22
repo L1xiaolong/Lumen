@@ -1,5 +1,6 @@
 #include "browser/thumbnail_model.h"
 
+#include "core/format_registry.h"
 #include "core/format_utils.h"
 #include "io/directory_snapshot_store.h"
 #include "io/image_loader.h"
@@ -51,18 +52,6 @@ QPixmap folderPlaceholder() {
     return bundled.isNull() ? textPlaceholder(QStringLiteral("Folder")) : bundled;
 }
 
-const QSet<QString>& rawTypeSetLower() {
-    static const QSet<QString> types = {
-        QStringLiteral("raw"), QStringLiteral("rkraw"), QStringLiteral("dng"), QStringLiteral("cr2"),
-        QStringLiteral("cr3"), QStringLiteral("nef"), QStringLiteral("nrw"), QStringLiteral("arw"),
-        QStringLiteral("sr2"), QStringLiteral("srf"), QStringLiteral("raf"), QStringLiteral("orf"),
-        QStringLiteral("orw"), QStringLiteral("rw2"), QStringLiteral("pef"), QStringLiteral("iiq"),
-        QStringLiteral("3fr"), QStringLiteral("erf"), QStringLiteral("mef"), QStringLiteral("mos"),
-        QStringLiteral("mrw"), QStringLiteral("x3f")
-    };
-    return types;
-}
-
 QString normalizedSuffixLower(const ImageFileRecord& file) {
     if (!file.fileType.isEmpty()) return file.fileType.toLower();
     const qsizetype dot = file.fileName.lastIndexOf(QLatin1Char('.'));
@@ -95,11 +84,12 @@ void incrementFormatCount(ThumbnailModel::FormatCounts& counts, ThumbnailModel::
 
 ThumbnailModel::FormatCategory ThumbnailModel::classifyRecord(const ImageFileRecord& record) {
     if (record.isDirectory) return FormatCategory::Folder;
-    const QString ext = normalizedSuffixLower(record);
-    if (rawTypeSetLower().contains(ext)) return FormatCategory::Raw;
-    if (ext == QStringLiteral("yuv")) return FormatCategory::Yuv;
-    if (ext == QStringLiteral("exr") || ext == QStringLiteral("jxl") || ext == QStringLiteral("hdr")) {
-        return FormatCategory::Hdr;
+    switch (FormatRegistry::classifySuffix(normalizedSuffixLower(record))) {
+    case ImageFormatCategory::Folder: return FormatCategory::Folder;
+    case ImageFormatCategory::Raw: return FormatCategory::Raw;
+    case ImageFormatCategory::Yuv: return FormatCategory::Yuv;
+    case ImageFormatCategory::Hdr: return FormatCategory::Hdr;
+    case ImageFormatCategory::Standard: return FormatCategory::Standard;
     }
     return FormatCategory::Standard;
 }

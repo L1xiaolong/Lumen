@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "."
+import MvpViewQml
 
 Dialog {
     id: root
@@ -95,7 +95,7 @@ Dialog {
                 Layout.alignment: Qt.AlignVCenter
                 sourceSize: Theme.iconSourceSize(28, 28, Screen.devicePixelRatio)
                 smooth: true
-                source: "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none'><path fill='%235B5BD6' d='M244 64C250 61 256 65 256 72V246H220V358L84 428C73 434 64 428 64 415V168C64 150 73 136 90 128L244 64Z'/><path fill='%23A5A5FF' d='M428 86C438 81 448 88 448 100V356C448 374 439 387 422 393L256 448C246 452 238 448 238 438V270H274V158L428 86Z'/></svg>"
+                source: "qrc:/brand/logo.svg"
             }
 
             ColumnLayout {
@@ -289,7 +289,7 @@ Dialog {
                 }
             }
 
-            ProgressBar {
+            AppProgressBar {
                 id: progressBar
                 objectName: "inAppUpdateProgress"
                 Layout.fillWidth: true
@@ -300,45 +300,6 @@ Dialog {
                 value: Math.max(0, root.controller.updateDownloadProgress)
                 implicitHeight: 3
                 Accessible.name: qsTr("Update progress")
-
-                background: Rectangle {
-                    implicitHeight: 3
-                    radius: 1.5
-                    color: Theme.opticalGray
-                }
-
-                contentItem: Item {
-                    implicitHeight: 3
-                    clip: true
-
-                    Rectangle {
-                        visible: !progressBar.indeterminate
-                        width: progressBar.visualPosition * parent.width
-                        height: parent.height
-                        radius: 1.5
-                        color: Theme.accent
-                        Behavior on width { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
-                    }
-
-                    Rectangle {
-                        id: indeterminateRunner
-                        visible: progressBar.indeterminate && root.busy
-                        width: Math.max(48, parent.width * 0.32)
-                        height: parent.height
-                        radius: 1.5
-                        color: Theme.accent
-                        SequentialAnimation on x {
-                            running: indeterminateRunner.visible
-                            loops: Animation.Infinite
-                            NumberAnimation {
-                                from: -indeterminateRunner.width
-                                to: progressBar.width
-                                duration: 1100
-                                easing.type: Easing.InOutQuad
-                            }
-                        }
-                    }
-                }
             }
         }
 

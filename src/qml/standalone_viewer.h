@@ -9,13 +9,14 @@
 
 #include <QFileSystemWatcher>
 #include <QPointer>
+#include <QQuickWindow>
 #include <QTimer>
+#include <QtQml/qqmlregistration.h>
 
 #include <memory>
 
 class QQmlApplicationEngine;
 class QQmlComponent;
-class QQuickWindow;
 class QScreen;
 
 namespace mvpview {
@@ -24,6 +25,8 @@ class AppSettings;
 
 class StandaloneViewer final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(bool includeSiblings READ includeSiblings NOTIFY includeSiblingsChanged)
     Q_PROPERTY(bool active READ isActive NOTIFY activeChanged)
     Q_PROPERTY(bool canUndoOperation READ canUndoOperation NOTIFY undoStateChanged)

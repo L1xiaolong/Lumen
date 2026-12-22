@@ -1,8 +1,7 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "Mvp"
-import "Pages"
 
 ApplicationWindow {
     id: window
@@ -16,13 +15,13 @@ ApplicationWindow {
     title: qsTr("Lumen")
     // Keep the title for task switching and accessibility; omit its visible
     // decoration so the toolbar and system caption occupy a single surface.
-    flags: windowChrome.supported
+    flags: AppRuntime.windowChrome && AppRuntime.windowChrome.supported
            ? Qt.Window | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint
              | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
              | Qt.WindowCloseButtonHint | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
            : Qt.Window
     topPadding: 0
-    readonly property real unifiedTitleBarHeight: windowChrome.supported ? 44 : 0
+    readonly property real unifiedTitleBarHeight: AppRuntime.windowChrome && AppRuntime.windowChrome.supported ? 44 : 0
     readonly property rect titleBarLeftControls: showingCompare && comparePage
         ? comparePage.titleBarLeftControls
         : browsePage ? browsePage.titleBarLeftControls : Qt.rect(0, 0, 0, 0)
@@ -62,12 +61,13 @@ ApplicationWindow {
     // banner, a diagnostic report from the previous session, or an asynchronously discovered
     // update. When none can, the column's whole subtree stays uninstantiated.
     readonly property bool noticeContentPossible:
-        appSettings.installedUpdateVersion.length > 0 ||
-        (typeof diagnosticsController !== "undefined" &&
-         diagnosticsController.previousExit.length > 0) ||
-        appSettings.automaticUpdateAvailable
+        (AppRuntime.appSettings && AppRuntime.appSettings.installedUpdateVersion.length > 0) ||
+        (AppRuntime.diagnosticsController &&
+         AppRuntime.diagnosticsController.previousExit.length > 0) ||
+        (AppRuntime.appSettings && AppRuntime.appSettings.automaticUpdateAvailable)
+    readonly property var updateDialog: updateDialogLoader.item
     readonly property bool modalVisible:
-        Boolean(updateDialogLoader.item && updateDialogLoader.item.visible) ||
+        Boolean(updateDialog && updateDialog.visible) ||
         Boolean(settingsCard && settingsCard.visible) ||
         Boolean(aboutDialog && aboutDialog.visible)
     readonly property bool pageModalVisible:
@@ -100,13 +100,14 @@ ApplicationWindow {
     }
     function openUpdateDialog() {
         updateDialogLoader.active = true
-        if (updateDialogLoader.item) updateDialogLoader.item.open()
+        if (updateDialog) updateDialog.open()
     }
     function checkForUpdatesFromMenu() {
-        if (["available", "downloaded", "ready"].indexOf(appSettings.updateState) >= 0) {
+        if (AppRuntime.appSettings && ["available", "downloaded", "ready"].indexOf(AppRuntime.appSettings.updateState) >= 0) {
             window.openUpdateDialog()
         } else {
-            appSettings.checkForUpdates(true)
+            if (AppRuntime.appSettings)
+                AppRuntime.appSettings.checkForUpdates(true)
             openSettings(0)
         }
     }
@@ -121,7 +122,7 @@ ApplicationWindow {
         ? imageViewer.Overlay.overlay : window.Overlay.overlay
     property var pendingFullScreenPaths: []
     property int pendingFullScreenIndex: 0
-    property QtObject fullScreenSourcePane: null
+    property BrowseController fullScreenSourcePane: null
     property bool forceApplicationClose: false
     property bool applicationExitPending: false
     // Coalesces focus-recovery attempts for the viewer window so activation changes
@@ -132,7 +133,7 @@ ApplicationWindow {
     function screenAtWindowCenter() {
         const centerX = x + width / 2
         const centerY = y + height / 2
-        const screens = Qt.application.screens
+        const screens = Application.screens
         for (let i = 0; i < screens.length; ++i) {
             const candidate = screens[i]
             if (centerX >= candidate.virtualX && centerX < candidate.virtualX + candidate.width
@@ -170,7 +171,7 @@ ApplicationWindow {
         }
         fullScreenPage.forceActiveFocus()
         if (!fullScreenPage.imageLoading &&
-                (fullScreenPage.imageError.length > 0 || workspaceServices.fullScreenRawParametersRequired()))
+                (fullScreenPage.imageError.length > 0 || AppRuntime.workspaceServices.fullScreenRawParametersRequired()))
             fullScreenTransitioning = false
     }
 
@@ -187,7 +188,7 @@ ApplicationWindow {
             // its canvas was destroyed. Set the screen on a new window before adding the canvas.
             imageViewer = imageViewerComponent.createObject(window, { screen: screenAtWindowCenter() })
             if (imageViewer)
-                workspaceServices.fullScreenPresentation.prepare(imageViewer)
+                AppRuntime.workspaceServices.fullScreenPresentation.prepare(imageViewer)
         }
         fullScreenUsesWindow = imageViewer !== null
         fullScreenTransitioning = true
@@ -199,11 +200,11 @@ ApplicationWindow {
     function closeCompare() {
         if (!showingCompare)
             return
-        workspaceServices.closeCompareSession()
+        AppRuntime.workspaceServices.closeCompareSession()
         showingCompare = false
         compareLoader.active = false
         Qt.callLater(function() {
-            workspaceServices.trimQmlEngineCache()
+            AppRuntime.workspaceServices.trimQmlEngineCache()
             if (browsePage) browsePage.forceActiveFocus()
         })
     }
@@ -212,7 +213,7 @@ ApplicationWindow {
         if (!showingFullScreen && !fullScreenTransitioning)
             return
 
-        const lastViewedPath = workspaceServices.currentFullScreenPath()
+        const lastViewedPath = AppRuntime.workspaceServices.currentFullScreenPath()
         const sourcePane = fullScreenSourcePane
         const viewer = imageViewer
         if (viewer)
@@ -223,7 +224,7 @@ ApplicationWindow {
         pendingFullScreenPaths = []
         if (settingsCard && settingsCard.visible)
             settingsCard.close()
-        workspaceServices.closeFullScreenSession()
+        AppRuntime.workspaceServices.closeFullScreenSession()
         if (viewer) {
             // The viewer presentation kept the browser window hidden so it could not
             // render while covered. Restore it before handing activation back, and keep
@@ -242,7 +243,7 @@ ApplicationWindow {
         if (sourcePane && lastViewedPath.length > 0)
             sourcePane.selectViewedImage(lastViewedPath)
         Qt.callLater(function() {
-            workspaceServices.trimQmlEngineCache()
+            AppRuntime.workspaceServices.trimQmlEngineCache()
             if (browsePage) browsePage.forceActiveFocus()
         })
     }
@@ -251,8 +252,8 @@ ApplicationWindow {
         if (applicationExitPending)
             return
         applicationExitPending = true
-        workspaceServices.closeCompareSession()
-        workspaceServices.closeFullScreenSession()
+        AppRuntime.workspaceServices.closeCompareSession()
+        AppRuntime.workspaceServices.closeFullScreenSession()
         pendingFullScreenPaths = []
         fullScreenTransitioning = false
         if (imageViewer)
@@ -279,9 +280,9 @@ ApplicationWindow {
 
         close.accepted = true
         if (!forceApplicationClose && !applicationExitPending &&
-                typeof standaloneViewer !== "undefined" && standaloneViewer && standaloneViewer.active) {
-            workspaceServices.closeCompareSession()
-            workspaceServices.closeFullScreenSession()
+                AppRuntime.standaloneViewer && AppRuntime.standaloneViewer.active) {
+            AppRuntime.workspaceServices.closeCompareSession()
+            AppRuntime.workspaceServices.closeFullScreenSession()
             pendingFullScreenPaths = []
             fullScreenTransitioning = false
             if (imageViewer)
@@ -328,7 +329,7 @@ ApplicationWindow {
             visible: false
             onVisibleChanged: {
                 if (window.imageViewer === viewer)
-                    workspaceServices.fullScreenPresentation.setActive(visible)
+                    AppRuntime.workspaceServices.fullScreenPresentation.setActive(visible)
             }
             onClosing: function(close) {
                 if (window.forceApplicationClose || window.applicationExitPending)
@@ -343,18 +344,18 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        if (appSettings.updateState === "error" && appSettings.latestVersion.length > 0)
+        if (AppRuntime.appSettings && AppRuntime.appSettings.updateState === "error" && AppRuntime.appSettings.latestVersion.length > 0)
             Qt.callLater(window.openUpdateDialog)
-        if (initialFullScreenPaths.length > 0)
-            Qt.callLater(function() { window.openFullScreen(initialFullScreenPaths, 0, null) })
-        else if (initialComparePaths.length >= 2)
-            window.openCompare(initialComparePaths)
-        if (showSettingsOnStartup) {
-            window.openSettings(settingsStartupSection)
+        if (AppRuntime.initialFullScreenPaths.length > 0)
+            Qt.callLater(function() { window.openFullScreen(AppRuntime.initialFullScreenPaths, 0, null) })
+        else if (AppRuntime.initialComparePaths.length >= 2)
+            window.openCompare(AppRuntime.initialComparePaths)
+        if (AppRuntime.showSettingsOnStartup) {
+            window.openSettings(AppRuntime.settingsStartupSection)
         }
     }
     Connections {
-        target: browseController
+        target: AppRuntime.browseController
         function onCompareRequested(paths) {
             window.openCompare(paths)
         }
@@ -369,19 +370,19 @@ ApplicationWindow {
         id: browseLoader
         anchors.fill: parent
         active: window.browseActivated
-        asynchronous: typeof uiTestSynchronousStartup === "undefined" || !uiTestSynchronousStartup
+        asynchronous: !AppRuntime.uiTestSynchronousStartup
         visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
         sourceComponent: Component {
             BrowsePage {
                 id: browsePage
                 anchors.fill: parent
                 titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
-                captionButtonsWidth: windowChrome.captionButtonsWidth
-                controller: browseController.activePane
+                captionButtonsWidth: AppRuntime.windowChrome ? AppRuntime.windowChrome.captionButtonsWidth : 0
+                controller: AppRuntime.browseController.activePane
                 enabled: !window.fullScreenUsesWindow
-                workspaceController: browseController
-                services: workspaceServices
-                settingsController: appSettings
+                workspaceController: AppRuntime.browseController
+                services: AppRuntime.workspaceServices
+                settingsController: AppRuntime.appSettings
                 visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
                 externalModalVisible: window.modalVisible
                 onFullScreenRequested: function(paths, initialIndex) {
@@ -395,12 +396,12 @@ ApplicationWindow {
     }
     onVisibleChanged: if (visible) browseActivated = true
     Binding {
-        target: windowChrome
+        target: AppRuntime.windowChrome
         property: "modalActive"
         value: window.modalVisible
     }
     Binding {
-        target: windowChrome
+        target: AppRuntime.windowChrome
         property: "captionButtonsEnabled"
         value: !window.showingFullScreen && !window.modalVisible
     }
@@ -409,12 +410,12 @@ ApplicationWindow {
         anchors.top: parent.top
         anchors.right: parent.right
         z: 200
-        active: windowChrome.supported
+        active: AppRuntime.windowChrome && AppRuntime.windowChrome.supported
         visible: active && window.visibility !== Window.FullScreen
         sourceComponent: Component {
             WindowCaptionButtons {
                 objectName: "windowCaptionButtons"
-                controller: windowChrome
+                controller: AppRuntime.windowChrome
                 enabled: !window.fullScreenUsesWindow && !window.modalVisible
                 maximized: window.visibility === Window.Maximized
                 forceDark: window.showingCompare
@@ -433,19 +434,20 @@ ApplicationWindow {
         asynchronous: true
         visible: window.showingCompare && compareLoader.status === Loader.Ready && !window.showingFullScreen
         onLoaded: {
-            if (window.pendingComparePaths.length >= 2) {
-                item.open(window.pendingComparePaths)
+            const page = window.comparePage
+            if (page && window.pendingComparePaths.length >= 2) {
+                page.open(window.pendingComparePaths)
                 window.pendingComparePaths = []
             }
         }
         sourceComponent: Component {
     ComparePage {
         titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
-        captionButtonsWidth: windowChrome.captionButtonsWidth
-        controller: workspaceServices.compareController
-        undoController: browseController.activePane
+        captionButtonsWidth: AppRuntime.windowChrome ? AppRuntime.windowChrome.captionButtonsWidth : 0
+        controller: AppRuntime.workspaceServices.compareController
+        undoController: AppRuntime.browseController.activePane
         externalModalVisible: window.modalVisible
-        settingsController: appSettings
+        settingsController: AppRuntime.appSettings
         onCloseRequested: window.closeCompare()
     }
 
@@ -461,13 +463,13 @@ ApplicationWindow {
         onLoaded: window.beginFullScreenView()
         sourceComponent: Component {
             FullScreenPage {
-                controller: workspaceServices.fullScreenController
-                workspaceController: browseController
-                undoController: browseController.activePane
-                rawController: workspaceServices.fullScreenRawParametersController
+                controller: AppRuntime.workspaceServices.fullScreenController
+                workspaceController: AppRuntime.browseController
+                undoController: AppRuntime.browseController.activePane
+                rawController: AppRuntime.workspaceServices.fullScreenRawParametersController
                 externalModalVisible: window.modalVisible
-                propertiesController: workspaceServices.fullScreenPropertiesController
-                settingsController: appSettings
+                propertiesController: AppRuntime.workspaceServices.fullScreenPropertiesController
+                settingsController: AppRuntime.appSettings
                 messageParent: window.presentationWindow.contentItem
                 onCloseRequested: window.closeFullScreen()
                 onImageFrameReady: window.fullScreenTransitioning = false
@@ -503,8 +505,8 @@ ApplicationWindow {
             ApplicationNotices {
                 updatesVisible: !window.showingFullScreen && !window.anyModalVisible
                 noticesVisible: !window.showingFullScreen && !window.anyModalVisible
-                settingsController: appSettings
-                diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
+                settingsController: AppRuntime.appSettings
+                diagnostics: AppRuntime.diagnosticsController
                 onDiagnosticsRequested: window.openSettings(3)
                 onUpdatesRequested: window.openUpdateDialog()
             }
@@ -517,18 +519,18 @@ ApplicationWindow {
         sourceComponent: Component {
             UpdateDialog {
                 parent: window.presentationOverlay
-                controller: appSettings
+                controller: AppRuntime.appSettings
                 onClosed: Qt.callLater(function() {
-                    if (updateDialogLoader.item && !updateDialogLoader.item.visible) {
+                    if (window.updateDialog && !window.updateDialog.visible) {
                         updateDialogLoader.active = false
-                        workspaceServices.trimQmlEngineCache()
+                        AppRuntime.workspaceServices.trimQmlEngineCache()
                     }
                 })
             }
         }
     }
     Connections {
-        target: appSettings
+        target: AppRuntime.appSettings
         function onUpdateDetailsRequested() { window.openUpdateDialog() }
     }
 
@@ -536,16 +538,18 @@ ApplicationWindow {
         id: aboutLoader
         active: false
         asynchronous: true
-        onLoaded: item.open()
+        onLoaded: {
+            if (window.aboutDialog) window.aboutDialog.open()
+        }
         sourceComponent: Component {
             AboutDialog {
                 parent: window.presentationOverlay
-                settingsController: appSettings
+                settingsController: AppRuntime.appSettings
                 onCheckForUpdatesRequested: window.checkForUpdatesFromMenu()
                 onClosed: Qt.callLater(function() {
-                    if (aboutLoader.item && !aboutLoader.item.visible) {
+                    if (window.aboutDialog && !window.aboutDialog.visible) {
                         aboutLoader.active = false
-                        workspaceServices.trimQmlEngineCache()
+                        AppRuntime.workspaceServices.trimQmlEngineCache()
                     }
                 })
             }
@@ -556,11 +560,16 @@ ApplicationWindow {
         id: settingsLoader
         active: false
         asynchronous: true
-        onLoaded: { item.currentSection = window.pendingSettingsSection; item.open() }
+        onLoaded: {
+            if (window.settingsCard) {
+                window.settingsCard.currentSection = window.pendingSettingsSection
+                window.settingsCard.open()
+            }
+        }
         sourceComponent: Component {
             SettingsCard {
                 parent: window.presentationOverlay
-                settingsController: appSettings
+                settingsController: AppRuntime.appSettings
                 onUpdateDetailsRequested: window.openUpdateDialog()
                 onClosed: {
                     const target = window.settingsReturnFocus
@@ -570,13 +579,13 @@ ApplicationWindow {
                     else if (window.browsePage && window.browsePage.visible)
                         window.browsePage.forceActiveFocus()
                     Qt.callLater(function() {
-                        if (settingsLoader.item && !settingsLoader.item.visible) {
+                        if (window.settingsCard && !window.settingsCard.visible) {
                             settingsLoader.active = false
-                            workspaceServices.trimQmlEngineCache()
+                            AppRuntime.workspaceServices.trimQmlEngineCache()
                         }
                     })
                 }
-                diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
+                diagnostics: AppRuntime.diagnosticsController
             }
         }
     }
@@ -587,8 +596,8 @@ ApplicationWindow {
         enabled: window.presentationWindow.active &&
                   !window.anyModalVisible && !shortcutContext.textInputFocused
         sequence: {
-            const revision = appSettings.shortcutsRevision
-            return appSettings.shortcutFor("settings")
+            const revision = AppRuntime.appSettings ? AppRuntime.appSettings.shortcutsRevision : 0
+            return AppRuntime.appSettings ? AppRuntime.appSettings.shortcutFor("settings") : ""
         }
         onActivated: window.openSettings()
     }

@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QStringList>
 #include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
 
 QT_BEGIN_NAMESPACE
 class QTimer;
@@ -18,6 +19,8 @@ class ImageLoader;
 // the dialog only renders controls and forwards edited values.
 class RawParametersController final : public QObject {
     Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QString path READ path NOTIFY stateChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap values READ values NOTIFY stateChanged)

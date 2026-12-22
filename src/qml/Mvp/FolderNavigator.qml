@@ -1,9 +1,7 @@
 pragma ComponentBehavior: Bound
-// qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
 import MvpViewQml
-import "."
 
 // Minimalist Codex/Linear-style sidebar:
 // - Top bar aligned with right-hand PaneHeader (collapse toggle only)
