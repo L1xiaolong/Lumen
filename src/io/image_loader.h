@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 
 #include <deque>
+#include <list>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -46,6 +47,8 @@ class LoadHandle final {
     struct State {
         std::atomic_bool cancelled{false};
         std::shared_ptr<std::atomic_int> activeConsumers;
+        std::weak_ptr<ResultBufferBudget> workingBudget;
+        std::weak_ptr<ResultBufferBudget> resultBudget;
         QMutex nextMutex;
         std::shared_ptr<State> next;
     };
@@ -109,6 +112,9 @@ class ImageLoader final : public QObject {
     [[nodiscard]] bool fastScrolling() const;
     void clearCache();
     void invalidatePaths(const QStringList& paths);
+    // Drops cached file stat entries for a directory/file on QFileSystemWatcher notifications
+    // without discarding decoded frames whose (size, mtime) still match after re-stat.
+    void invalidateFileSnapshots(const QString& pathOrDirectory);
     // Releases large preview/full-resolution frames while retaining inexpensive thumbnails.
     void clearTransientCaches();
     void preserveViewerPreviews(bool enabled) { preserveViewerPreviews_ = enabled; }
@@ -154,12 +160,24 @@ class ImageLoader final : public QObject {
         QString absolutePath;
         qint64 size = 0;
         qint64 modifiedMs = 0;
+        qint64 validatedAtMs = 0;
+        int presetRevision = 0;
         bool browsable = false;
         bool rawParametersChecked = false;
         std::optional<RawImageParameters> inferredRawParameters;
     };
-    // Hints only. Every actual request revalidates on a worker before using pixels.
-    QHash<QString, FileSnapshot> fileSnapshots_;
+    struct FileSnapshotNode {
+        FileSnapshot snapshot;
+        std::list<QString>::iterator lruIt;
+    };
+    static constexpr qsizetype kMaxFileSnapshots = 4096;
+    static constexpr qint64 kStatCacheTtlMs = 2000;
+    QElapsedTimer statClock_;
+    std::list<QString> fileSnapshotOrder_;
+    QHash<QString, FileSnapshotNode> fileSnapshots_;
+    void putFileSnapshot(const QString& path, FileSnapshot snapshot);
+    std::optional<FileSnapshot> freshFileSnapshot(const QString& path, bool requireRawChecked);
+    void clearFileSnapshots();
     int rawPresetRevision_ = 0;
     [[nodiscard]] LoadHandle requestImpl(quint64 requestId, DecodeRequest request,
                                          Callback callback, int priority, bool viewportManaged = true,
@@ -203,6 +221,7 @@ class ImageLoader final : public QObject {
     std::shared_ptr<ResultBufferBudget> decodeWorkingBudget_ =
         std::make_shared<ResultBufferBudget>(512LL * 1024 * 1024);
     QThreadPool writePool_;
+    QThreadPool retirePool_;
     std::shared_ptr<std::atomic_int> pendingWrites_ = std::make_shared<std::atomic_int>(0);
     int parallelRunning_ = 0;
     int serializedRunning_ = 0;

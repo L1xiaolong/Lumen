@@ -202,6 +202,7 @@ Rectangle {
     }
 
     onFlattenedNodesChanged: {
+        syncProjectTreeModel()
         if (workspaceController && workspaceController.watchExpandedFolders !== undefined) {
             const folders = flattenedNodes.filter(node => node.expanded).map(node => node.path)
             workspaceController.watchExpandedFolders(folders)
@@ -574,6 +575,55 @@ Rectangle {
         onClicked: root.newFolderRequested(root.currentPath)
     }
 
+    ListModel { id: projectTreeModel }
+
+    function syncProjectTreeModel() {
+        const nodes = root.flattenedNodes || []
+        const savedY = projectListView.savedScrollY
+        let i = 0
+        while (i < nodes.length && i < projectTreeModel.count) {
+            const target = nodes[i]
+            const existingPath = projectTreeModel.get(i).path
+            if (existingPath === target.path) {
+                const row = projectTreeModel.get(i)
+                if (row.name !== target.name) projectTreeModel.setProperty(i, "name", target.name)
+                if (row.depth !== target.depth) projectTreeModel.setProperty(i, "depth", target.depth)
+                if (row.isRoot !== target.isRoot) projectTreeModel.setProperty(i, "isRoot", target.isRoot)
+                if (row.pinned !== target.pinned) projectTreeModel.setProperty(i, "pinned", target.pinned)
+                if (row.hasChildren !== target.hasChildren) projectTreeModel.setProperty(i, "hasChildren", target.hasChildren)
+                if (row.expanded !== target.expanded) projectTreeModel.setProperty(i, "expanded", target.expanded)
+                ++i
+            } else {
+                // Check if target.path exists later (rows were collapsed/removed before it)
+                let foundExisting = -1
+                for (let j = i + 1; j < projectTreeModel.count; ++j) {
+                    if (projectTreeModel.get(j).path === target.path) {
+                        foundExisting = j
+                        break
+                    }
+                }
+                if (foundExisting > i) {
+                    projectTreeModel.remove(i, foundExisting - i)
+                } else {
+                    projectTreeModel.insert(i, target)
+                    ++i
+                }
+            }
+        }
+        if (projectTreeModel.count > nodes.length) {
+            projectTreeModel.remove(nodes.length, projectTreeModel.count - nodes.length)
+        }
+        while (i < nodes.length) {
+            projectTreeModel.append(nodes[i])
+            ++i
+        }
+        if (savedY > 0 && projectListView.contentHeight > projectListView.height) {
+            projectListView.contentY = Math.min(savedY, Math.max(0, projectListView.contentHeight - projectListView.height))
+        }
+    }
+
+    Component.onCompleted: syncProjectTreeModel()
+
     // 3. Curated Projects & Sub-Projects Tree
     ListView {
         id: projectListView
@@ -593,17 +643,9 @@ Rectangle {
         keyNavigationEnabled: true
         keyNavigationWraps: false
         highlightFollowsCurrentItem: true
-        model: root.flattenedNodes
+        model: projectTreeModel
         property real savedScrollY: 0
         onContentYChanged: if (!moving && contentHeight > height) savedScrollY = contentY
-        onModelChanged: {
-            const targetY = savedScrollY
-            Qt.callLater(function() {
-                if (projectListView.contentHeight > projectListView.height) {
-                    projectListView.contentY = Math.min(targetY, Math.max(0, projectListView.contentHeight - projectListView.height))
-                }
-            })
-        }
         visible: !root.projectsCollapsed && root.projectItems.length > 0
         Accessible.role: Accessible.Tree
         Accessible.name: qsTr("Projects")
@@ -652,7 +694,8 @@ Rectangle {
 
         delegate: Item {
             id: nodeItem
-            required property var modelData
+            required property var model
+            readonly property var modelData: model
             required property int index
             Accessible.role: Accessible.TreeItem
             Accessible.name: modelData.name

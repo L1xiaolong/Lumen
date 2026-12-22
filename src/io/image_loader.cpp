@@ -84,6 +84,10 @@ void LoadHandle::cancel() const {
                !state_->activeConsumers->compare_exchange_weak(
                    consumers, consumers == 1 ? -1 : consumers - 1, std::memory_order_relaxed)) {
         }
+        if (consumers == 1) {
+            if (auto budget = state_->workingBudget.lock()) budget->wakeWaiters();
+            if (auto budget = state_->resultBudget.lock()) budget->wakeWaiters();
+        }
     }
 }
 
@@ -96,6 +100,7 @@ ImageLoader::ImageLoader(std::shared_ptr<const IImageDecoder> decoder, QObject* 
     : QObject(parent), decoder_(std::move(decoder)),
       diskCache_(diskCache ? std::move(diskCache) : std::make_shared<ThumbnailDiskCache>()) {
     Q_ASSERT(decoder_);
+    statClock_.start();
     RawPresetStore::preload();
     const auto cacheObserver = [ledger = cacheAccounting_](const ImageFramePtr& frame, bool added) {
         PixelStorageFootprint footprint; frame->appendPixelStorage(footprint);
@@ -117,6 +122,8 @@ ImageLoader::ImageLoader(std::shared_ptr<const IImageDecoder> decoder, QObject* 
     serializedPool_.setMaxThreadCount(1);
     serializedPool_.setExpiryTimeout(10'000);
     writePool_.setMaxThreadCount(1);
+    retirePool_.setMaxThreadCount(1);
+    retirePool_.setExpiryTimeout(10'000);
     dispatchTimer_.setInterval(16);
     connect(&dispatchTimer_, &QTimer::timeout, this, &ImageLoader::dispatch);
     dispatchWake_.setSingleShot(true);
@@ -143,6 +150,7 @@ ImageLoader::~ImageLoader() {
     fullCache_.clear();
     sourceCache_->setRetirer({});
     writePool_.waitForDone();
+    retirePool_.waitForDone();
 }
 
 LoadHandle ImageLoader::request(quint64 requestId, DecodeRequest request, Callback callback,
@@ -227,17 +235,90 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                                     int priority, bool viewportManaged, std::optional<FileSnapshot> snapshot) {
     Q_ASSERT(thread() == QThread::currentThread());
     if (!snapshot) {
+        if (!request.rawParameters) request.rawParameters = rawParameters(request.path);
+        const bool inferParameters = !request.rawParameters && !request.metadataSource &&
+                                     RawPresetStore::isHeaderlessImage(request.path);
+        // Zero-hop fast path: when the path has a fresh FileSnapshot (within TTL and not
+        // invalidated by QFileSystemWatcher / edits), serve RAM-cached frames synchronously
+        // without spawning a worker stat job or round-tripping through QueuedConnection.
+        if (auto fresh = freshFileSnapshot(request.path, inferParameters)) {
+            if (!request.metadataSource && fresh->browsable) {
+                DecodeRequest probe = request;
+                if (probe.purpose == DecodePurpose::Preview && probe.maximumSize.isValid()) {
+                    const int edge = std::max(probe.maximumSize.width(), probe.maximumSize.height());
+                    for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
+                        if (edge <= bucket) { probe.maximumSize = QSize(bucket, bucket); break; }
+                    }
+                }
+                if (!probe.rawParameters) probe.rawParameters = fresh->inferredRawParameters;
+                const bool rockchip = RawImageDecoder::isRockchipRaw(probe.path);
+                if (!probe.rawParameters && !rockchip &&
+                    decoder_->executionMode(probe.path) == DecodeExecutionMode::Parallel) {
+                    probe.requireDisplayImage = false;
+                }
+                const QString decoderIdentity = decoder_->cacheIdentity();
+                const auto candidateKey = [&fresh, &decoderIdentity](const DecodeRequest& candidate) {
+                    return cacheKeyPrefix(candidate, fresh->absolutePath, fresh->size, fresh->modifiedMs) +
+                        QLatin1Char('|') +
+                        (candidate.rawParameters ? candidate.rawParameters->cacheKey() : QStringLiteral("encoded")) +
+                        QLatin1Char('|') + decoderIdentity;
+                };
+                ImageFramePtr hit;
+                if (probe.purpose == DecodePurpose::Preview) {
+                    DecodeRequest candidate = probe;
+                    candidate.purpose = DecodePurpose::Full;
+                    candidate.maximumSize = {};
+                    hit = fullCache_.get(candidateKey(candidate));
+                    if (!hit) {
+                        for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
+                            if (bucket < probe.maximumSize.width()) continue;
+                            candidate = probe;
+                            candidate.maximumSize = QSize(bucket, bucket);
+                            if ((hit = previewCache_.get(candidateKey(candidate)))) break;
+                        }
+                    }
+                } else if (probe.purpose == DecodePurpose::Thumbnail) {
+                    const int edge = std::max(probe.maximumSize.width(), probe.maximumSize.height());
+                    for (const int bucket : {128, 256, 384, 512}) {
+                        if (bucket < edge) continue;
+                        DecodeRequest candidate = probe;
+                        candidate.maximumSize = QSize(bucket, bucket);
+                        if ((hit = thumbnailCache_.get(candidateKey(candidate)))) break;
+                    }
+                }
+                if (!hit) hit = cacheFor(probe.purpose).get(candidateKey(probe));
+                if (hit) {
+                    if (probe.purpose == DecodePurpose::Preview && priority >= 100) {
+                        scheduleJpegStripes(probe.path, hit->metadata.sourceSize);
+                    }
+                    if (probe.purpose == DecodePurpose::Thumbnail) {
+                        const QSize sourceSize = hit->metadata.sourceSize.isValid()
+                                                     ? hit->metadata.sourceSize
+                                                     : hit->descriptor.size;
+                        const int validBits = hit->rawParameters
+                                                  ? hit->rawParameters->validBits()
+                                                  : hit->descriptor.validBits;
+                        if (!probe.frameIndex) emit thumbnailMetadataReady(probe.path, sourceSize, validBits);
+                    }
+                    callback(requestId, {std::move(hit), {}});
+                    return {};
+                }
+            }
+        }
         if (inFlight_.size() >= 512 && priority < 60) {
             callback(requestId, {{}, QStringLiteral("Background queue is full")});
             return {};
         }
-        if (!request.rawParameters) request.rawParameters = rawParameters(request.path);
-        const bool inferParameters = !request.rawParameters && !request.metadataSource &&
-                                     RawPresetStore::isHeaderlessImage(request.path);
         const int presetRevision = rawPresetRevision_;
-        const auto previous = inferParameters ? fileSnapshots_.value(request.path) : FileSnapshot{};
+        FileSnapshot previous;
+        if (inferParameters) {
+            const auto existing = fileSnapshots_.constFind(request.path);
+            if (existing != fileSnapshots_.cend()) previous = existing->snapshot;
+        }
         auto state = std::make_shared<LoadHandle::State>();
         state->activeConsumers = std::make_shared<std::atomic_int>(1);
+        state->workingBudget = decodeWorkingBudget_;
+        state->resultBudget = resultBufferBudget_;
         const QString key = QStringLiteral("stat:%1").arg(++nextInFlightGeneration_);
         InFlightRequest job;
         job.activeConsumers = state->activeConsumers;
@@ -259,6 +340,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                 info.browsable = readableImageSource(file);
                 info.size = file.size();
                 info.modifiedMs = file.lastModified().toMSecsSinceEpoch();
+                info.presetRevision = presetRevision;
                 if (info.browsable && inferParameters && !state->cancelled.load()) {
                     const bool unchanged = previous.rawParametersChecked &&
                                            previous.size == info.size && previous.modifiedMs == info.modifiedMs;
@@ -277,8 +359,8 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                 if (state->cancelled.load()) return;
                 const bool retry = inferParameters && presetRevision != self->rawPresetRevision_;
                 if (!retry) {
-                    if (self->fileSnapshots_.size() >= 512) self->fileSnapshots_.clear();
-                    self->fileSnapshots_.insert(request.path, info);
+                    info.validatedAtMs = self->statClock_.elapsed();
+                    self->putFileSnapshot(request.path, info);
                 }
                 auto next = self->requestImpl(requestId, std::move(request),
                     [state, callback = std::move(callback)](quint64 id, const DecodeResult& result) {
@@ -398,6 +480,8 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
         return {};
     }
     auto state = std::make_shared<LoadHandle::State>();
+    state->workingBudget = decodeWorkingBudget_;
+    state->resultBudget = resultBufferBudget_;
     if (auto found = inFlight_.find(key); found != inFlight_.end()) {
         int consumers = found->activeConsumers->load(std::memory_order_relaxed);
         while (consumers >= 0) {
@@ -427,9 +511,11 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
     inFlight.workingPriority = std::make_shared<std::atomic_int>(priority);
     inFlight.purpose = request.purpose;
     inFlight.viewportPriorityKnown = !viewports_.isEmpty();
-    // Resizing a cached preview does not enter the decoder's serialized pool.
-    // Retain the dispatch decision so completion returns the same worker slot.
+    // Resizing a cached preview or extracting an embedded RAW thumbnail does not
+    // enter the decoder's serialized full-decode pool. Retain the dispatch decision
+    // so completion returns the same worker slot.
     const bool serialized = !request.metadataSource && !thumbnailSource &&
+        request.purpose != DecodePurpose::Thumbnail &&
         decoder_->executionMode(request.path) == DecodeExecutionMode::Serialized;
     inFlight.serialized = serialized;
     inFlight.queuedAt.start();
@@ -730,12 +816,13 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                             bool currentLayout = true;
                             if (!headerlessKey.isEmpty()) {
                                 const QString explicitKey = self->rawParametersRevision(sourcePath);
-                                const auto snapshot = self->fileSnapshots_.constFind(sourcePath);
+                                const auto snapshotIt = self->fileSnapshots_.constFind(sourcePath);
                                 if (!explicitKey.isEmpty()) {
                                     currentLayout = explicitKey == headerlessKey;
-                                } else if (snapshot != self->fileSnapshots_.cend() && snapshot->rawParametersChecked) {
-                                    currentLayout = snapshot->inferredRawParameters &&
-                                        snapshot->inferredRawParameters->cacheKey() == headerlessKey;
+                                } else if (snapshotIt != self->fileSnapshots_.cend() &&
+                                           snapshotIt->snapshot.rawParametersChecked) {
+                                    currentLayout = snapshotIt->snapshot.inferredRawParameters &&
+                                        snapshotIt->snapshot.inferredRawParameters->cacheKey() == headerlessKey;
                                 } else {
                                     currentLayout = presetRevision == self->rawPresetRevision_;
                                 }
@@ -964,9 +1051,9 @@ void ImageLoader::prefetchAdjacentRawFrames(const QString& path, const RawImageP
     for (const auto& handle : rawPrefetchHandles_) handle.cancel();
     rawPrefetchHandles_.clear();
     if (fastScrolling() || hasInteractiveWork() || residentResourceBytes() > memoryBudget_ * 3 / 4) return;
-    const auto snapshot = fileSnapshots_.constFind(path);
-    if (snapshot == fileSnapshots_.cend() || !snapshot->browsable) return;
-    const int frameCount = availableFrameCount(snapshot->size, current);
+    const auto snapshotIt = fileSnapshots_.constFind(path);
+    if (snapshotIt == fileSnapshots_.cend() || !snapshotIt->snapshot.browsable) return;
+    const int frameCount = availableFrameCount(snapshotIt->snapshot.size, current);
     const int adjacentCount =
         (current.frameIndex > 0 ? 1 : 0) + (current.frameIndex + 1 < frameCount ? 1 : 0);
     const qsizetype estimatedFrameCost = estimatedFullFrameBytes(current);
@@ -1023,7 +1110,14 @@ void ImageLoader::invalidatePaths(const QStringList& paths) {
         }
         return false;
     };
-    fileSnapshots_.removeIf([&](auto it) { return matches(it.key()); });
+    for (auto it = fileSnapshots_.begin(); it != fileSnapshots_.end();) {
+        if (matches(it.key())) {
+            fileSnapshotOrder_.erase(it->lruIt);
+            it = fileSnapshots_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     const auto frameMatches = [&](const QString& key) { return matches(key.section('|', 0, 0)); };
     for (auto* cache : {&thumbnailCache_, &previewCache_, &fullCache_})
         cache->eraseIf(frameMatches);
@@ -1031,6 +1125,61 @@ void ImageLoader::invalidatePaths(const QStringList& paths) {
         if (key.startsWith("camera:")) return matches(key.section(':', 1, -5));
         return matches(key.section('|', 1, 1));
     });
+}
+
+void ImageLoader::invalidateFileSnapshots(const QString& pathOrDirectory) {
+    Q_ASSERT(thread() == QThread::currentThread());
+    if (pathOrDirectory.isEmpty() || fileSnapshots_.isEmpty()) return;
+    const QString target = PlatformPath::canonicalKey(PlatformPath::normalizeAbsolutePath(pathOrDirectory));
+    for (auto it = fileSnapshots_.begin(); it != fileSnapshots_.end();) {
+        const QString key = PlatformPath::canonicalKey(it->snapshot.absolutePath.isEmpty()
+                                                           ? PlatformPath::normalizeAbsolutePath(it.key())
+                                                           : it->snapshot.absolutePath);
+        const bool hit = (key == target) ||
+                         (key.size() > target.size() && key.startsWith(target) &&
+                          (target.endsWith(QLatin1Char('/')) || key.at(target.size()) == QLatin1Char('/')));
+        if (hit) {
+            fileSnapshotOrder_.erase(it->lruIt);
+            it = fileSnapshots_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ImageLoader::putFileSnapshot(const QString& path, FileSnapshot snapshot) {
+    auto found = fileSnapshots_.find(path);
+    if (found != fileSnapshots_.end()) {
+        found->snapshot = std::move(snapshot);
+        fileSnapshotOrder_.splice(fileSnapshotOrder_.begin(), fileSnapshotOrder_, found->lruIt);
+        return;
+    }
+    fileSnapshotOrder_.push_front(path);
+    fileSnapshots_.insert(path, FileSnapshotNode{std::move(snapshot), fileSnapshotOrder_.begin()});
+    while (fileSnapshots_.size() > kMaxFileSnapshots && !fileSnapshotOrder_.empty()) {
+        const QString oldest = fileSnapshotOrder_.back();
+        fileSnapshotOrder_.pop_back();
+        fileSnapshots_.remove(oldest);
+    }
+}
+
+std::optional<ImageLoader::FileSnapshot> ImageLoader::freshFileSnapshot(const QString& path,
+                                                                        bool requireRawChecked) {
+    auto found = fileSnapshots_.find(path);
+    if (found == fileSnapshots_.end()) return std::nullopt;
+    const qint64 age = statClock_.elapsed() - found->snapshot.validatedAtMs;
+    if (age < 0 || age > kStatCacheTtlMs) return std::nullopt;
+    if (requireRawChecked &&
+        (!found->snapshot.rawParametersChecked || found->snapshot.presetRevision != rawPresetRevision_)) {
+        return std::nullopt;
+    }
+    fileSnapshotOrder_.splice(fileSnapshotOrder_.begin(), fileSnapshotOrder_, found->lruIt);
+    return found->snapshot;
+}
+
+void ImageLoader::clearFileSnapshots() {
+    fileSnapshots_.clear();
+    fileSnapshotOrder_.clear();
 }
 
 void ImageLoader::clearCache() {
@@ -1070,7 +1219,7 @@ void ImageLoader::setViewerStandby(bool idle) {
     sourceCache_->setBudget(0);
     fullCache_.clear();
     thumbnailCache_.clear();
-    fileSnapshots_.clear();
+    clearFileSnapshots();
     // Keep a few recently decoded previews so the next open can bypass decoding.
     constexpr qsizetype previewBudget = 32LL * 1024 * 1024;
     previewCache_.setMaximumCost(std::min(previewBudget, memoryBudget_));
@@ -1111,7 +1260,7 @@ QString ImageLoader::rawParametersRevision(const QString& path) const {
 void ImageLoader::invalidateRawPresets() {
     Q_ASSERT(thread() == QThread::currentThread());
     ++rawPresetRevision_;
-    fileSnapshots_.clear();
+    clearFileSnapshots();
     emit rawPresetsChanged();
 }
 
@@ -1138,8 +1287,9 @@ bool ImageLoader::isCached(DecodeRequest request) const {
 
 ImageFramePtr ImageLoader::cachedFrame(DecodeRequest request) const {
     Q_ASSERT(thread() == QThread::currentThread());
-    const auto snapshot = fileSnapshots_.constFind(request.path);
-    if (snapshot == fileSnapshots_.cend() || !snapshot->browsable) return {};
+    const auto it = fileSnapshots_.constFind(request.path);
+    if (it == fileSnapshots_.cend() || !it->snapshot.browsable) return {};
+    const FileSnapshot* snapshot = &it->snapshot;
     const auto keyFor = [&](const DecodeRequest& candidate) {
         return cacheKeyPrefix(candidate, snapshot->absolutePath, snapshot->size, snapshot->modifiedMs) +
             QLatin1Char('|') + (candidate.rawParameters ? candidate.rawParameters->cacheKey() : QStringLiteral("encoded")) +
@@ -1339,12 +1489,12 @@ void ImageLoader::retireCacheOwner(std::shared_ptr<const void> owner, qsizetype 
     state->bytes.fetch_add(cost);
     ++state->owners;
 
-    writePool_.start([owner = std::move(owner), state, cost]() mutable {
+    retirePool_.start([owner = std::move(owner), state, cost]() mutable {
         owner.reset();
         state->bytes.fetch_sub(cost);
         --state->owners;
 
-    },100);
+    }, 100);
 }
 
 void ImageLoader::reclaimInactiveResources() {
@@ -1369,13 +1519,13 @@ void ImageLoader::reclaimInactiveResources() {
 
     retirementPending_->store(true);
     const auto pending = retirementPending_;
-    // Reuse the bounded single writer. One retirement batch may queue, ahead of
-    // pending compression tasks, without expanding ordinary decode concurrency.
-    writePool_.start([owners = std::move(retired), pending]() mutable {
+    // Run memory retirement on a dedicated thread so disk cache / JPEG stripe builds
+    // in writePool_ never block cache reclamation.
+    retirePool_.start([owners = std::move(retired), pending]() mutable {
         owners.clear();
 
         pending->store(false);
-    },100);
+    }, 100);
 }
 
 WeightedLruCache<ImageFrame>& ImageLoader::cacheFor(DecodePurpose purpose) {

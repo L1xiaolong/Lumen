@@ -34,25 +34,33 @@ CheckBox {
             border.width: 2
             border.color: Theme.accent
         }
-        Canvas {
+        Item {
             anchors.centerIn: parent
             visible: root.checked
             width: 12
             height: 12
-            antialiasing: true
-            onVisibleChanged: if (visible) requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                ctx.strokeStyle = Theme.primaryButtonText
-                ctx.lineWidth = 2
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.beginPath()
-                ctx.moveTo(2.2, 6.2)
-                ctx.lineTo(4.9, 9.0)
-                ctx.lineTo(9.8, 3.2)
-                ctx.stroke()
+            // Vector checkmark built from two antialiased strokes (replaces heavyweight 2D Canvas).
+            Rectangle {
+                x: 1.5
+                y: 6.5
+                width: 4.5
+                height: 1.9
+                radius: 0.95
+                rotation: 45
+                transformOrigin: Item.Center
+                antialiasing: true
+                color: Theme.primaryButtonText
+            }
+            Rectangle {
+                x: 3.7
+                y: 5.2
+                width: 7.4
+                height: 1.9
+                radius: 0.95
+                rotation: -50
+                transformOrigin: Item.Center
+                antialiasing: true
+                color: Theme.primaryButtonText
             }
         }
     }

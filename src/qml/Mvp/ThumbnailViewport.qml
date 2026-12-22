@@ -174,14 +174,27 @@ QtObject {
 
         candidates.sort(function(a, b) { return b.priority - a.priority })
         const limit = Math.max(visibleCount, Math.min(128, visibleCount * 3))
-        const entries = []
-        for (let i = 0; i < candidates.length; ++i) {
-            if (i < limit) entries.push({ path: candidates[i].path, priority: candidates[i].priority })
-            else candidates[i].item.thumbnailDemand = false
+        const count = Math.min(limit, candidates.length)
+        for (let i = count; i < candidates.length; ++i) {
+            candidates[i].item.thumbnailDemand = false
         }
-        // Publish priority before Images create their asynchronous responses.
-        if (controller.setThumbnailViewport !== undefined) controller.setThumbnailViewport(owner, entries, fast)
-        for (let i = 0; i < Math.min(limit, candidates.length); ++i)
+        // Publish priority before Images create their asynchronous responses using flat
+        // parallel arrays instead of allocating 128 QVariantMap objects per scroll frame.
+        if (controller.setThumbnailViewportLists !== undefined) {
+            const paths = new Array(count)
+            const prios = new Array(count)
+            for (let i = 0; i < count; ++i) {
+                paths[i] = candidates[i].path
+                prios[i] = candidates[i].priority
+            }
+            controller.setThumbnailViewportLists(owner, paths, prios, fast)
+        } else if (controller.setThumbnailViewport !== undefined) {
+            const entries = new Array(count)
+            for (let i = 0; i < count; ++i)
+                entries[i] = { path: candidates[i].path, priority: candidates[i].priority }
+            controller.setThumbnailViewport(owner, entries, fast)
+        }
+        for (let i = 0; i < count; ++i)
             candidates[i].item.thumbnailDemand = true
         if (fast && !moving && sceneWindow) sceneWindow.update()
     }

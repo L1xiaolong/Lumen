@@ -257,6 +257,28 @@ ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
         result.errors.append(message(QT_TRANSLATE_NOOP("ImageExport", "Could not read the RAW/YUV frames.")));
         return result;
     }
+    const QString sourceSuffix = sourceInfo.suffix().toLower();
+    const bool useQtStreamReader = !preserveRaw &&
+        !(format == QStringLiteral("jpg") && sourceSuffix == QStringLiteral("mpo")) &&
+#ifdef LUMEN_MULTIFRAME_DICOM
+        !isDicomFrameFormat(format) &&
+#endif
+        sourceSuffix != QStringLiteral("png") &&
+        !sequenceImageSuffixes().contains(sourceSuffix) &&
+        QtImageDecoder::supportedSuffixes().contains(sourceSuffix);
+
+    std::optional<QImageReader> streamReader;
+    bool streamReaderValid = false;
+    if (useQtStreamReader) {
+        streamReader.emplace(source.path);
+        if (!QtImageDecoder::isDisabledFormat(streamReader->format())) {
+            streamReader->setAutoTransform(true);
+            streamReaderValid = true;
+        } else {
+            streamReader.reset();
+        }
+    }
+
     QByteArray buffer(preserveRaw ? std::min<qsizetype>(rawBytes, 1024 * 1024) : 0, Qt::Uninitialized);
     for (int index = 0; index < count; ++index) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
@@ -283,8 +305,7 @@ ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
                     if (!RawPresetStore::saveSidecar(file.fileName(), parameters, &error) && error.isEmpty())
                         error = message(QT_TRANSLATE_NOOP("ImageExport", "Could not save the RAW/YUV parameters."));
                 }
-            } else if (format == QStringLiteral("jpg") && sourceInfo.suffix().compare(
-                           QStringLiteral("mpo"), Qt::CaseInsensitive) == 0) {
+            } else if (format == QStringLiteral("jpg") && sourceSuffix == QStringLiteral("mpo")) {
                 error = copyMpoFrame(file, source.path, index);
             }
 #ifdef LUMEN_MULTIFRAME_DICOM
@@ -292,7 +313,24 @@ ImageExportResult splitImageFrames(const ImageExportSource& source, int count,
                 error = copyDicomFrame(file, source.path, index);
             }
 #endif
-            else {
+            else if (streamReaderValid && streamReader) {
+                // Single-pass O(N) streaming decode for GIF/ICO/multi-frame Qt formats
+                // instead of reopening and seeking from frame 0 on every frame (O(N^2)).
+                // Qt's sequential handlers (including GIF) advance automatically on read().
+                QImage pixels = streamReader->read();
+                if (pixels.isNull() && index > 0 && streamReader->jumpToImage(index)) {
+                    pixels = streamReader->read();
+                }
+                if (pixels.isNull()) {
+                    error = streamReader->errorString().isEmpty()
+                        ? message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."))
+                        : streamReader->errorString();
+                }
+                if (error.isEmpty() && (format == QStringLiteral("jpg") || format == QStringLiteral("gif") ||
+                                        format == QStringLiteral("webp")))
+                    pixels = preparePixels(std::move(pixels), format == QStringLiteral("jpg"));
+                if (error.isEmpty()) error = writePixels(file, pixels, format);
+            } else {
                 QImage pixels;
                 error = readPixels(source, *decoder, pixels, index);
                 if (error.isEmpty() && (format == QStringLiteral("jpg") || format == QStringLiteral("gif") ||

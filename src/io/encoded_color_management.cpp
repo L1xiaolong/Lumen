@@ -44,7 +44,6 @@ QString profileFingerprint(const QByteArray& profile) {
 #if MVPVIEW_HAS_LCMS2
 
 constexpr qsizetype kMaximumColorWarningLength = 512;
-constexpr int kTransformRowsPerChunk = 64;
 
 QString boundedWarning(QString warning) {
     warning.replace(QChar::Null, QChar::ReplacementCharacter);
@@ -69,7 +68,6 @@ struct LcmsTransform {
     cmsHTRANSFORM transform = nullptr;
     QString sourceDescription;
     QString creationError;
-    QMutex useMutex;
 
     ~LcmsTransform() {
         if (transform) {
@@ -188,13 +186,15 @@ std::shared_ptr<LcmsTransform> createTransform(const QByteArray& profile,
 }
 
 struct TransformCache {
-    QMutex mutex;
     QHash<QByteArray, std::shared_ptr<LcmsTransform>> entries;
     QList<QByteArray> leastRecentlyUsed;
 };
 
-TransformCache& transformCache() {
-    static TransformCache cache;
+// Thread-local LittleCMS transform cache: every decode worker thread keeps its own
+// per-thread cmsHTRANSFORM instances so multi-core wide-gamut conversions run in full
+// lock-free parallel instead of serializing behind a shared transform mutex.
+TransformCache& threadTransformCache() {
+    thread_local TransformCache cache;
     return cache;
 }
 
@@ -202,20 +202,17 @@ std::shared_ptr<LcmsTransform> cachedTransform(const QByteArray& profile,
                                               const QString& fallbackDescription,
                                               TransformSampleFormat sampleFormat,
                                               DisplayColorSpace target) {
-    constexpr qsizetype kMaximumCachedTransforms = 12;
+    constexpr qsizetype kMaximumCachedTransforms = 8;
     QByteArray key = QCryptographicHash::hash(profile, QCryptographicHash::Sha256);
     key.append(static_cast<char>(sampleFormat));
     // The same source profile produces different pixels per target, so the display space is part
     // of the key.
     key.append(displayColorSpaceKey(target).toLatin1());
-    TransformCache& cache = transformCache();
-    {
-        const QMutexLocker lock(&cache.mutex);
-        if (const auto found = cache.entries.constFind(key); found != cache.entries.cend()) {
-            cache.leastRecentlyUsed.removeAll(key);
-            cache.leastRecentlyUsed.append(key);
-            return *found;
-        }
+    TransformCache& cache = threadTransformCache();
+    if (const auto found = cache.entries.constFind(key); found != cache.entries.cend()) {
+        cache.leastRecentlyUsed.removeAll(key);
+        cache.leastRecentlyUsed.append(key);
+        return *found;
     }
 
     const std::shared_ptr<LcmsTransform> created =
@@ -224,12 +221,6 @@ std::shared_ptr<LcmsTransform> cachedTransform(const QByteArray& profile,
         return created;
     }
 
-    const QMutexLocker lock(&cache.mutex);
-    if (const auto found = cache.entries.constFind(key); found != cache.entries.cend()) {
-        cache.leastRecentlyUsed.removeAll(key);
-        cache.leastRecentlyUsed.append(key);
-        return *found;
-    }
     cache.entries.insert(key, created);
     cache.leastRecentlyUsed.append(key);
     while (cache.leastRecentlyUsed.size() > kMaximumCachedTransforms) {
@@ -344,32 +335,24 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
     }
     image.detach();
     const qsizetype rowBytes = static_cast<qsizetype>(image.width()) * bytesPerPixel;
-    const int maximumChunkRows = std::min(kTransformRowsPerChunk, image.height());
-    QByteArray sourceChunk(rowBytes * maximumChunkRows, Qt::Uninitialized);
-    if (image.bytesPerLine() != rowBytes ||
-        sourceChunk.size() != rowBytes * maximumChunkRows) {
-        metadata.colorWarning = QStringLiteral("Could not allocate an ICC chunk buffer");
+    if (image.bytesPerLine() < rowBytes) {
+        metadata.colorWarning = QStringLiteral("Invalid scanline stride for ICC transform");
         metadata.colorProfile = std::move(colorProfile);
         return;
     }
-    const quint64 maximumChunkPixels = quint64(image.width()) * quint64(maximumChunkRows);
-    if (maximumChunkPixels > std::numeric_limits<cmsUInt32Number>::max()) {
-        metadata.colorWarning = QStringLiteral("ICC transform chunk exceeds the pixel limit");
-        metadata.colorProfile = std::move(colorProfile);
-        return;
-    }
-    {
-        // LittleCMS transforms are reusable. Serialize use of each cached transform so this
-        // remains safe across thumbnail and interactive decoder pools on every supported build.
-        const QMutexLocker transformLock(&transform->useMutex);
-        for (int firstRow = 0; firstRow < image.height(); firstRow += kTransformRowsPerChunk) {
-            const int chunkRows = std::min(kTransformRowsPerChunk, image.height() - firstRow);
-            const qsizetype chunkBytes = rowBytes * chunkRows;
-            const quint64 chunkPixels = quint64(image.width()) * quint64(chunkRows);
-            std::memcpy(sourceChunk.data(), image.constScanLine(firstRow),
-                        static_cast<std::size_t>(chunkBytes));
-            cmsDoTransform(transform->transform, sourceChunk.constData(), image.scanLine(firstRow),
-                           static_cast<cmsUInt32Number>(chunkPixels));
+    // LittleCMS supports safe in-place transformation when input and output formats have
+    // identical pixel sizes. Transform contiguous rows directly without an intermediate
+    // copy buffer or cross-thread mutex contention.
+    if (image.bytesPerLine() == rowBytes &&
+        quint64(image.width()) * quint64(image.height()) <= std::numeric_limits<cmsUInt32Number>::max()) {
+        const cmsUInt32Number totalPixels =
+            static_cast<cmsUInt32Number>(quint64(image.width()) * quint64(image.height()));
+        cmsDoTransform(transform->transform, image.bits(), image.bits(), totalPixels);
+    } else {
+        const cmsUInt32Number rowPixels = static_cast<cmsUInt32Number>(image.width());
+        for (int y = 0; y < image.height(); ++y) {
+            uchar* scan = image.scanLine(y);
+            cmsDoTransform(transform->transform, scan, scan, rowPixels);
         }
     }
     image.setColorSpace(targetColorSpace);

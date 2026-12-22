@@ -173,6 +173,33 @@ std::optional<SequenceImage> readApng(const DecodeRequest& request) {
         return true;
     };
 
+    // Fast-path probe for ordinary static PNGs: scan chunk headers only (seeking past chunk
+    // payloads without reading or computing CRC32) until encountering acTL or IDAT/IEND.
+    // Static PNGs (>99% of .png files) exit in a single tiny buffered read with zero allocations.
+    {
+        const bool explicitApngSuffix =
+            QFileInfo(request.path).suffix().compare(QStringLiteral("apng"), Qt::CaseInsensitive) == 0;
+        if (!explicitApngSuffix) {
+            bool foundActl = false;
+            const qint64 totalSize = file.size();
+            char hdr[8];
+            while (file.read(hdr, 8) == 8) {
+                const quint32 chunkLen = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(hdr));
+                if (std::memcmp(hdr + 4, "acTL", 4) == 0) {
+                    foundActl = true;
+                    break;
+                }
+                if (std::memcmp(hdr + 4, "IDAT", 4) == 0 || std::memcmp(hdr + 4, "IEND", 4) == 0) {
+                    break;
+                }
+                const qint64 nextPos = file.pos() + qint64(chunkLen) + 4;
+                if (nextPos > totalSize || !file.seek(nextPos)) break;
+            }
+            if (!foundActl) return std::nullopt;
+            if (!file.seek(pngSignature.size())) return std::nullopt;
+        }
+    }
+
     while (!request.isCancelled()) {
         const QByteArray prefix = file.read(8);
         if (prefix.size() != 8) break;

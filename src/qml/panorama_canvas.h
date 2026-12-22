@@ -89,6 +89,8 @@ private:
     quint64 tileRevision_ = 0;
     QList<PanoramaTile> wanted_;
     QHash<PanoramaTile, QImage> tiles_;
+    QVector<std::pair<PanoramaTile, QImage>> pendingTileAdditions_;
+    QVector<PanoramaTile> pendingTileRemovals_;
     QSet<PanoramaTile> unreadable_;
     QSet<int> availableRows_;
     std::shared_ptr<PixelMemoryLedger> ledger_;

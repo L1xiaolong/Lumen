@@ -20,9 +20,17 @@ ThumbnailFilterProxyModel::ThumbnailFilterProxyModel(QObject* parent)
 QModelIndexList ThumbnailFilterProxyModel::sortedDirectories() const {
     QModelIndexList directories;
     if (!sourceModel()) return directories;
-    for (int row = 0; row < sourceModel()->rowCount(); ++row) {
-        const auto index = sourceModel()->index(row, 0);
-        if (index.data(ThumbnailModel::DirectoryRole).toBool()) directories.append(index);
+    if (const auto* model = thumbnailSource_.data()) {
+        const auto& dirRows = model->directoryRows();
+        directories.reserve(dirRows.size());
+        for (const int row : dirRows) {
+            directories.append(model->index(row, 0));
+        }
+    } else {
+        for (int row = 0; row < sourceModel()->rowCount(); ++row) {
+            const auto index = sourceModel()->index(row, 0);
+            if (index.data(ThumbnailModel::DirectoryRole).toBool()) directories.append(index);
+        }
     }
     const bool ascending = sortOrder() == Qt::AscendingOrder;
     std::stable_sort(directories.begin(), directories.end(), [this, ascending](const auto& left, const auto& right) {
@@ -54,6 +62,33 @@ void ThumbnailFilterProxyModel::setFormatFilter(const QString& filter) {
     if (formatFilter_ == normalized) return;
     beginFilterChange();
     formatFilter_ = normalized;
+    if (formatFilter_.isEmpty() || formatFilter_ == QStringLiteral("all")) {
+        formatFilterKind_ = FormatFilterKind::All;
+    } else if (formatFilter_ == QStringLiteral("raw")) {
+        formatFilterKind_ = FormatFilterKind::Raw;
+    } else if (formatFilter_ == QStringLiteral("yuv")) {
+        formatFilterKind_ = FormatFilterKind::Yuv;
+    } else if (formatFilter_ == QStringLiteral("hdr")) {
+        formatFilterKind_ = FormatFilterKind::Hdr;
+    } else if (formatFilter_ == QStringLiteral("pano")) {
+        formatFilterKind_ = FormatFilterKind::Pano;
+    } else if (formatFilter_ == QStringLiteral("std")) {
+        formatFilterKind_ = FormatFilterKind::Std;
+    } else {
+        formatFilterKind_ = FormatFilterKind::All;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+    invalidateRowsFilter();
+#endif
+}
+
+void ThumbnailFilterProxyModel::setSearchFilter(const QString& text) {
+    if (searchFilter_ == text) return;
+    beginFilterChange();
+    searchFilter_ = text;
+    hasSearchFilter_ = !text.isEmpty();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
     endFilterChange(QSortFilterProxyModel::Direction::Rows);
 #else
@@ -74,15 +109,41 @@ void ThumbnailFilterProxyModel::setDirectoriesHidden(bool hidden) {
 
 bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
                                                  const QModelIndex& sourceParent) const {
+    if (const auto* model = thumbnailSource_.data()) {
+        if (sourceParent.isValid() || sourceRow < 0 || sourceRow >= model->rowCount()) return false;
+        const auto& record = model->recordAt(sourceRow);
+        if (hasSearchFilter_ &&
+            !record.fileName.contains(searchFilter_, Qt::CaseInsensitive)) {
+            return false;
+        }
+        if (record.isDirectory) {
+            return !directoriesHidden_ && formatFilterKind_ == FormatFilterKind::All;
+        }
+        switch (formatFilterKind_) {
+        case FormatFilterKind::All:
+            return true;
+        case FormatFilterKind::Raw:
+            return model->categoryAt(sourceRow) == ThumbnailModel::FormatCategory::Raw;
+        case FormatFilterKind::Yuv:
+            return model->categoryAt(sourceRow) == ThumbnailModel::FormatCategory::Yuv;
+        case FormatFilterKind::Hdr:
+            return model->categoryAt(sourceRow) == ThumbnailModel::FormatCategory::Hdr;
+        case FormatFilterKind::Pano:
+            return model->isPanoramaCandidateAt(sourceRow);
+        case FormatFilterKind::Std:
+            return model->categoryAt(sourceRow) == ThumbnailModel::FormatCategory::Standard;
+        }
+        return true;
+    }
     if (!sourceModel() || !QSortFilterProxyModel::filterAcceptsRow(sourceRow, sourceParent)) return false;
     const QModelIndex idx = sourceModel()->index(sourceRow, 0, sourceParent);
     const bool isDirectory = idx.data(ThumbnailModel::DirectoryRole).toBool();
     if (isDirectory) {
         if (directoriesHidden_) return false;
-        if (!formatFilter_.isEmpty() && formatFilter_ != QStringLiteral("all")) return false;
+        if (formatFilterKind_ != FormatFilterKind::All) return false;
         return true;
     }
-    if (formatFilter_.isEmpty() || formatFilter_ == QStringLiteral("all")) return true;
+    if (formatFilterKind_ == FormatFilterKind::All) return true;
     const QString type = idx.data(ThumbnailModel::TypeRole).toString().toUpper();
     static const QSet<QString> rawTypes = {
         QStringLiteral("RAW"), QStringLiteral("RKRAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
@@ -95,19 +156,11 @@ bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
     const auto isHdrType = [](const QString& t) {
         return t == QStringLiteral("EXR") || t == QStringLiteral("JXL") || t == QStringLiteral("HDR");
     };
-    if (formatFilter_ == QStringLiteral("raw")) {
-        return rawTypes.contains(type);
-    }
-    if (formatFilter_ == QStringLiteral("yuv")) {
-        return type == QStringLiteral("YUV");
-    }
-    if (formatFilter_ == QStringLiteral("hdr")) {
-        return isHdrType(type);
-    }
-    if (formatFilter_ == QStringLiteral("pano")) {
-        return idx.data(ThumbnailModel::PanoramaCandidateRole).toBool();
-    }
-    if (formatFilter_ == QStringLiteral("std")) {
+    if (formatFilterKind_ == FormatFilterKind::Raw) return rawTypes.contains(type);
+    if (formatFilterKind_ == FormatFilterKind::Yuv) return type == QStringLiteral("YUV");
+    if (formatFilterKind_ == FormatFilterKind::Hdr) return isHdrType(type);
+    if (formatFilterKind_ == FormatFilterKind::Pano) return idx.data(ThumbnailModel::PanoramaCandidateRole).toBool();
+    if (formatFilterKind_ == FormatFilterKind::Std) {
         return !rawTypes.contains(type) && type != QStringLiteral("YUV") && !isHdrType(type);
     }
     return true;

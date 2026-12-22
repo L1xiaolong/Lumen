@@ -220,6 +220,11 @@ Item {
             if (root.controller.pixelValueVisible)
                 root.pixelValues = root.controller.pixelTexts(sourceSlot, pixel.x, pixel.y)
         }
+
+        function onRotationFinished(slot, path, error) {
+            if (error.length > 0) root.showTransientMessage(error, true)
+            else root.showTransientMessage(qsTr("Image rotated and saved"), false)
+        }
     }
 
     Connections {
@@ -841,7 +846,6 @@ Item {
                         onClicked: {
                             const error = root.controller.rotateCounterClockwise(root.selectedSlot)
                             if (error.length > 0) root.showTransientMessage(error, true)
-                            else root.showTransientMessage(qsTr("Image rotated and saved"), false)
                         }
                     }
                     AppIconButton {
@@ -857,7 +861,6 @@ Item {
                         onClicked: {
                             const error = root.controller.rotateClockwise(root.selectedSlot)
                             if (error.length > 0) root.showTransientMessage(error, true)
-                            else root.showTransientMessage(qsTr("Image rotated and saved"), false)
                         }
                     }
                 }

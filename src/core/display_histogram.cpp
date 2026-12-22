@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -413,38 +414,6 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         return result;
     }
 
-    QImage colorConverted;
-    const QColorSpace displaySpace = displayQColorSpace(currentDisplayColorSpace());
-    // For a mapped raster convert just the sampled pixels, keeping native readouts unchanged.
-    std::optional<QColorTransform> sampleTransform;
-    if (mapped && !nativeRgb && frame.metadata.colorProfile && frame.metadata.colorProfile->converted) {
-        const auto space = source->colorSpace().isValid() ? source->colorSpace() : QColorSpace(QColorSpace::SRgb);
-        sampleTransform = space.transformationToColorSpace(displaySpace);
-    } else if (!mapped && !nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace) {
-        // Readouts follow the presentation space so the numbers describe the pixels the canvas
-        // samples, not the file's own space.
-        colorConverted = source->convertedToColorSpace(displaySpace);
-        if (colorConverted.isNull()) return {};
-        source = &colorConverted;
-    }
-
-    const bool highBitDepth = frame.descriptor.validBits > 8 || source->depth() > 32 ||
-        source->format() == QImage::Format_Grayscale16;
-    const QImage::Format targetFormat = highBitDepth ? QImage::Format_RGBA64
-                                                      : QImage::Format_RGBA8888;
-    QImage converted;
-    const bool indexed = source->format() == QImage::Format_Indexed8;
-    const auto palette = source->colorTable();
-    if (!tiles && !indexed && source->format() != targetFormat &&
-        !(targetFormat == QImage::Format_RGBA8888 &&
-          source->format() == QImage::Format_RGBX8888)) {
-        converted = source->convertToFormat(targetFormat);
-        source = &converted;
-    }
-    if (source->isNull()) {
-        return result;
-    }
-
     result.analyzedSize = tiles ? tiles->extent : source->size();
     result.logicalSize = mapped || frame.descriptor.size.isEmpty() ? result.analyzedSize : frame.descriptor.size;
     result.analyzedRegion = pixelRegion(result.analyzedSize, normalizedRegion);
@@ -458,71 +427,192 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
         return {};
     }
 
+    const auto [sampleColumns, sampleRows] =
+        detail::histogramGridCounts(result.analyzedRegion.width(), result.analyzedRegion.height(),
+                         maximumSamples);
+
+    const QColorSpace displaySpace = displayQColorSpace(currentDisplayColorSpace());
+    std::optional<QColorTransform> sampleTransform;
+    const bool mappedNeedsColorConvert =
+        mapped && !nativeRgb && frame.metadata.colorProfile && frame.metadata.colorProfile->converted;
+    const bool directNeedsColorConvert =
+        !mapped && !nativeRgb && source->colorSpace().isValid() && source->colorSpace() != displaySpace;
+
+    bool highBitDepth = frame.descriptor.validBits > 8 || source->depth() > 32 ||
+        source->format() == QImage::Format_Grayscale16;
+    QImage::Format targetFormat = highBitDepth ? QImage::Format_RGBA64 : QImage::Format_RGBA8888;
+    bool indexed = source->format() == QImage::Format_Indexed8;
+    const bool needsFormatConvert = !tiles && !indexed && source->format() != targetFormat &&
+        !(targetFormat == QImage::Format_RGBA8888 && source->format() == QImage::Format_RGBX8888);
+
+    QImage sampledBuffer;
+    bool sampledGridDirect = false;
+    if (tiles) {
+        if (mappedNeedsColorConvert) {
+            const auto space = source->colorSpace().isValid() ? source->colorSpace() : QColorSpace(QColorSpace::SRgb);
+            sampleTransform = space.transformationToColorSpace(displaySpace);
+        }
+    } else if (directNeedsColorConvert || mappedNeedsColorConvert || needsFormatConvert) {
+        // Sample the <=65,536 grid pixels into a compact buffer first so color-space and
+        // pixel-format conversion operate on <=256 KiB instead of converting a 50+ MP frame.
+        const int depth = source->depth();
+        const bool byteAligned = depth >= 8 && (depth % 8) == 0 &&
+            source->format() != QImage::Format_Invalid;
+        if (byteAligned) {
+            sampledBuffer = QImage(sampleColumns, sampleRows, source->format());
+            if (sampledBuffer.isNull()) return {};
+            if (source->colorCount() > 0) sampledBuffer.setColorTable(source->colorTable());
+            sampledBuffer.setColorSpace(source->colorSpace());
+            const int bpp = depth / 8;
+            for (int rowIndex = 0; rowIndex < sampleRows; ++rowIndex) {
+                if (cancelled && cancelled()) return {};
+                const int y = result.analyzedRegion.top() +
+                              static_cast<int>(static_cast<qint64>(rowIndex) *
+                                               result.analyzedRegion.height() / sampleRows);
+                const uchar* srcRow = source->constScanLine(y);
+                uchar* dstRow = sampledBuffer.scanLine(rowIndex);
+                for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
+                    const QPoint point = detail::histogramSamplePoint(
+                        result.analyzedRegion, columnIndex, rowIndex, sampleColumns, sampleRows);
+                    const uchar* pixelRow = point.y() == y ? srcRow : source->constScanLine(point.y());
+                    std::memcpy(dstRow + static_cast<qsizetype>(columnIndex) * bpp,
+                                pixelRow + static_cast<qsizetype>(point.x()) * bpp,
+                                static_cast<std::size_t>(bpp));
+                }
+            }
+        } else {
+            sampledBuffer = QImage(sampleColumns, sampleRows, targetFormat);
+            if (sampledBuffer.isNull()) return {};
+            sampledBuffer.setColorSpace(source->colorSpace());
+            for (int rowIndex = 0; rowIndex < sampleRows; ++rowIndex) {
+                if (cancelled && cancelled()) return {};
+                for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
+                    const QPoint point = detail::histogramSamplePoint(
+                        result.analyzedRegion, columnIndex, rowIndex, sampleColumns, sampleRows);
+                    sampledBuffer.setPixelColor(columnIndex, rowIndex, source->pixelColor(point));
+                }
+            }
+        }
+        if (directNeedsColorConvert || mappedNeedsColorConvert) {
+            if (!sampledBuffer.colorSpace().isValid())
+                sampledBuffer.setColorSpace(QColorSpace(QColorSpace::SRgb));
+            sampledBuffer = sampledBuffer.convertedToColorSpace(displaySpace);
+            if (sampledBuffer.isNull()) return {};
+        }
+        highBitDepth = frame.descriptor.validBits > 8 || sampledBuffer.depth() > 32 ||
+            sampledBuffer.format() == QImage::Format_Grayscale16;
+        targetFormat = highBitDepth ? QImage::Format_RGBA64 : QImage::Format_RGBA8888;
+        indexed = false;
+        if (sampledBuffer.format() != targetFormat &&
+            !(targetFormat == QImage::Format_RGBA8888 &&
+              sampledBuffer.format() == QImage::Format_RGBX8888)) {
+            sampledBuffer = sampledBuffer.convertToFormat(targetFormat);
+            if (sampledBuffer.isNull()) return {};
+        }
+        source = &sampledBuffer;
+        sampledGridDirect = true;
+    }
+
+    const auto palette = indexed ? source->colorTable() : QList<QRgb>{};
     result.maximumValue = nativeRgb && highBitDepth ? 65535 : 255;
     ChannelAccumulator red = makeAccumulator(result.maximumValue);
     ChannelAccumulator green = makeAccumulator(result.maximumValue);
     ChannelAccumulator blue = makeAccumulator(result.maximumValue);
     ChannelAccumulator luma = makeAccumulator(result.maximumValue);
-    const auto [sampleColumns, sampleRows] =
-        detail::histogramGridCounts(result.analyzedRegion.width(), result.analyzedRegion.height(),
-                         maximumSamples);
-    for (int rowIndex = 0; rowIndex < sampleRows; ++rowIndex) {
-        if (cancelled && cancelled()) return {};
-        const int y = result.analyzedRegion.top() +
-                      static_cast<int>(static_cast<qint64>(rowIndex) *
-                                       result.analyzedRegion.height() / sampleRows);
-        const uchar* row = tiles ? nullptr : source->constScanLine(y);
-        for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
-            const QPoint point = detail::histogramSamplePoint(result.analyzedRegion,
-                columnIndex, rowIndex, sampleColumns, sampleRows);
-            const int x = point.x();
-            const uchar* pixelRow = tiles || point.y() == y ? row : source->constScanLine(point.y());
-            int r = 0;
-            int g = 0;
-            int b = 0;
-            if (tiles || sampleTransform) {
-                auto color = tiles ? tiles->pixel(point) : source->pixelColor(point);
-                if (sampleTransform) color = sampleTransform->map(color);
-                if (!color.isValid()) return {};
-                if (nativeRgb && highBitDepth) {
-                    const auto pixel = color.rgba64();
+
+    if (sampledGridDirect) {
+        for (int rowIndex = 0; rowIndex < sampleRows; ++rowIndex) {
+            if (cancelled && cancelled()) return {};
+            const uchar* pixelRow = source->constScanLine(rowIndex);
+            for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
+                int r = 0;
+                int g = 0;
+                int b = 0;
+                if (highBitDepth) {
+                    const QRgba64 pixel = reinterpret_cast<const QRgba64*>(pixelRow)[columnIndex];
                     r = pixel.red();
                     g = pixel.green();
                     b = pixel.blue();
+                    if (!nativeRgb) {
+                        r = (r + 128) / 257;
+                        g = (g + 128) / 257;
+                        b = (b + 128) / 257;
+                    }
                 } else {
-                    r = color.red();
-                    g = color.green();
-                    b = color.blue();
+                    const uchar* pixel = pixelRow + columnIndex * 4;
+                    r = pixel[0];
+                    g = pixel[1];
+                    b = pixel[2];
                 }
-            } else if (indexed) {
-                const QRgb color = palette.value(pixelRow[x]);
-                r = qRed(color);
-                g = qGreen(color);
-                b = qBlue(color);
-            } else if (highBitDepth) {
-                const QRgba64 pixel = reinterpret_cast<const QRgba64*>(pixelRow)[x];
-                r = pixel.red();
-                g = pixel.green();
-                b = pixel.blue();
-                if (!nativeRgb) {
-                    r = (r + 128) / 257;
-                    g = (g + 128) / 257;
-                    b = (b + 128) / 257;
+                const int yPrime = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
+                if (!lumaOnly) {
+                    addSample(red, r);
+                    addSample(green, g);
+                    addSample(blue, b);
                 }
-            } else {
-                const uchar* pixel = pixelRow + x * 4;
-                r = pixel[0];
-                g = pixel[1];
-                b = pixel[2];
+                addSample(luma, yPrime);
+                ++result.sampledPixelCount;
             }
-            const int yPrime = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
-            if (!lumaOnly) {
-                addSample(red, r);
-                addSample(green, g);
-                addSample(blue, b);
+        }
+    } else {
+        for (int rowIndex = 0; rowIndex < sampleRows; ++rowIndex) {
+            if (cancelled && cancelled()) return {};
+            const int y = result.analyzedRegion.top() +
+                          static_cast<int>(static_cast<qint64>(rowIndex) *
+                                           result.analyzedRegion.height() / sampleRows);
+            const uchar* row = tiles ? nullptr : source->constScanLine(y);
+            for (int columnIndex = 0; columnIndex < sampleColumns; ++columnIndex) {
+                const QPoint point = detail::histogramSamplePoint(result.analyzedRegion,
+                    columnIndex, rowIndex, sampleColumns, sampleRows);
+                const int x = point.x();
+                const uchar* pixelRow = tiles || point.y() == y ? row : source->constScanLine(point.y());
+                int r = 0;
+                int g = 0;
+                int b = 0;
+                if (tiles || sampleTransform) {
+                    auto color = tiles ? tiles->pixel(point) : source->pixelColor(point);
+                    if (sampleTransform) color = sampleTransform->map(color);
+                    if (!color.isValid()) return {};
+                    if (nativeRgb && highBitDepth) {
+                        const auto pixel = color.rgba64();
+                        r = pixel.red();
+                        g = pixel.green();
+                        b = pixel.blue();
+                    } else {
+                        r = color.red();
+                        g = color.green();
+                        b = color.blue();
+                    }
+                } else if (indexed) {
+                    const QRgb color = palette.value(pixelRow[x]);
+                    r = qRed(color);
+                    g = qGreen(color);
+                    b = qBlue(color);
+                } else if (highBitDepth) {
+                    const QRgba64 pixel = reinterpret_cast<const QRgba64*>(pixelRow)[x];
+                    r = pixel.red();
+                    g = pixel.green();
+                    b = pixel.blue();
+                    if (!nativeRgb) {
+                        r = (r + 128) / 257;
+                        g = (g + 128) / 257;
+                        b = (b + 128) / 257;
+                    }
+                } else {
+                    const uchar* pixel = pixelRow + x * 4;
+                    r = pixel[0];
+                    g = pixel[1];
+                    b = pixel[2];
+                }
+                const int yPrime = (2126 * r + 7152 * g + 722 * b + 5000) / 10000;
+                if (!lumaOnly) {
+                    addSample(red, r);
+                    addSample(green, g);
+                    addSample(blue, b);
+                }
+                addSample(luma, yPrime);
+                ++result.sampledPixelCount;
             }
-            addSample(luma, yPrime);
-            ++result.sampledPixelCount;
         }
     }
 

@@ -578,7 +578,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
         return {{}, QStringLiteral("LibRaw could not open %1: %2")
                         .arg(sourceInfo.fileName(), libRawError(opened))};
     }
-    ImageMetadata metadata = metadataFor(request.path, *processor, request.purpose == DecodePurpose::Full);
+    ImageMetadata metadata = metadataFor(request.path, *processor, request.purpose != DecodePurpose::Thumbnail);
     const QRect declaredArea = cameraImageArea(processor->imgdata);
     const QSize declaredActive(processor->imgdata.sizes.width, processor->imgdata.sizes.height);
     const bool hasDefaultCrop = declaredArea.size() != declaredActive;
@@ -800,11 +800,13 @@ DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
                 QStringLiteral("Camera RAW support is unavailable or the format is unsupported")};
     }
 #if MVPVIEW_HAS_LIBRAW
-    // Even the reentrant LibRaw build can delegate to optional codec dependencies
-    // with shared process state. Serializing this adapter also bounds peak memory
-    // when thumbnail, preview, and full requests for a large RAW overlap.
-    static std::mutex decoderMutex;
-    const std::scoped_lock lock(decoderMutex);
+    // Separate lightweight embedded thumbnail extraction from heavy full-sensor RAW development
+    // so thumbnail browsing never stalls behind a slow full demosaic.
+    static std::mutex thumbnailMutex;
+    static std::mutex fullDecodeMutex;
+    const std::scoped_lock lock(request.purpose == DecodePurpose::Thumbnail
+                                    ? thumbnailMutex
+                                    : fullDecodeMutex);
     try {
         return decodeWithLibRaw(request);
     } catch (const std::bad_alloc&) {

@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <numbers>
@@ -199,6 +200,9 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
     bool needsClear_ = true;
     bool submitted_ = false;
     bool failed_ = false;
+    QImage pageTable_;
+    PanoramaUniforms lastUniforms_{};
+    bool hasLastUniforms_ = false;
 
     void clearResources() {
         gpuLease_.reset();
@@ -222,6 +226,7 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
         needsClear_ = true;
         failed_ = false;
         submitted_ = false;
+        hasLastUniforms_ = false;
     }
 
     void fail() {
@@ -393,8 +398,11 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
             ++uploaded;
         }
         if (changed) {
-            QImage table(pageSide, pageSide, QImage::Format_RGBA8888);
-            table.fill(Qt::transparent);
+            if (pageTable_.size() != QSize(pageSide, pageSide) ||
+                pageTable_.format() != QImage::Format_RGBA8888) {
+                pageTable_ = QImage(pageSide, pageSide, QImage::Format_RGBA8888);
+            }
+            pageTable_.fill(Qt::transparent);
             std::array<int, 8> y{};
             const int levelCount = std::min<int>(int(levels_.size()), int(y.size()));
             for (int level = 1; level < levelCount; ++level)
@@ -405,12 +413,12 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
                 const int tableY = y[size_t(slot.tile.level)] + slot.tile.row;
                 if (tableY < 0 || tableY >= pageSide || slot.tile.column < 0 || slot.tile.column >= pageSide)
                     continue;
-                auto* entry = table.scanLine(tableY) + slot.tile.column * 4;
+                auto* entry = pageTable_.scanLine(tableY) + slot.tile.column * 4;
                 entry[0] = uchar(index % size_t(atlasColumns_));
                 entry[1] = uchar(index / size_t(atlasColumns_));
                 entry[2] = 255;
             }
-            updates->uploadTexture(pages_.get(), table);
+            updates->uploadTexture(pages_.get(), pageTable_);
             needsClear_ = false;
         }
         atlasDirty_ = pending > 0;
@@ -429,21 +437,36 @@ protected:
         item_ = canvas;
         if (!gpuLedger_ && canvas->ledger_) gpuLedger_ = canvas->ledger_->gpuResources();
         imageLease_ = canvas->imageLease_;
-        if (tileRevision_ != canvas->tileRevision_) {
-            tileRevision_ = canvas->tileRevision_;
-            atlasDirty_ = true;
-        }
-        if (generation_ != canvas->generation_) {
+        const bool generationChanged = generation_ != canvas->generation_;
+        if (generationChanged) {
             if (failed_) clearResources();
             generation_ = canvas->generation_;
             std::ranges::fill(slots_, Slot{});
+            tiles_.clear();
+            for (auto it = canvas->tiles_.cbegin(); it != canvas->tiles_.cend(); ++it)
+                tiles_.insert(it.key(), it.value());
+            canvas->pendingTileAdditions_.clear();
+            canvas->pendingTileRemovals_.clear();
+            levels_ = canvas->levels_;
+            wanted_ = canvas->wanted_;
+            tileRevision_ = canvas->tileRevision_;
+            atlasDirty_ = true;
             needsClear_ = true;
             submitted_ = false;
+        } else if (tileRevision_ != canvas->tileRevision_) {
+            // Drain incremental tile deltas instead of copying the entire QHash every frame
+            // (which would trigger CoW deep-copying on the GUI thread's next tile insert).
+            tileRevision_ = canvas->tileRevision_;
+            for (const auto& removed : std::as_const(canvas->pendingTileRemovals_))
+                tiles_.remove(removed);
+            canvas->pendingTileRemovals_.clear();
+            for (const auto& [tile, image] : std::as_const(canvas->pendingTileAdditions_))
+                tiles_.insert(tile, image);
+            canvas->pendingTileAdditions_.clear();
+            wanted_ = canvas->wanted_;
+            atlasDirty_ = true;
         }
         preview_ = canvas->preview_;
-        tiles_ = canvas->tiles_;
-        wanted_ = canvas->wanted_;
-        levels_ = canvas->levels_;
         camera_ = canvas->cameraRotation();
         lens_ = canvas->lensTangents();
         targetLevel_ = canvas->targetLevel_;
@@ -459,9 +482,12 @@ protected:
             cb->endPass();
             return;
         }
-        auto* updates = backend_->nextResourceUpdateBatch();
-        updateAtlas(updates);
-        PanoramaUniforms data;
+        QRhiResourceUpdateBatch* updates = nullptr;
+        if (needsClear_ || atlasDirty_) {
+            updates = backend_->nextResourceUpdateBatch();
+            updateAtlas(updates);
+        }
+        PanoramaUniforms data{};
         const auto clip = backend_->clipSpaceCorrMatrix();
         QMatrix4x4 camera;
         camera.rotate(camera_);
@@ -478,7 +504,12 @@ protected:
             data.levels[size_t(level)] = {float(size.width()), float(size.height()), float(tableRow), 0.F};
             tableRow += tileCount(size.height());
         }
-        updates->updateDynamicBuffer(uniform_.get(), 0, sizeof(data), &data);
+        if (!hasLastUniforms_ || std::memcmp(&lastUniforms_, &data, sizeof(data)) != 0) {
+            if (!updates) updates = backend_->nextResourceUpdateBatch();
+            updates->updateDynamicBuffer(uniform_.get(), 0, sizeof(data), &data);
+            lastUniforms_ = data;
+            hasLastUniforms_ = true;
+        }
         const QSize size = renderTarget()->pixelSize();
         cb->beginPass(renderTarget(), background, {1.F, 0}, updates);
         cb->setGraphicsPipeline(pipeline_.get());
@@ -536,6 +567,8 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
     levels_ = panoramaLevels(info.size);
     buildTileBounds();
     tiles_.clear();
+    pendingTileAdditions_.clear();
+    pendingTileRemovals_.clear();
     preview_ = {};
     originalPreview_ = {};
     inspectionImage_ = {};
@@ -1024,9 +1057,14 @@ void PanoramaCanvas::loadVisibleTiles() {
                     if (self->tiles_.size() >= cpuTileLimit) {
                         const auto discard = std::find_if(self->tiles_.keyBegin(), self->tiles_.keyEnd(),
                             [&wanted](const PanoramaTile& candidate) { return !wanted.contains(candidate); });
-                        if (discard != self->tiles_.keyEnd()) self->tiles_.remove(*discard);
+                        if (discard != self->tiles_.keyEnd()) {
+                            const PanoramaTile removedKey = *discard;
+                            self->tiles_.remove(removedKey);
+                            self->pendingTileRemovals_.append(removedKey);
+                        }
                     }
                     self->tiles_.insert(tile.key(), tile.value());
+                    self->pendingTileAdditions_.append({tile.key(), tile.value()});
                 }
             }
             ++self->tileRevision_;

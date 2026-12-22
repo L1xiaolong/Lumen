@@ -161,12 +161,6 @@ std::array<double, 3> yuvRgb(const RawImageParameters& parameters, const RawPlan
         parameters);
 }
 
-QColor yuvDisplayColor(const RawImageParameters& parameters, const RawPlaneAccessor& accessor,
-                       const YuvPlaneSample& sample) {
-    const auto rgb = yuvRgb(parameters, accessor, sample);
-    return QColor::fromRgb(toByte(rgb[0]), toByte(rgb[1]), toByte(rgb[2]));
-}
-
 // Shared with the Bayer CPU renderer and histogram analyzer so highlight limiting
 // and display colour space conversion stay aligned across display, probe, and readouts.
 BayerEvaluatedPixel evaluatedBayerPixel(const RawImageParameters& parameters,
@@ -315,11 +309,10 @@ ComparisonPixelSample ComparisonPixelProbe::sampleAtDisplayPixel(const ImageFram
             result.yuv = rawAccessor.yuvAtDisplayPixel(displayPixel);
             if (result.yuv) {
                 result.sourcePixel = result.yuv->sourcePixel;
-                result.displayColor =
-                    yuvDisplayColor(*frame.rawParameters, rawAccessor, *result.yuv);
+                const auto rgb = yuvRgb(*frame.rawParameters, rawAccessor, *result.yuv);
+                result.displayColor = QColor::fromRgb(toByte(rgb[0]), toByte(rgb[1]), toByte(rgb[2]));
                 result.sourceRgbText = sourceRgbValueText(
-                    yuvRgb(*frame.rawParameters, rawAccessor, *result.yuv),
-                    sourceSampleMaximum(*frame.rawParameters));
+                    rgb, sourceSampleMaximum(*frame.rawParameters));
             }
         } else {
             result.bayer = rawAccessor.bayerAtDisplayPixel(displayPixel);

@@ -236,7 +236,6 @@ ApplicationWindow {
             viewer.destroy()
         if (sourcePane && lastViewedPath.length > 0)
             sourcePane.selectViewedImage(lastViewedPath)
-        browseController.refreshAll()
         Qt.callLater(function() { if (browsePage) browsePage.forceActiveFocus() })
     }
 

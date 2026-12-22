@@ -30,6 +30,8 @@
 #include <memory>
 #if defined(__SSE2__)
 #include <emmintrin.h>
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -164,6 +166,20 @@ void undoSub(uchar* row, int width) {
         previous = _mm_shuffle_epi32(_mm_shufflehi_epi16(last, 0xff), 0xff);
     }
     if (x) carry = row[x - 1];
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+    const uint8x16_t zero = vdupq_n_u8(0);
+    uint8x16_t previous = zero;
+    for (; x + 16 <= width; x += 16) {
+        uint8x16_t v = vld1q_u8(row + x);
+        v = vaddq_u8(v, vextq_u8(zero, v, 15));
+        v = vaddq_u8(v, vextq_u8(zero, v, 14));
+        v = vaddq_u8(v, vextq_u8(zero, v, 12));
+        v = vaddq_u8(v, vextq_u8(zero, v, 8));
+        v = vaddq_u8(v, previous);
+        vst1q_u8(row + x, v);
+        previous = vdupq_laneq_u8(v, 15);
+    }
+    if (x) carry = row[x - 1];
 #endif
     for (; x < width; ++x) row[x] = carry = uchar(carry + row[x]);
 }
@@ -184,9 +200,133 @@ void undoColorSub(uchar* row, int width) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(row + x), v);
         carry = _mm_srli_si128(v, 16 - channels);
     }
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+    const uint8x16_t zero = vdupq_n_u8(0);
+    uint8x16_t carry = zero;
+    for (; x + 16 <= width; x += 16) {
+        uint8x16_t v = vld1q_u8(row + x);
+        v = vaddq_u8(v, carry);
+        v = vaddq_u8(v, vextq_u8(zero, v, 16 - channels));
+        v = vaddq_u8(v, vextq_u8(zero, v, 16 - 2 * channels));
+        if constexpr (channels == 3) v = vaddq_u8(v, vextq_u8(zero, v, 4));
+        vst1q_u8(row + x, v);
+        carry = vextq_u8(v, zero, 16 - channels);
+    }
 #endif
     for (x = std::max(x, channels); x < width; ++x) row[x] += row[x - channels];
 }
+
+void undoUp(uchar* row, const uchar* above, int width) {
+    if (!above) return;
+    int x = 0;
+#if defined(__SSE2__)
+    for (; x + 16 <= width; x += 16) {
+        const __m128i r = _mm_loadu_si128(reinterpret_cast<const __m128i*>(row + x));
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(above + x));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(row + x), _mm_add_epi8(r, a));
+    }
+#elif defined(__ARM_NEON) || defined(__aarch64__)
+    for (; x + 64 <= width; x += 64) {
+        vst1q_u8(row + x,      vaddq_u8(vld1q_u8(row + x),      vld1q_u8(above + x)));
+        vst1q_u8(row + x + 16, vaddq_u8(vld1q_u8(row + x + 16), vld1q_u8(above + x + 16)));
+        vst1q_u8(row + x + 32, vaddq_u8(vld1q_u8(row + x + 32), vld1q_u8(above + x + 32)));
+        vst1q_u8(row + x + 48, vaddq_u8(vld1q_u8(row + x + 48), vld1q_u8(above + x + 48)));
+    }
+    for (; x + 16 <= width; x += 16) {
+        vst1q_u8(row + x, vaddq_u8(vld1q_u8(row + x), vld1q_u8(above + x)));
+    }
+#endif
+    for (; x < width; ++x) row[x] = uchar(row[x] + above[x]);
+}
+
+#if defined(__ARM_NEON) || defined(__aarch64__)
+template<int channels>
+void undoAvgNeon(uchar* row, const uchar* above, int width) {
+    int x = 0;
+    uint8x8_t a = vdup_n_u8(0);
+    if (above) {
+        for (; x + 4 <= width; x += channels) {
+            uint32_t rawWord = 0;
+            uint32_t aboveWord = 0;
+            std::memcpy(&rawWord, row + x, 4);
+            std::memcpy(&aboveWord, above + x, 4);
+            const uint8x8_t r = vreinterpret_u8_u32(vdup_n_u32(rawWord));
+            const uint8x8_t b = vreinterpret_u8_u32(vdup_n_u32(aboveWord));
+            a = vadd_u8(r, vhadd_u8(a, b));
+            const uint32_t out = vget_lane_u32(vreinterpret_u32_u8(a), 0);
+            if constexpr (channels == 4) {
+                std::memcpy(row + x, &out, 4);
+            } else {
+                std::memcpy(row + x, &out, 3);
+            }
+        }
+    } else {
+        const uint8x8_t zero = vdup_n_u8(0);
+        for (; x + 4 <= width; x += channels) {
+            uint32_t rawWord = 0;
+            std::memcpy(&rawWord, row + x, 4);
+            const uint8x8_t r = vreinterpret_u8_u32(vdup_n_u32(rawWord));
+            a = vadd_u8(r, vhadd_u8(a, zero));
+            const uint32_t out = vget_lane_u32(vreinterpret_u32_u8(a), 0);
+            if constexpr (channels == 4) {
+                std::memcpy(row + x, &out, 4);
+            } else {
+                std::memcpy(row + x, &out, 3);
+            }
+        }
+    }
+    for (; x < width; ++x) {
+        const int av = x >= channels ? row[x - channels] : 0;
+        const int bv = above ? above[x] : 0;
+        row[x] = uchar(row[x] + ((av + bv) >> 1));
+    }
+}
+
+template<int channels>
+void undoPaethNeon(uchar* row, const uchar* above, int width) {
+    if (!above) {
+        undoColorSub<channels>(row, width);
+        return;
+    }
+    int x = 0;
+    int16x4_t a = vdup_n_s16(0);
+    int16x4_t c = vdup_n_s16(0);
+    const int16x4_t mask255 = vdup_n_s16(0xff);
+    for (; x + 4 <= width; x += channels) {
+        uint32_t rawWord = 0;
+        uint32_t aboveWord = 0;
+        std::memcpy(&rawWord, row + x, 4);
+        std::memcpy(&aboveWord, above + x, 4);
+        const int16x4_t r = vreinterpret_s16_u16(
+            vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(rawWord)))));
+        const int16x4_t b = vreinterpret_s16_u16(
+            vget_low_u16(vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(aboveWord)))));
+        const int16x4_t pa = vabs_s16(vsub_s16(b, c));
+        const int16x4_t pb = vabs_s16(vsub_s16(a, c));
+        const int16x4_t pc = vabs_s16(vsub_s16(vadd_s16(a, b), vshl_n_s16(c, 1)));
+        const uint16x4_t useA = vand_u16(vcle_s16(pa, pb), vcle_s16(pa, pc));
+        const uint16x4_t useB = vcle_s16(pb, pc);
+        const int16x4_t pred = vbsl_s16(useA, a, vbsl_s16(useB, b, c));
+        a = vand_s16(vadd_s16(r, pred), mask255);
+        c = b;
+        const uint8x8_t packed = vmovn_u16(vreinterpretq_u16_s16(vcombine_s16(a, a)));
+        const uint32_t out = vget_lane_u32(vreinterpret_u32_u8(packed), 0);
+        if constexpr (channels == 4) {
+            std::memcpy(row + x, &out, 4);
+        } else {
+            std::memcpy(row + x, &out, 3);
+        }
+    }
+    for (; x < width; ++x) {
+        const int av = x >= channels ? row[x - channels] : 0;
+        const int bv = above[x];
+        const int cv = x >= channels ? above[x - channels] : 0;
+        const int pa = std::abs(bv - cv), pb = std::abs(av - cv), pc = std::abs(av + bv - 2 * cv);
+        const int pred = pa <= pb && pa <= pc ? av : pb <= pc ? bv : cv;
+        row[x] = uchar(row[x] + pred);
+    }
+}
+#endif
 
 bool undoFilter(uchar* row, const uchar* above, int width, int filter, int channels) {
     if (filter == PNG_FILTER_VALUE_NONE) return true;
@@ -195,15 +335,28 @@ bool undoFilter(uchar* row, const uchar* above, int width, int filter, int chann
         else if (channels == 3) undoColorSub<3>(row, width);
         else undoColorSub<4>(row, width);
     } else if (filter == PNG_FILTER_VALUE_UP) {
-        if (above) for (int x = 0; x < width; ++x) row[x] += above[x];
-    } else if (filter == PNG_FILTER_VALUE_AVG || filter == PNG_FILTER_VALUE_PAETH) {
+        undoUp(row, above, width);
+    } else if (filter == PNG_FILTER_VALUE_AVG) {
+#if defined(__ARM_NEON) || defined(__aarch64__)
+        if (channels == 4) { undoAvgNeon<4>(row, above, width); return true; }
+        if (channels == 3) { undoAvgNeon<3>(row, above, width); return true; }
+#endif
+        for (int x = 0; x < width; ++x) {
+            const int a = x >= channels ? row[x - channels] : 0;
+            const int b = above ? above[x] : 0;
+            row[x] = uchar(row[x] + ((a + b) >> 1));
+        }
+    } else if (filter == PNG_FILTER_VALUE_PAETH) {
+#if defined(__ARM_NEON) || defined(__aarch64__)
+        if (channels == 4) { undoPaethNeon<4>(row, above, width); return true; }
+        if (channels == 3) { undoPaethNeon<3>(row, above, width); return true; }
+#endif
         for (int x = 0; x < width; ++x) {
             const int a = x >= channels ? row[x - channels] : 0;
             const int b = above ? above[x] : 0;
             const int c = above && x >= channels ? above[x - channels] : 0;
-            const int pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2*c);
-            const int prediction = filter == PNG_FILTER_VALUE_AVG ? (a + b) / 2 :
-                (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+            const int pa = std::abs(b - c), pb = std::abs(a - c), pc = std::abs(a + b - 2 * c);
+            const int prediction = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
             row[x] = uchar(row[x] + prediction);
         }
     } else return false;

@@ -100,6 +100,7 @@ class CompareController final : public QObject {
     void histogramRevisionChanged();
     void histogramChanged(int slot);
     void imageTransformed(const QString& path);
+    void rotationFinished(int slot, const QString& path, const QString& error);
 
   private:
     void requestFrame(int slot, const QString& path);
@@ -146,6 +147,7 @@ class CompareController final : public QObject {
     QVector<LoadHandle> fullHandles_;
     QVector<bool> fullRequested_;
     QVector<bool> fullResolution_;
+    QSet<QString> rotatingPaths_;
     QTimer automaticFullLoadTimer_;
 };
 

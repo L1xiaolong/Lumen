@@ -1,18 +1,27 @@
 #pragma once
 
+#include <QByteArray>
+#include <QFile>
+#include <QHash>
 #include <QImage>
 #include <QMutex>
-#include <QString>
+#include <QReadWriteLock>
 #include <QSet>
+#include <QString>
 #include <QThreadPool>
 
 #include <atomic>
+#include <list>
 
 namespace mvpview {
 
+// Single-file append-only thumbnail packfile with an in-memory O(1) hash index and
+// lock-free concurrent pread() reads on POSIX. Eliminates tens of thousands of tiny
+// cache/.lock files, ENOENT format probes, and directory-listing evictions.
 class ThumbnailDiskCache final {
   public:
     explicit ThumbnailDiskCache(QString rootDirectory = {});
+    ~ThumbnailDiskCache();
 
     [[nodiscard]] QImage load(const QString& key) const;
     [[nodiscard]] bool store(const QString& key, const QImage& image,
@@ -21,15 +30,35 @@ class ThumbnailDiskCache final {
     [[nodiscard]] QString pathForKey(const QString& key) const;
 
   private:
-    void trimIfNeeded() const;
+    struct PackEntry {
+        qint64 payloadOffset = 0;
+        quint32 payloadSize = 0;
+        quint32 crc32 = 0;
+        quint8 format = 0;       // 1 = JPEG, 2 = PNG
+        quint8 colorSpaceTag = 0; // 0 = default, 1 = sRGB, 2 = DisplayP3, 3 = AdobeRgb, 4 = Bt2020
+        quint16 validBits = 0;
+        qint32 sourceWidth = 0;
+        qint32 sourceHeight = 0;
+        std::list<QByteArray>::iterator lruIt;
+    };
+
+    bool ensureOpened() const;
+    void loadIndexFromPackLocked() const;
+    void compactIfNeeded() const;
+    [[nodiscard]] QByteArray readPayload(qint64 offset, quint32 size) const;
 
     QString rootDirectory_;
-    mutable std::atomic_uint storeCount_{0};
+    QString packPath_;
+    mutable QReadWriteLock lock_;
+    mutable bool opened_ = false;
+    mutable int posixReadFd_ = -1;
+    mutable QFile packFile_;
+    mutable qint64 packSize_ = 0;
+    mutable std::list<QByteArray> lruOrder_;
+    mutable QHash<QByteArray, PackEntry> index_;
     mutable QMutex writeKeysMutex_;
     mutable QSet<QString> writingKeys_;
-    mutable std::atomic<qint64> lastTrimMs_{0};
-    mutable std::atomic_bool maintenanceScheduled_{false};
-    mutable QMutex trimMutex_;
+    mutable std::atomic_bool compactionScheduled_{false};
     mutable QThreadPool maintenancePool_;
 };
 

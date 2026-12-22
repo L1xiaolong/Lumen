@@ -6,6 +6,8 @@
 #include "core/raw_plane_histogram.h"
 #include "io/camera_raw_decoder.h"
 #include "io/image_loader.h"
+#include "io/raw_image_decoder.h"
+#include "io/raw_preset_store.h"
 #include "io/sequence_image_codec.h"
 #include "io/jxl_exr_decoder.h"
 #include "qml/properties_export.h"
@@ -449,44 +451,85 @@ void ImagePropertiesController::retranslate() {
     emit stateChanged();
 }
 
+ImageFramePtr mergeEnrichedMetadata(ImageFramePtr base, const ImageFramePtr& enriched) {
+    if (!base || !enriched) return base;
+    auto merged = std::make_shared<ImageFrame>(*base);
+    const auto& src = enriched->metadata;
+    auto& dst = merged->metadata;
+    if (src.camera) {
+        if (!dst.camera) {
+            dst.camera = src.camera;
+        } else {
+            if (dst.camera->make.isEmpty()) dst.camera->make = src.camera->make;
+            if (dst.camera->model.isEmpty()) dst.camera->model = src.camera->model;
+            if (dst.camera->lens.isEmpty()) dst.camera->lens = src.camera->lens;
+            if (dst.camera->software.isEmpty()) dst.camera->software = src.camera->software;
+            if (dst.camera->exposureProgram.isEmpty()) dst.camera->exposureProgram = src.camera->exposureProgram;
+            if (dst.camera->meteringMode.isEmpty()) dst.camera->meteringMode = src.camera->meteringMode;
+            if (dst.camera->exposureCompensation.isEmpty()) dst.camera->exposureCompensation = src.camera->exposureCompensation;
+            if (dst.camera->flash.isEmpty()) dst.camera->flash = src.camera->flash;
+            if (dst.camera->gps.isEmpty()) dst.camera->gps = src.camera->gps;
+            if (!(dst.camera->exposureSeconds > 0.0)) dst.camera->exposureSeconds = src.camera->exposureSeconds;
+            if (!(dst.camera->aperture > 0.0)) dst.camera->aperture = src.camera->aperture;
+            if (dst.camera->iso <= 0) dst.camera->iso = src.camera->iso;
+            if (!(dst.camera->focalLengthMm > 0.0)) dst.camera->focalLengthMm = src.camera->focalLengthMm;
+            if (!dst.camera->capturedAt.isValid()) dst.camera->capturedAt = src.camera->capturedAt;
+            if (!dst.camera->sensorSize.isValid()) dst.camera->sensorSize = src.camera->sensorSize;
+        }
+    }
+    if (src.descriptive && !dst.descriptive) dst.descriptive = src.descriptive;
+    if (dst.sourceOrientation == ImageMetadata::Orientation::Unspecified &&
+        src.sourceOrientation != ImageMetadata::Orientation::Unspecified) {
+        dst.sourceOrientation = src.sourceOrientation;
+    }
+    if (!src.embeddedProperties.isEmpty()) dst.embeddedProperties = src.embeddedProperties;
+    if (dst.metadataWarning.isEmpty() && !src.metadataWarning.isEmpty())
+        dst.metadataWarning = src.metadataWarning;
+    return merged;
+}
+
 void ImagePropertiesController::startLoading() {
     const quint64 generation = loadGeneration_;
     const QPointer<ImagePropertiesController> self(this);
-    const auto suffix = QFileInfo(path_).suffix().toLower();
-    const auto purpose = suffix == QStringLiteral("tif") || suffix == QStringLiteral("tiff")
-        ? DecodePurpose::Preview : DecodePurpose::Full;
-    loadHandle_ = loader_->request(generation, {path_, purpose, {}},
+    // Start lightweight header/EXIF/XMP metadata parsing immediately in parallel with
+    // decoding so inspector fields populate without waiting for full pixel decoding.
+    metadataLoading_ = true;
+    emit stateChanged();
+    metadataHandle_ = loader_->requestMetadata(generation, path_,
+        [self, generation](quint64 id, const DecodeResult& metadata) {
+            if (!self || id != generation || self->loadGeneration_ != generation) return;
+            self->metadataLoading_ = false;
+            self->metadataOnly_ = metadata.frame;
+            self->metadataError_ = metadata.error;
+            if (self->frame_) {
+                self->setFrame(mergeEnrichedMetadata(self->frame_, self->metadataOnly_));
+            } else {
+                self->rebuildFields();
+                emit self->stateChanged();
+            }
+        });
+
+    // Only headerless RAW/YUV, RKRAW, and JXL/EXR need a full decode for native
+    // properties; standard encoded images and Camera RAW extract all descriptor
+    // and RAW-sensor metadata from a fast bounded preview (histograms decode full
+    // pixels lazily on demand).
+    const bool needsFull = RawPresetStore::isHeaderlessImage(path_) ||
+                           RawImageDecoder::isRockchipRaw(path_) ||
+                           JxlExrDecoder::supportsPath(path_);
+    const DecodeRequest request = needsFull
+        ? DecodeRequest{path_, DecodePurpose::Full, {}}
+        : DecodeRequest{path_, DecodePurpose::Preview, QSize(2048, 2048)};
+    loadHandle_ = loader_->request(generation, request,
         [self, generation](quint64 id, const DecodeResult& result) {
             if (!self || id != generation || self->loadGeneration_ != generation) return;
             self->loading_ = false;
             if (!result.frame) {
                 self->errorText_ = result.error;
-                self->metadataLoading_ = true;
+                self->rebuildFields();
                 emit self->stateChanged();
-                self->metadataHandle_ = self->loader_->requestMetadata(generation, self->path_,
-                    [self, generation](quint64 id, const DecodeResult& metadata) {
-                        if (!self || id != generation || self->loadGeneration_ != generation) return;
-                        self->metadataLoading_ = false;
-                        self->metadataOnly_ = metadata.frame;
-                        self->metadataError_ = metadata.error;
-                        self->rebuildFields();
-                        emit self->stateChanged();
-                    });
                 return;
             }
-            self->metadataLoading_ = true;
-            self->setFrame(result.frame);
-            self->metadataHandle_ = self->loader_->requestMetadata(generation, result.frame,
-                [self, generation](quint64 id, const DecodeResult& result) {
-                    if (!self || self->loadGeneration_ != generation || id != generation) return;
-                    self->metadataLoading_ = false;
-                    if (result.frame) self->setFrame(result.frame);
-                    else {
-                        self->metadataError_ = result.error;
-                        self->rebuildFields();
-                        emit self->stateChanged();
-                    }
-                });
+            self->setFrame(mergeEnrichedMetadata(result.frame, self->metadataOnly_));
         }, RequestOptions{LoadCategory::Metadata, 10, QStringLiteral("properties")});
 }
 

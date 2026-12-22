@@ -6,7 +6,10 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QMetaObject>
+#include <QPointer>
 #include <QSet>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <algorithm>
@@ -234,20 +237,33 @@ QString RawParametersController::applyToFolder() {
         return tr("The parameters do not describe one complete frame.");
     RawPresetStore::saveForFile(path_, value);
     const QFileInfo source(path_);
-    const QFileInfoList candidates = source.dir().entryInfoList(
-        QDir::Files | QDir::Readable | QDir::NoDotAndDotDot, QDir::Name);
-    int appliedCount = 0;
-    updatingSelf_ = true;
-    for (const QFileInfo& candidate : candidates) {
-        if (candidate.suffix().compare(source.suffix(), Qt::CaseInsensitive) != 0) continue;
-        loader_->setRawParameters(candidate.absoluteFilePath(), value);
-        ++appliedCount;
-    }
-    updatingSelf_ = false;
-    emit parametersApplied(path_);
-    emit notificationRequested(
-        tr("Parameters applied to %1 %2 file(s) in this folder")
-            .arg(appliedCount).arg(source.suffix().toUpper()), false);
+    const QString folderPath = source.absolutePath();
+    const QString suffix = source.suffix();
+    const QString appliedPath = path_;
+    const QPointer<RawParametersController> self(this);
+    QThreadPool::globalInstance()->start([self, folderPath, suffix, appliedPath, value] {
+        const QFileInfoList candidates = QDir(folderPath).entryInfoList(
+            QDir::Files | QDir::Readable | QDir::NoDotAndDotDot, QDir::Name);
+        QStringList matchedPaths;
+        matchedPaths.reserve(candidates.size());
+        for (const QFileInfo& candidate : candidates) {
+            if (candidate.suffix().compare(suffix, Qt::CaseInsensitive) == 0)
+                matchedPaths.append(candidate.absoluteFilePath());
+        }
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, matchedPaths = std::move(matchedPaths), appliedPath, suffix, value] {
+            if (!self || !self->loader_) return;
+            self->updatingSelf_ = true;
+            for (const QString& candidatePath : matchedPaths) {
+                self->loader_->setRawParameters(candidatePath, value);
+            }
+            self->updatingSelf_ = false;
+            emit self->parametersApplied(appliedPath);
+            emit self->notificationRequested(
+                tr("Parameters applied to %1 %2 file(s) in this folder")
+                    .arg(matchedPaths.size()).arg(suffix.toUpper()), false);
+        }, Qt::QueuedConnection);
+    });
     return {};
 }
 

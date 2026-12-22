@@ -116,32 +116,39 @@ vec3 sampleCandidateCode(vec2 displayUv) {
 }
 
 void main() {
-    vec2 candidateUv = uv * comparisonTransform.xy + comparisonTransform.zw;
-    bool candidateInside = all(greaterThanEqual(candidateUv, vec2(0.0))) &&
-                           all(lessThanEqual(candidateUv, vec2(1.0)));
-    vec3 primaryCode = samplePrimaryCode(uv);
-    vec3 candidateCode = candidateInside ? sampleCandidateCode(candidateUv) : vec3(0.0);
-    vec4 source = vec4(yuvToRgb(primaryCode, primaryCoefficients, primaryRanges,
-                                primaryFlags, primaryToDisplay,
-                                primaryColorGeometry.w), 1.0);
-    vec4 candidate = candidateInside
-                         ? vec4(yuvToRgb(candidateCode, candidateCoefficients, candidateRanges,
-                                        candidateFlags, candidateToDisplay,
-                                        candidateColorGeometry.w), 1.0)
-                         : vec4(0.0);
-
     int mode = int(compareParams.x + 0.5);
-    if (mode == 1) {
-        source = uv.x <= compareParams.y ? source : candidate;
-    } else if (mode == 2) {
-        source = uv.y <= compareParams.y ? source : candidate;
-    }
     float dpr = max(compareParams.z, 1.0);
-    float seamDistance = mode == 1 ? abs(uv.x - compareParams.y) / max(fwidth(uv.x), 0.000001)
-                                   : abs(uv.y - compareParams.y) / max(fwidth(uv.y), 0.000001);
-    if (mode != 0 && seamDistance <= dpr) {
-        fragColor = vec4(1.0);
-        return;
+    if (mode != 0) {
+        float seamDistance = mode == 1 ? abs(uv.x - compareParams.y) / max(fwidth(uv.x), 0.000001)
+                                       : abs(uv.y - compareParams.y) / max(fwidth(uv.y), 0.000001);
+        if (seamDistance <= dpr) {
+            fragColor = vec4(1.0);
+            return;
+        }
+    }
+
+    // Evaluate only the visible side of the split divider so each fragment samples
+    // and color-converts a single YUV plane set instead of both.
+    bool useCandidate = (mode == 1 && uv.x > compareParams.y) ||
+                        (mode == 2 && uv.y > compareParams.y);
+    vec4 source;
+    if (useCandidate) {
+        vec2 candidateUv = uv * comparisonTransform.xy + comparisonTransform.zw;
+        bool candidateInside = all(greaterThanEqual(candidateUv, vec2(0.0))) &&
+                               all(lessThanEqual(candidateUv, vec2(1.0)));
+        if (candidateInside) {
+            vec3 candidateCode = sampleCandidateCode(candidateUv);
+            source = vec4(yuvToRgb(candidateCode, candidateCoefficients, candidateRanges,
+                                   candidateFlags, candidateToDisplay,
+                                   candidateColorGeometry.w), 1.0);
+        } else {
+            source = vec4(0.0);
+        }
+    } else {
+        vec3 primaryCode = samplePrimaryCode(uv);
+        source = vec4(yuvToRgb(primaryCode, primaryCoefficients, primaryRanges,
+                               primaryFlags, primaryToDisplay,
+                               primaryColorGeometry.w), 1.0);
     }
 
     vec2 cell = floor(gl_FragCoord.xy / (10.0 * dpr));

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 
@@ -227,7 +228,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         qint64 detailKey = 0;
         bool gpuYuv = false;
         bool gpuBayer = false;
+        bool encodedMipmapped = false;
+        bool detailMipmapped = false;
         BayerRaw16Storage bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
+        std::array<float, 16> lastMatrix{};
+        std::array<float, 8> lastSource{};
+        ImageFramePtr lastRawUniformFrame;
+        BayerRaw16Storage lastRawUniformStorage = BayerRaw16Storage::BytePairsR8;
+        bool matrixValid = false;
+        bool sourceValid = false;
 
         void resetTextures() {
             sideBindings.reset();
@@ -242,6 +251,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             encodedSourceRect = {};
             gpuYuv = false;
             gpuBayer = false;
+            encodedMipmapped = false;
+            detailMipmapped = false;
             bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
         }
 
@@ -251,6 +262,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             yuvUniform.reset();
             bayerUniform.reset();
             sourceUniform.reset();
+            lastRawUniformFrame.reset();
+            matrixValid = false;
+            sourceValid = false;
         }
     };
 
@@ -268,7 +282,6 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool renderedImages_ = false;
     int presentationMode_ = 0;
     int referenceSourceSlot_ = 0;
-    qreal compareAmount_ = 0.5;
     qreal dividerPosition_ = 0.0;
     bool highBitDepthBuffer_ = false;
     QColor backgroundColor_{160, 160, 160};
@@ -282,17 +295,11 @@ class Renderer final : public QQuickRhiItemRenderer {
     int preparedSlotCount_ = 0;
     std::array<bool, kMaximumImages> slotDirty_{true, true, true, true};
     std::unique_ptr<QRhiBuffer> vertices_;
-    std::unique_ptr<QRhiBuffer> compareUniform_;
     std::unique_ptr<QRhiSampler> sampler_;
+    std::unique_ptr<QRhiSampler> encodedSampler_;
     std::array<SlotResources, kMaximumImages> slots_;
     std::unique_ptr<QRhiShaderResourceBindings> coverBindings_;
-    std::unique_ptr<QRhiShaderResourceBindings> encodedCompareBindings_;
-    std::unique_ptr<QRhiShaderResourceBindings> yuvCompareBindings_;
-    std::unique_ptr<QRhiShaderResourceBindings> bayerCompareBindings_;
     std::unique_ptr<QRhiGraphicsPipeline> sidePipeline_;
-    std::unique_ptr<QRhiGraphicsPipeline> encodedComparePipeline_;
-    std::unique_ptr<QRhiGraphicsPipeline> yuvComparePipeline_;
-    std::unique_ptr<QRhiGraphicsPipeline> bayerComparePipeline_;
     QVector<quint32> pipelinePassFormat_;
     int pipelineSampleCount_ = 0;
     std::shared_ptr<PixelMemoryLedger> gpuLedger_;
@@ -331,9 +338,6 @@ class Renderer final : public QQuickRhiItemRenderer {
 
     void resetPipelines() {
         sidePipeline_.reset();
-        encodedComparePipeline_.reset();
-        yuvComparePipeline_.reset();
-        bayerComparePipeline_.reset();
         pipelinePassFormat_.clear();
         pipelineSampleCount_ = 0;
     }
@@ -343,13 +347,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         preparedSlotCount_ = 0;
         resetPipelines();
         coverBindings_.reset();
-        encodedCompareBindings_.reset();
-        yuvCompareBindings_.reset();
-        bayerCompareBindings_.reset();
         for (auto& slot : slots_)
             slot.resetAll();
         sampler_.reset();
-        compareUniform_.reset();
+        encodedSampler_.reset();
         vertices_.reset();
         gpuOwnership_ = {};
         samplerDirty_ = true;
@@ -383,30 +384,32 @@ class Renderer final : public QQuickRhiItemRenderer {
     void rebuildSampler() {
         resetPipelines();
         coverBindings_.reset();
-        encodedCompareBindings_.reset();
-        yuvCompareBindings_.reset();
-        bayerCompareBindings_.reset();
         for (auto& slot : slots_)
             slot.sideBindings.reset();
-        sampler_.reset(rhi_->newSampler(smoothDisplay_ ? QRhiSampler::Linear : QRhiSampler::Nearest,
-                                        smoothDisplay_ ? QRhiSampler::Linear : QRhiSampler::Nearest,
-                                        QRhiSampler::None, QRhiSampler::ClampToEdge,
-                                        QRhiSampler::ClampToEdge));
-        if (!resourceCreated(sampler_->create(), "sampler")) return;
+        const auto filter = smoothDisplay_ ? QRhiSampler::Linear : QRhiSampler::Nearest;
+        sampler_.reset(rhi_->newSampler(filter, filter, QRhiSampler::None,
+                                        QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+        encodedSampler_.reset(rhi_->newSampler(filter, filter,
+                                               smoothDisplay_ ? QRhiSampler::Linear : QRhiSampler::None,
+                                               QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+        if (!resourceCreated(sampler_->create(), "sampler") ||
+            !resourceCreated(encodedSampler_->create(), "encodedSampler")) return;
         samplerDirty_ = false;
         if (slots_[0].encoded && !resourcesDirty_)
             rebuildBindings();
     }
 
-    bool ensureTexture(std::unique_ptr<QRhiTexture>& texture, QRhiTexture::Format format, QSize size) {
+    bool ensureTexture(std::unique_ptr<QRhiTexture>& texture, QRhiTexture::Format format, QSize size,
+                       QRhiTexture::Flags flags = {}) {
         const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
         if (size.isEmpty() || size.width() > maximum || size.height() > maximum ||
             !rhi_->isTextureFormatSupported(format)) {
             texture.reset();
             return false;
         }
-        if (texture && texture->format() == format && texture->pixelSize() == size) return true;
-        texture.reset(rhi_->newTexture(format, size, 1));
+        if (texture && texture->format() == format && texture->pixelSize() == size &&
+            texture->flags() == flags) return true;
+        texture.reset(rhi_->newTexture(format, size, 1, flags));
         if (texture->create()) return true;
         texture.reset();
         return false;
@@ -518,11 +521,15 @@ class Renderer final : public QQuickRhiItemRenderer {
                            const SlotResources& source, QRhiBuffer* matrix) {
         if (!bindings)
             bindings.reset(rhi_->newShaderResourceBindings());
+        QRhiSampler* encodedSamp = source.encodedMipmapped ? encodedSampler_.get() : sampler_.get();
+        QRhiTexture* detailTex = source.detail ? source.detail.get() : source.encoded.get();
+        QRhiSampler* detailSamp = (source.detail ? source.detailMipmapped : source.encodedMipmapped)
+            ? encodedSampler_.get() : sampler_.get();
         bindings->setBindings({
             QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
                                                      matrix),
             QRhiShaderResourceBinding::sampledTexture(
-                1, QRhiShaderResourceBinding::FragmentStage, source.encoded.get(), sampler_.get()),
+                1, QRhiShaderResourceBinding::FragmentStage, source.encoded.get(), encodedSamp),
             QRhiShaderResourceBinding::sampledTexture(
                 2, QRhiShaderResourceBinding::FragmentStage, source.y.get(), sampler_.get()),
             QRhiShaderResourceBinding::sampledTexture(
@@ -538,8 +545,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             QRhiShaderResourceBinding::uniformBuffer(
                 8, QRhiShaderResourceBinding::FragmentStage, source.sourceUniform.get()),
             QRhiShaderResourceBinding::sampledTexture(
-                9, QRhiShaderResourceBinding::FragmentStage,
-                source.detail ? source.detail.get() : source.encoded.get(), sampler_.get()),
+                9, QRhiShaderResourceBinding::FragmentStage, detailTex, detailSamp),
         });
         return resourceCreated(bindings->create(), "sideBindings");
     }
@@ -556,73 +562,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         // Both panes can draw B's textures in the same pass, with a matrix for each pane.
         if (frames_.size() == 2) {
-            if (!bindSideResources(coverBindings_, slots_[1], slots_[0].matrix.get())) return;
+            bindSideResources(coverBindings_, slots_[1], slots_[0].matrix.get());
         } else {
             coverBindings_.reset();
         }
-
-        if (frames_.size() != 2 && !encodedCompareBindings_) return;
-        if (!encodedCompareBindings_)
-            encodedCompareBindings_.reset(rhi_->newShaderResourceBindings());
-        encodedCompareBindings_->setBindings({
-            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
-                                                     slots_[0].matrix.get()),
-            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[0].encoded.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[1].encoded.get(), sampler_.get()),
-            QRhiShaderResourceBinding::uniformBuffer(3, QRhiShaderResourceBinding::FragmentStage,
-                                                     compareUniform_.get()),
-            QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
-                slots_[0].detail ? slots_[0].detail.get() : slots_[0].encoded.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
-                slots_[1].detail ? slots_[1].detail.get() : slots_[1].encoded.get(), sampler_.get()),
-        });
-        if (!resourceCreated(encodedCompareBindings_->create(), "encodedCompareBindings")) return;
-
-        if (!yuvCompareBindings_)
-            yuvCompareBindings_.reset(rhi_->newShaderResourceBindings());
-        yuvCompareBindings_->setBindings({
-            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
-                                                     slots_[0].matrix.get()),
-            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[0].y.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[0].u.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[0].v.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[1].y.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(5, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[1].u.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(6, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[1].v.get(), sampler_.get()),
-            QRhiShaderResourceBinding::uniformBuffer(7, QRhiShaderResourceBinding::FragmentStage,
-                                                     slots_[0].yuvUniform.get()),
-            QRhiShaderResourceBinding::uniformBuffer(8, QRhiShaderResourceBinding::FragmentStage,
-                                                     slots_[1].yuvUniform.get()),
-            QRhiShaderResourceBinding::uniformBuffer(9, QRhiShaderResourceBinding::FragmentStage,
-                                                     compareUniform_.get()),
-        });
-        if (!resourceCreated(yuvCompareBindings_->create(), "yuvCompareBindings")) return;
-
-        if (!bayerCompareBindings_)
-            bayerCompareBindings_.reset(rhi_->newShaderResourceBindings());
-        bayerCompareBindings_->setBindings({
-            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage,
-                                                     slots_[0].matrix.get()),
-            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[0].raw.get(), sampler_.get()),
-            QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                      slots_[1].raw.get(), sampler_.get()),
-            QRhiShaderResourceBinding::uniformBuffer(3, QRhiShaderResourceBinding::FragmentStage,
-                                                     slots_[0].bayerUniform.get()),
-            QRhiShaderResourceBinding::uniformBuffer(4, QRhiShaderResourceBinding::FragmentStage,
-                                                     slots_[1].bayerUniform.get()),
-            QRhiShaderResourceBinding::uniformBuffer(5, QRhiShaderResourceBinding::FragmentStage,
-                                                     compareUniform_.get()),
-        });
-        resourceCreated(bayerCompareBindings_->create(), "bayerCompareBindings");
     }
 
     void updateDetailTextures(QRhiCommandBuffer* commandBuffer) {
@@ -649,16 +592,25 @@ class Renderer final : public QQuickRhiItemRenderer {
                 image.convertTo(QImage::Format_RGBA8888);
                 upload = encodedTextureUpload(image, false);
             }
+            const bool mipmap = upload.format == QRhiTexture::RGBA8 &&
+                                image.width() > 1 && image.height() > 1;
+            const QRhiTexture::Flags texFlags = mipmap
+                ? (QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips)
+                : QRhiTexture::Flags{};
             const bool replace = !slot.detail || slot.detail->format() != upload.format ||
-                slot.detail->pixelSize() != image.size();
-            if (ensureTexture(slot.detail, upload.format, image.size())) {
+                slot.detail->pixelSize() != image.size() || slot.detailMipmapped != mipmap;
+            if (ensureTexture(slot.detail, upload.format, image.size(), texFlags)) {
                 // Keep float QImage buffers alive across non-owning fromRawData() uploads until
                 // resourceUpdate() consumes the batch below.
                 pinnedImages.push_back(image);
                 if (!updates) updates = rhi_->nextResourceUpdateBatch();
                 updates->uploadTexture(slot.detail.get(), QRhiTextureUploadDescription(
                     QRhiTextureUploadEntry(0, 0, upload.description)));
+                if (mipmap) updates->generateMips(slot.detail.get());
+                slot.detailMipmapped = mipmap;
                 slot.detailRegion = detail.region;
+            } else {
+                slot.detailMipmapped = false;
             }
             rebind |= replace;
         }
@@ -717,10 +669,88 @@ class Renderer final : public QQuickRhiItemRenderer {
     QImage viewportImage(const QImage& source) const {
         if (viewportSampleStep_ == 1) return source.copy(viewportSourceRect_);
         const QSize extent = viewportSourceRect_.size();
-        const QSize size((extent.width() + viewportSampleStep_ - 1) / viewportSampleStep_,
-                         (extent.height() + viewportSampleStep_ - 1) / viewportSampleStep_);
+        const int step = viewportSampleStep_;
+        const QSize size((extent.width() + step - 1) / step,
+                         (extent.height() + step - 1) / step);
         QImage image(size, source.format());
         if (image.isNull()) return {};
+        if (source.format() == QImage::Format_RGBA8888) {
+            const int sx0 = viewportSourceRect_.x();
+            const int sy0 = viewportSourceRect_.y();
+            const int srcW = extent.width();
+            const int srcH = extent.height();
+            const int dstW = size.width();
+            const int dstH = size.height();
+            if (!smoothDisplay_) {
+                for (int y = 0; y < dstH; ++y) {
+                    const uchar* sRow = source.constScanLine(sy0 + std::min(y * step, srcH - 1)) + sx0 * 4;
+                    uchar* dRow = image.scanLine(y);
+                    for (int x = 0; x < dstW; ++x) {
+                        const int sx = std::min(x * step, srcW - 1) * 4;
+                        std::memcpy(dRow + x * 4, sRow + sx, 4);
+                    }
+                }
+                return image;
+            }
+            if (step == 2) {
+                for (int y = 0; y < dstH; ++y) {
+                    const int syA = sy0 + y * 2;
+                    const int syB = sy0 + std::min(y * 2 + 1, srcH - 1);
+                    const uchar* r0 = source.constScanLine(syA) + sx0 * 4;
+                    const uchar* r1 = source.constScanLine(syB) + sx0 * 4;
+                    uchar* dst = image.scanLine(y);
+                    const int fullPairs = srcW / 2;
+                    for (int x = 0; x < fullPairs; ++x) {
+                        const int off = x * 8;
+                        dst[x * 4 + 0] = uchar((r0[off + 0] + r0[off + 4] + r1[off + 0] + r1[off + 4] + 2) >> 2);
+                        dst[x * 4 + 1] = uchar((r0[off + 1] + r0[off + 5] + r1[off + 1] + r1[off + 5] + 2) >> 2);
+                        dst[x * 4 + 2] = uchar((r0[off + 2] + r0[off + 6] + r1[off + 2] + r1[off + 6] + 2) >> 2);
+                        dst[x * 4 + 3] = uchar((r0[off + 3] + r0[off + 7] + r1[off + 3] + r1[off + 7] + 2) >> 2);
+                    }
+                    if (fullPairs < dstW) {
+                        const int off = (srcW - 1) * 4;
+                        for (int c = 0; c < 4; ++c)
+                            dst[fullPairs * 4 + c] = uchar((r0[off + c] + r1[off + c] + 1) >> 1);
+                    }
+                }
+                return image;
+            }
+            // Power-of-2 step >= 4: 4x4 stratified box average (exact for step==4,
+            // bounded constant-cost anti-aliased downsample for step 8..64).
+            const int subStep = std::max(1, step / 4);
+            for (int y = 0; y < dstH; ++y) {
+                const int yStart = y * step;
+                const int yEnd = std::min(yStart + step, srcH);
+                const uchar* rows[4];
+                int rowCount = 0;
+                for (int sy = yStart; sy < yEnd && rowCount < 4; sy += subStep)
+                    rows[rowCount++] = source.constScanLine(sy0 + sy) + sx0 * 4;
+                uchar* dst = image.scanLine(y);
+                for (int x = 0; x < dstW; ++x) {
+                    const int xStart = x * step;
+                    const int xEnd = std::min(xStart + step, srcW);
+                    unsigned sumR = 0, sumG = 0, sumB = 0, sumA = 0, count = 0;
+                    for (int ry = 0; ry < rowCount; ++ry) {
+                        const uchar* r = rows[ry];
+                        int colCount = 0;
+                        for (int sx = xStart; sx < xEnd && colCount < 4; sx += subStep, ++colCount) {
+                            const int off = sx * 4;
+                            sumR += r[off + 0];
+                            sumG += r[off + 1];
+                            sumB += r[off + 2];
+                            sumA += r[off + 3];
+                            ++count;
+                        }
+                    }
+                    const unsigned half = count >> 1;
+                    dst[x * 4 + 0] = uchar((sumR + half) / count);
+                    dst[x * 4 + 1] = uchar((sumG + half) / count);
+                    dst[x * 4 + 2] = uchar((sumB + half) / count);
+                    dst[x * 4 + 3] = uchar((sumA + half) / count);
+                }
+            }
+            return image;
+        }
         QPainter painter(&image);
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.setRenderHint(QPainter::SmoothPixmapTransform, smoothDisplay_);
@@ -761,23 +791,31 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (maximum > 0 && (encoded.width() > maximum || encoded.height() > maximum))
                 encoded = encoded.scaled(QSize(maximum, maximum), Qt::KeepAspectRatio, Qt::SmoothTransformation);
             EncodedTextureUpload upload = encodedTextureUpload(encoded, highBitDepthBuffer_);
-            if (!ensureTexture(slot.encoded, upload.format, encoded.size())) {
+            bool mipmap = upload.format == QRhiTexture::RGBA8 &&
+                          encoded.width() > 1 && encoded.height() > 1;
+            QRhiTexture::Flags texFlags = mipmap
+                ? (QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips)
+                : QRhiTexture::Flags{};
+            if (!ensureTexture(slot.encoded, upload.format, encoded.size(), texFlags)) {
                 // Unsupported HDR formats and allocation pressure can still display
                 // an inexpensive RGBA8 preview. Never submit a null texture.
                 encoded = encoded.scaled(QSize(256, 256), Qt::KeepAspectRatio, Qt::SmoothTransformation)
                               .convertedTo(QImage::Format_RGBA8888);
                 upload = encodedTextureUpload(encoded, false);
+                mipmap = false;
                 if (!resourceCreated(ensureTexture(slot.encoded, upload.format, encoded.size()), "encoded")) {
                     updates->release();
                     return;
                 }
             }
+            slot.encodedMipmapped = mipmap;
             // Pin the owning QImage until commandBuffer->resourceUpdate(updates) completes so
             // non-owning float uploads never dangle after the loop iteration ends.
             pinnedImages.push_back(encoded);
             updates->uploadTexture(
                 slot.encoded.get(),
                 QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload.description)));
+            if (mipmap) updates->generateMips(slot.encoded.get());
 
             ensurePlaceholder(slot.y, QRhiTexture::R8, updates);
             ensurePlaceholder(slot.u, QRhiTexture::RG8, updates);
@@ -884,20 +922,13 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
 
     bool ensureCommonBuffers(QRhiCommandBuffer* commandBuffer) {
-        if (vertices_ && compareUniform_) return true;
-        if (!vertices_) {
-            vertices_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
-                                            sizeof(kQuadVertices)));
-            if (!resourceCreated(vertices_->create(), "vertices")) return false;
-            auto* updates = rhi_->nextResourceUpdateBatch();
-            updates->uploadStaticBuffer(vertices_.get(), kQuadVertices.data());
-            commandBuffer->resourceUpdate(updates);
-        }
-        if (!compareUniform_) {
-            compareUniform_.reset(
-                rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
-            if (!resourceCreated(compareUniform_->create(), "compareUniform")) return false;
-        }
+        if (vertices_) return true;
+        vertices_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
+                                        sizeof(kQuadVertices)));
+        if (!resourceCreated(vertices_->create(), "vertices")) return false;
+        auto* updates = rhi_->nextResourceUpdateBatch();
+        updates->uploadStaticBuffer(vertices_.get(), kQuadVertices.data());
+        commandBuffer->resourceUpdate(updates);
         return true;
     }
 
@@ -959,7 +990,6 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         presentationMode_ = incomingMode;
         referenceSourceSlot_ = canvas->displayedSourceSlot(0);
-        compareAmount_ = canvas->compareAmount();
         dividerPosition_ = canvas->dividerPosition();
         backgroundColor_ = canvas->backgroundColor();
         viewportTextureEnabled_ = canvas->viewportTextureEnabled();
@@ -1016,54 +1046,53 @@ class Renderer final : public QQuickRhiItemRenderer {
         const float dpr = (!itemSize_.isEmpty() && outputSize.width() > 0)
             ? std::max(1.0F, static_cast<float>(outputSize.width()) / static_cast<float>(itemSize_.width()))
             : 1.0F;
-        auto* updates = rhi_->nextResourceUpdateBatch();
+        QRhiResourceUpdateBatch* updates = nullptr;
+        const auto ensureUpdates = [&]() -> QRhiResourceUpdateBatch* {
+            if (!updates) updates = rhi_->nextResourceUpdateBatch();
+            return updates;
+        };
         for (int slot = 0; slot < std::min(kMaximumImages, static_cast<int>(frames_.size())); ++slot) {
+            auto& res = slots_[static_cast<std::size_t>(slot)];
             const QMatrix4x4 matrix = matrixFor(slot, slot == 0 ? referenceSourceSlot_ : slot);
-            updates->updateDynamicBuffer(slots_[static_cast<std::size_t>(slot)].matrix.get(), 0, 64,
-                                         matrix.constData());
+            if (!res.matrixValid ||
+                std::memcmp(res.lastMatrix.data(), matrix.constData(), 64) != 0) {
+                std::memcpy(res.lastMatrix.data(), matrix.constData(), 64);
+                res.matrixValid = true;
+                ensureUpdates()->updateDynamicBuffer(res.matrix.get(), 0, 64, res.lastMatrix.data());
+            }
             const ImageFramePtr frame = frames_.value(slot);
             if (frame && frame->rawParameters) {
-                if (frame->rawParameters->isYuv()) {
-                    const auto values = makeYuvRenderUniformData(*frame->rawParameters);
-                    updates->updateDynamicBuffer(
-                        slots_[static_cast<std::size_t>(slot)].yuvUniform.get(), 0,
-                        static_cast<quint32>(sizeof(values)), values.data());
-                } else {
-                    const auto values = makeBayerRenderUniformData(
-                        *frame->rawParameters, slots_[static_cast<std::size_t>(slot)].bayerRaw16Storage);
-                    updates->updateDynamicBuffer(
-                        slots_[static_cast<std::size_t>(slot)].bayerUniform.get(), 0,
-                        static_cast<quint32>(sizeof(values)), values.data());
+                if (res.lastRawUniformFrame != frame ||
+                    res.lastRawUniformStorage != res.bayerRaw16Storage) {
+                    res.lastRawUniformFrame = frame;
+                    res.lastRawUniformStorage = res.bayerRaw16Storage;
+                    if (frame->rawParameters->isYuv()) {
+                        const auto values = makeYuvRenderUniformData(*frame->rawParameters);
+                        ensureUpdates()->updateDynamicBuffer(
+                            res.yuvUniform.get(), 0,
+                            static_cast<quint32>(sizeof(values)), values.data());
+                    } else {
+                        const auto values = makeBayerRenderUniformData(
+                            *frame->rawParameters, res.bayerRaw16Storage);
+                        ensureUpdates()->updateDynamicBuffer(
+                            res.bayerUniform.get(), 0,
+                            static_cast<quint32>(sizeof(values)), values.data());
+                    }
                 }
             }
             const auto detail = detailTransform(slot);
             const std::array<float, 8> sourceValues{
-                slots_[static_cast<std::size_t>(slot)].gpuYuv     ? 1.F
-                : slots_[static_cast<std::size_t>(slot)].gpuBayer ? 2.F
-                                                                  : 0.F,
+                res.gpuYuv ? 1.F : res.gpuBayer ? 2.F : 0.F,
                 dpr, 0.F, 0.F, detail[0], detail[1], detail[2], detail[3]};
-            updates->updateDynamicBuffer(slots_[static_cast<std::size_t>(slot)].sourceUniform.get(),
-                                         0, static_cast<quint32>(sizeof(sourceValues)),
-                                         sourceValues.data());
+            if (!res.sourceValid ||
+                std::memcmp(res.lastSource.data(), sourceValues.data(), sizeof(sourceValues)) != 0) {
+                res.lastSource = sourceValues;
+                res.sourceValid = true;
+                ensureUpdates()->updateDynamicBuffer(res.sourceUniform.get(),
+                                                     0, static_cast<quint32>(sizeof(sourceValues)),
+                                                     res.lastSource.data());
+            }
         }
-        const auto textureRect = [this](int index) {
-            const auto rect = slots_[size_t(index)].encodedSourceRect;
-            const auto size = logicalSize(frames_.value(index));
-            if (rect.isEmpty() || size.isEmpty()) return QRectF(0, 0, 1, 1);
-            return QRectF(double(rect.x()) / size.width(), double(rect.y()) / size.height(),
-                          double(rect.width()) / size.width(), double(rect.height()) / size.height());
-        };
-        const auto first = textureRect(0);
-        const auto second = textureRect(1);
-        const auto detailA = detailTransform(0);
-        const auto detailB = detailTransform(1);
-        const std::array<float, 16> compareValues{
-            float(presentationMode_), float((compareAmount_ - first.x()) / first.width()), dpr, 0.F,
-            float(first.width() / second.width()), float(first.height() / second.height()),
-            float((first.x() - second.x()) / second.width()), float((first.y() - second.y()) / second.height()),
-            detailA[0], detailA[1], detailA[2], detailA[3],
-            detailB[0], detailB[1], detailB[2], detailB[3]};
-        updates->updateDynamicBuffer(compareUniform_.get(), 0, sizeof(compareValues), compareValues.data());
 
         commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0}, updates);
         commandBuffer->setViewport(QRhiViewport(0, 0, static_cast<float>(outputSize.width()),

@@ -8,9 +8,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <optional>
+#include <thread>
+#include <vector>
 
 namespace mvpview {
 namespace {
@@ -82,6 +85,92 @@ std::optional<quint16> packedBayerValue(const QByteArray& bytes,
     }
 }
 
+const std::array<double, 9>& cachedBayerGamutMatrix(DisplayColorSpace targetSpace) {
+    static const std::array<std::array<double, 9>, 4> matrices = {
+        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(DisplayColorSpace::Srgb)),
+        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(DisplayColorSpace::DisplayP3)),
+        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(DisplayColorSpace::AdobeRgb)),
+        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(DisplayColorSpace::Bt2020)),
+    };
+    const auto idx = static_cast<std::size_t>(targetSpace);
+    if (idx < matrices.size()) return matrices[idx];
+    return matrices[0];
+}
+
+void unpackBayerRowNormalized(const char* rawRow, int width, const RawImageParameters& parameters,
+                              float* dstPadded, int pad, float blackLevel, float invRange,
+                              const float* normLut) {
+    float* out = dstPadded + pad;
+    switch (parameters.format) {
+    case RawPixelFormat::MipiRaw10: {
+        const auto* p = reinterpret_cast<const uchar*>(rawRow);
+        int x = 0;
+        for (; x + 4 <= width; x += 4, p += 5) {
+            const uchar low = p[4];
+            const unsigned v0 = (unsigned(p[0]) << 2) | (low & 0x03U);
+            const unsigned v1 = (unsigned(p[1]) << 2) | ((low >> 2) & 0x03U);
+            const unsigned v2 = (unsigned(p[2]) << 2) | ((low >> 4) & 0x03U);
+            const unsigned v3 = (unsigned(p[3]) << 2) | ((low >> 6) & 0x03U);
+            out[x + 0] = normLut[v0];
+            out[x + 1] = normLut[v1];
+            out[x + 2] = normLut[v2];
+            out[x + 3] = normLut[v3];
+        }
+        for (; x < width; ++x) {
+            const int lane = x & 3;
+            const auto* g = reinterpret_cast<const uchar*>(rawRow + (x / 4) * 5);
+            const unsigned v = (unsigned(g[lane]) << 2) | ((g[4] >> (lane * 2)) & 0x03U);
+            out[x] = normLut[v];
+        }
+        break;
+    }
+    case RawPixelFormat::MipiRaw12: {
+        const auto* p = reinterpret_cast<const uchar*>(rawRow);
+        int x = 0;
+        for (; x + 2 <= width; x += 2, p += 3) {
+            const uchar low = p[2];
+            const unsigned v0 = (unsigned(p[0]) << 4) | (low & 0x0FU);
+            const unsigned v1 = (unsigned(p[1]) << 4) | (low >> 4);
+            out[x + 0] = normLut[v0];
+            out[x + 1] = normLut[v1];
+        }
+        if (x < width) {
+            const unsigned v0 = (unsigned(p[0]) << 4) | (p[2] & 0x0FU);
+            out[x] = normLut[v0];
+        }
+        break;
+    }
+    case RawPixelFormat::Raw16: {
+        const int validBits = parameters.validBits();
+        const int shift = 16 - validBits;
+        const quint16 mask = validBits < 16 ? static_cast<quint16>((1U << validBits) - 1U) : 0xFFFFU;
+        const bool msb = parameters.msbAligned;
+        const bool le = parameters.littleEndian;
+        if (normLut) {
+            for (int x = 0; x < width; ++x) {
+                quint16 v = read16(rawRow + x * 2, le);
+                if (validBits < 16) v = msb ? static_cast<quint16>(v >> shift) : static_cast<quint16>(v & mask);
+                out[x] = normLut[v];
+            }
+        } else {
+            for (int x = 0; x < width; ++x) {
+                quint16 v = read16(rawRow + x * 2, le);
+                if (validBits < 16) v = msb ? static_cast<quint16>(v >> shift) : static_cast<quint16>(v & mask);
+                out[x] = std::clamp((float(v) - blackLevel) * invRange, 0.0F, 1.0F);
+            }
+        }
+        break;
+    }
+    default:
+        std::fill_n(out, width, 0.0F);
+        break;
+    }
+    for (int i = 0; i < pad; ++i) {
+        dstPadded[i] = out[0];
+        out[width + i] = out[width - 1];
+    }
+}
+
 QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameters,
                     const QSize& outputSize, DisplayColorSpace displaySpace,
                     const std::function<bool()>& cancelled) {
@@ -93,46 +182,84 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
         return {};
     const int width = parameters.size.width();
     const int height = parameters.size.height();
+    const int outW = outputSize.width();
+    const int outH = outputSize.height();
     const int maximum = parameters.whiteLevel > parameters.blackLevel
                             ? parameters.whiteLevel
                             : parameters.maximumSampleValue();
     const double levelRange = maximum > parameters.blackLevel
                                   ? static_cast<double>(maximum - parameters.blackLevel)
                                   : 1.0;
+    const float invRange = static_cast<float>(1.0 / levelRange);
+    const float blackF = static_cast<float>(parameters.blackLevel);
     const double maxSample = static_cast<double>(std::max(1, parameters.maximumSampleValue()));
     const auto& gains = parameters.whiteBalanceGains;
-    const auto gamutMatrix =
-        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(displaySpace));
+    const float gR = static_cast<float>(gains[0]);
+    const float gG = static_cast<float>(gains[1]);
+    const float gB = static_cast<float>(gains[2]);
+    const float commonWhite = std::min({gR, gG, gB});
+    const auto& gamutMatrixD = cachedBayerGamutMatrix(displaySpace);
+    std::array<float, 9> ccm{}, gamut{};
+    for (std::size_t i = 0; i < 9; ++i) {
+        ccm[i] = static_cast<float>(parameters.colorCorrectionMatrix[i]);
+        gamut[i] = static_cast<float>(gamutMatrixD[i]);
+    }
     const DisplayTransfer targetTransfer = displayTransfer(displaySpace);
     const bool useDisplayTransfer =
         displaySpace != DisplayColorSpace::Srgb && std::abs(parameters.displayGamma - 2.2) < 0.001;
     const double invGamma = 1.0 / std::max(parameters.displayGamma, 0.001);
-    auto normalized = [&](int x, int y) {
-        const int raw = packedBayerValue(bytes, parameters, x, y).value_or(0);
-        return std::clamp((raw - parameters.blackLevel) / levelRange, 0.0, 1.0);
-    };
-    const auto mosaicDisplayValue = [&](int x, int y) {
-        return packedBayerValue(bytes, parameters, x, y).value_or(0) / maxSample;
-    };
+
+    // Precompute 4096-step gamma/transfer LUT (16x finer than 8-bit output).
+    constexpr int kLutMax = 4096;
+    std::array<uchar, kLutMax + 1> encodeLut{};
+    for (int i = 0; i <= kLutMax; ++i) {
+        const double lin = static_cast<double>(i) / static_cast<double>(kLutMax);
+        const double enc = useDisplayTransfer ? encodeForDisplay(lin, targetTransfer)
+                                              : std::pow(lin, invGamma);
+        encodeLut[static_cast<std::size_t>(i)] = static_cast<uchar>(toByte(enc));
+    }
+
+    // Precompute sensor normalization LUT for <=12-bit RAW formats.
+    const int maxRawSample = parameters.maximumSampleValue();
+    std::vector<float> normLut;
+    if (parameters.format == RawPixelFormat::MipiRaw10 ||
+        parameters.format == RawPixelFormat::MipiRaw12 ||
+        (parameters.format == RawPixelFormat::Raw16 && maxRawSample <= 4095)) {
+        const int lutCount = std::max(4096, maxRawSample + 1);
+        normLut.resize(static_cast<std::size_t>(lutCount));
+        for (int v = 0; v < lutCount; ++v) {
+            normLut[static_cast<std::size_t>(v)] =
+                std::clamp((float(v) - blackF) * invRange, 0.0F, 1.0F);
+        }
+    }
+    const float* normLutPtr = normLut.empty() ? nullptr : normLut.data();
 
     QImage image(outputSize, QImage::Format_RGBA8888);
     if (image.isNull()) return {};
+
     const bool fullSize = outputSize == parameters.size;
-    for (int y = 0; y < outputSize.height(); ++y) {
-        if (cancelled && cancelled()) return {};
-        auto* destination = image.scanLine(y);
-        for (int x = 0; x < outputSize.width(); ++x) {
-            const int centerX =
-                fullSize ? x
-                         : std::clamp(static_cast<int>((x + 0.5) * width / outputSize.width()), 0,
-                                      width - 1);
-            const int centerY =
-                fullSize ? y
-                         : std::clamp(static_cast<int>((y + 0.5) * height / outputSize.height()), 0,
-                                      height - 1);
-            if (!parameters.demosaic) {
-                const uchar encoded =
-                    static_cast<uchar>(toByte(mosaicDisplayValue(centerX, centerY)));
+    const int radius = bayerSampleBlockSize(parameters.bayerSampling);
+    const int patternPeriod = radius * 2;
+    std::array<std::array<int, 4>, 4> cfaLut{};
+    for (int py = 0; py < patternPeriod; ++py) {
+        for (int px = 0; px < patternPeriod; ++px) {
+            cfaLut[static_cast<std::size_t>(py)][static_cast<std::size_t>(px)] =
+                cfaChannel(parameters.bayerPattern, parameters.bayerSampling, px, py);
+        }
+    }
+
+    // For non-demosaic mode, keep the exact direct pixel path (fast, 1 unpack per pixel).
+    if (!parameters.demosaic) {
+        for (int y = 0; y < outH; ++y) {
+            if (cancelled && cancelled()) return {};
+            auto* destination = image.scanLine(y);
+            const int centerY = fullSize ? y
+                : std::clamp(static_cast<int>((y + 0.5) * height / outH), 0, height - 1);
+            for (int x = 0; x < outW; ++x) {
+                const int centerX = fullSize ? x
+                    : std::clamp(static_cast<int>((x + 0.5) * width / outW), 0, width - 1);
+                const uchar encoded = static_cast<uchar>(
+                    toByte(packedBayerValue(bytes, parameters, centerX, centerY).value_or(0) / maxSample));
                 if (parameters.colorRendering) {
                     const int channel = cfaChannel(parameters.bayerPattern,
                                                    parameters.bayerSampling, centerX, centerY);
@@ -143,54 +270,198 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
                     std::fill_n(destination + x * 4, 3, encoded);
                 }
                 destination[x * 4 + 3] = 255;
-                continue;
             }
-            std::array<double, 3> channels{};
-            std::array<double, 3> peaks{};
-            std::array<int, 3> counts{};
-            const int radius = bayerSampleBlockSize(parameters.bayerSampling);
-            for (int dy = -radius; dy <= radius; ++dy) {
-                for (int dx = -radius; dx <= radius; ++dx) {
-                    const int sx = std::clamp(centerX + dx, 0, width - 1);
-                    const int sy = std::clamp(centerY + dy, 0, height - 1);
-                    const auto channel = static_cast<std::size_t>(
-                        cfaChannel(parameters.bayerPattern, parameters.bayerSampling, sx, sy));
-                    const double sample = normalized(sx, sy);
-                    channels[channel] += sample;
-                    peaks[channel] = std::max(peaks[channel], sample);
-                    ++counts[channel];
-                }
-            }
-            std::array<double, 3> linear{};
-            for (std::size_t channel = 0; channel < linear.size(); ++channel) {
-                linear[channel] = counts[channel] > 0 ? channels[channel] / counts[channel] : 0.0;
-            }
-            const auto balanced = limitBayerHighlights(linear, peaks, gains);
-            std::array<double, 3> linearSrgb{};
-            for (std::size_t outputChannel = 0; outputChannel < linearSrgb.size(); ++outputChannel) {
-                double corrected = 0.0;
-                for (std::size_t inputChannel = 0; inputChannel < balanced.size(); ++inputChannel) {
-                    corrected +=
-                        parameters.colorCorrectionMatrix[outputChannel * 3 + inputChannel] *
-                        balanced[inputChannel];
-                }
-                linearSrgb[outputChannel] = std::clamp(corrected, 0.0, 1.0);
-            }
-            for (std::size_t outputChannel = 0; outputChannel < linearSrgb.size(); ++outputChannel) {
-                double displayLinear = 0.0;
-                for (std::size_t inputChannel = 0; inputChannel < linearSrgb.size(); ++inputChannel) {
-                    displayLinear += gamutMatrix[outputChannel * 3 + inputChannel] * linearSrgb[inputChannel];
-                }
-                displayLinear = std::clamp(displayLinear, 0.0, 1.0);
-                const double encoded = useDisplayTransfer
-                    ? encodeForDisplay(displayLinear, targetTransfer)
-                    : std::pow(displayLinear, invGamma);
-                destination[x * 4 + static_cast<int>(outputChannel)] =
-                    static_cast<uchar>(toByte(encoded));
-            }
-            destination[x * 4 + 3] = 255;
+        }
+        return image;
+    }
+
+    // Precompute output-to-source X map when scaled.
+    std::vector<int> centerXMap;
+    if (!fullSize) {
+        centerXMap.resize(static_cast<std::size_t>(outW));
+        for (int x = 0; x < outW; ++x) {
+            centerXMap[static_cast<std::size_t>(x)] =
+                std::clamp(static_cast<int>((x + 0.5) * width / outW), 0, width - 1);
         }
     }
+
+    // Precompute 2x2 standard Bayer site role for each (y&1, x&1):
+    // 0 = R, 1 = G on R-row (horiz=R, vert=B), 2 = G on B-row (horiz=B, vert=R), 3 = B.
+    std::array<std::array<int, 2>, 2> siteRole{};
+    if (radius == 1) {
+        for (int py = 0; py < 2; ++py) {
+            const bool hasR = cfaLut[static_cast<std::size_t>(py)][0] == 0 ||
+                              cfaLut[static_cast<std::size_t>(py)][1] == 0;
+            for (int px = 0; px < 2; ++px) {
+                const int ch = cfaLut[static_cast<std::size_t>(py)][static_cast<std::size_t>(px)];
+                siteRole[static_cast<std::size_t>(py)][static_cast<std::size_t>(px)] =
+                    ch == 0 ? 0 : ch == 2 ? 3 : (hasR ? 1 : 2);
+            }
+        }
+    }
+
+    std::atomic<bool> aborted{false};
+    const auto processBand = [&](int yBegin, int yEnd) {
+        const int windowSize = radius * 2 + 1;
+        const int paddedWidth = width + radius * 2;
+        std::vector<float> ringStorage(static_cast<std::size_t>(windowSize) *
+                                       static_cast<std::size_t>(paddedWidth));
+        std::vector<int> ringRowIndex(static_cast<std::size_t>(windowSize), -1);
+        const char* basePtr = bytes.constData();
+
+        const auto getRow = [&](int sy) -> const float* {
+            const int clampedY = std::clamp(sy, 0, height - 1);
+            const std::size_t slot = static_cast<std::size_t>(clampedY % windowSize);
+            float* buf = ringStorage.data() + slot * static_cast<std::size_t>(paddedWidth);
+            if (ringRowIndex[slot] != clampedY) {
+                unpackBayerRowNormalized(basePtr + clampedY * stride, width, parameters,
+                                         buf, radius, blackF, invRange, normLutPtr);
+                ringRowIndex[slot] = clampedY;
+            }
+            return buf + radius;
+        };
+
+        const auto shadeAndStore = [&](uchar* dst, float linR, float linG, float linB,
+                                       float peakR, float peakG, float peakB) {
+            float balR = linR * gR;
+            float balG = linG * gG;
+            float balB = linB * gB;
+            const float rawPeak = std::max({peakR, peakG, peakB});
+            if (rawPeak > 0.90F && commonWhite > 0.0F) {
+                const float lowestPeak = std::min({peakR * gR, peakG * gG, peakB * gB});
+                const float highlight = std::min(rawPeak, lowestPeak / commonWhite);
+                const float t = std::clamp((highlight - 0.90F) * 20.0F, 0.0F, 1.0F);
+                const float strength = t * t * (3.0F - 2.0F * t);
+                const float ceiling = commonWhite * rawPeak;
+                const float neutral = (std::min(balR, ceiling) +
+                                       std::min(balG, ceiling) +
+                                       std::min(balB, ceiling)) * (1.0F / 3.0F);
+                balR += (neutral - balR) * strength;
+                balG += (neutral - balG) * strength;
+                balB += (neutral - balB) * strength;
+            }
+            const float sR = std::clamp(ccm[0] * balR + ccm[1] * balG + ccm[2] * balB, 0.0F, 1.0F);
+            const float sG = std::clamp(ccm[3] * balR + ccm[4] * balG + ccm[5] * balB, 0.0F, 1.0F);
+            const float sB = std::clamp(ccm[6] * balR + ccm[7] * balG + ccm[8] * balB, 0.0F, 1.0F);
+
+            const float dR = std::clamp(gamut[0] * sR + gamut[1] * sG + gamut[2] * sB, 0.0F, 1.0F);
+            const float dG = std::clamp(gamut[3] * sR + gamut[4] * sG + gamut[5] * sB, 0.0F, 1.0F);
+            const float dB = std::clamp(gamut[6] * sR + gamut[7] * sG + gamut[8] * sB, 0.0F, 1.0F);
+
+            dst[0] = encodeLut[static_cast<std::size_t>(dR * kLutMax + 0.5F)];
+            dst[1] = encodeLut[static_cast<std::size_t>(dG * kLutMax + 0.5F)];
+            dst[2] = encodeLut[static_cast<std::size_t>(dB * kLutMax + 0.5F)];
+            dst[3] = 255;
+        };
+
+        const auto evalGeneric = [&](uchar* dst, int cx, int cy, const float* const* rows) {
+            float sum[3] = {0.0F, 0.0F, 0.0F};
+            float peak[3] = {0.0F, 0.0F, 0.0F};
+            int cnt[3] = {0, 0, 0};
+            for (int dy = -radius; dy <= radius; ++dy) {
+                const int sy = std::clamp(cy + dy, 0, height - 1);
+                const int py = sy % patternPeriod;
+                const float* row = rows[dy + radius];
+                for (int dx = -radius; dx <= radius; ++dx) {
+                    const int sx = std::clamp(cx + dx, 0, width - 1);
+                    const int ch = cfaLut[static_cast<std::size_t>(py)]
+                                         [static_cast<std::size_t>(sx % patternPeriod)];
+                    const float s = row[sx];
+                    sum[ch] += s;
+                    if (s > peak[ch]) peak[ch] = s;
+                    ++cnt[ch];
+                }
+            }
+            shadeAndStore(dst,
+                          cnt[0] ? sum[0] / float(cnt[0]) : 0.0F,
+                          cnt[1] ? sum[1] / float(cnt[1]) : 0.0F,
+                          cnt[2] ? sum[2] / float(cnt[2]) : 0.0F,
+                          peak[0], peak[1], peak[2]);
+        };
+
+        const float* rows[5]{};
+        for (int y = yBegin; y < yEnd; ++y) {
+            if ((y & 15) == 0 && ((cancelled && cancelled()) || aborted.load(std::memory_order_relaxed))) {
+                aborted.store(true, std::memory_order_relaxed);
+                return;
+            }
+            const int cy = fullSize ? y
+                : std::clamp(static_cast<int>((y + 0.5) * height / outH), 0, height - 1);
+            for (int dy = -radius; dy <= radius; ++dy) rows[dy + radius] = getRow(cy + dy);
+            uchar* destination = image.scanLine(y);
+
+            if (radius == 1 && cy > 0 && cy < height - 1) {
+                const float* r0 = rows[0];
+                const float* r1 = rows[1];
+                const float* r2 = rows[2];
+                const auto& rowRoles = siteRole[static_cast<std::size_t>(cy & 1)];
+                for (int x = 0; x < outW; ++x) {
+                    const int cx = fullSize ? x : centerXMap[static_cast<std::size_t>(x)];
+                    uchar* dst = destination + x * 4;
+                    if (cx <= 0 || cx >= width - 1) {
+                        evalGeneric(dst, cx, cy, rows);
+                        continue;
+                    }
+                    const int role = rowRoles[static_cast<std::size_t>(cx & 1)];
+                    if (role == 0) { // R center
+                        const float c = r1[cx];
+                        const float g0 = r0[cx], g1 = r2[cx], g2 = r1[cx - 1], g3 = r1[cx + 1];
+                        const float b0 = r0[cx - 1], b1 = r0[cx + 1], b2 = r2[cx - 1], b3 = r2[cx + 1];
+                        shadeAndStore(dst,
+                                      c, (g0 + g1 + g2 + g3) * 0.25F, (b0 + b1 + b2 + b3) * 0.25F,
+                                      c, std::max({g0, g1, g2, g3}), std::max({b0, b1, b2, b3}));
+                    } else if (role == 3) { // B center
+                        const float c = r1[cx];
+                        const float g0 = r0[cx], g1 = r2[cx], g2 = r1[cx - 1], g3 = r1[cx + 1];
+                        const float a0 = r0[cx - 1], a1 = r0[cx + 1], a2 = r2[cx - 1], a3 = r2[cx + 1];
+                        shadeAndStore(dst,
+                                      (a0 + a1 + a2 + a3) * 0.25F, (g0 + g1 + g2 + g3) * 0.25F, c,
+                                      std::max({a0, a1, a2, a3}), std::max({g0, g1, g2, g3}), c);
+                    } else if (role == 1) { // G on R-row: horiz=R, vert=B
+                        const float g0 = r1[cx], g1 = r0[cx - 1], g2 = r0[cx + 1],
+                                    g3 = r2[cx - 1], g4 = r2[cx + 1];
+                        const float h0 = r1[cx - 1], h1 = r1[cx + 1];
+                        const float v0 = r0[cx], v1 = r2[cx];
+                        shadeAndStore(dst,
+                                      (h0 + h1) * 0.5F, (g0 + g1 + g2 + g3 + g4) * 0.2F, (v0 + v1) * 0.5F,
+                                      std::max(h0, h1), std::max({g0, g1, g2, g3, g4}), std::max(v0, v1));
+                    } else { // G on B-row: horiz=B, vert=R
+                        const float g0 = r1[cx], g1 = r0[cx - 1], g2 = r0[cx + 1],
+                                    g3 = r2[cx - 1], g4 = r2[cx + 1];
+                        const float v0 = r0[cx], v1 = r2[cx];
+                        const float h0 = r1[cx - 1], h1 = r1[cx + 1];
+                        shadeAndStore(dst,
+                                      (v0 + v1) * 0.5F, (g0 + g1 + g2 + g3 + g4) * 0.2F, (h0 + h1) * 0.5F,
+                                      std::max(v0, v1), std::max({g0, g1, g2, g3, g4}), std::max(h0, h1));
+                    }
+                }
+            } else {
+                for (int x = 0; x < outW; ++x) {
+                    const int cx = fullSize ? x : centerXMap[static_cast<std::size_t>(x)];
+                    evalGeneric(destination + x * 4, cx, cy, rows);
+                }
+            }
+        }
+    };
+
+    const unsigned hwThreads = std::max(1U, std::thread::hardware_concurrency());
+    const int workerCount = (qint64(outW) * outH >= 250'000 && outH >= 64)
+        ? std::min<int>(static_cast<int>(hwThreads), 6)
+        : 1;
+    if (workerCount <= 1) {
+        processBand(0, outH);
+    } else {
+        std::vector<std::thread> workers;
+        workers.reserve(static_cast<std::size_t>(workerCount - 1));
+        for (int t = 1; t < workerCount; ++t) {
+            const int yBegin = (outH * t) / workerCount;
+            const int yEnd = (outH * (t + 1)) / workerCount;
+            workers.emplace_back(processBand, yBegin, yEnd);
+        }
+        processBand(0, outH / workerCount);
+        for (auto& worker : workers) worker.join();
+    }
+    if (aborted.load(std::memory_order_relaxed)) return {};
     return image;
 }
 
@@ -229,8 +500,7 @@ std::array<double, 3> limitBayerHighlights(const std::array<double, 3>& linearRg
 std::array<double, 3> encodeBayerDisplayRgb(const std::array<double, 3>& linearSrgb,
                                             double displayGamma,
                                             DisplayColorSpace targetSpace) {
-    const auto gamutMatrix =
-        yuvPrimariesToDisplayMatrix(YuvPrimaries::BT709, displayPrimaries(targetSpace));
+    const auto& gamutMatrix = cachedBayerGamutMatrix(targetSpace);
     const DisplayTransfer targetTransfer = displayTransfer(targetSpace);
     const bool useDisplayTransfer =
         targetSpace != DisplayColorSpace::Srgb && std::abs(displayGamma - 2.2) < 0.001;
@@ -283,11 +553,7 @@ BayerEvaluatedPixel evaluateBayerPixel(const RawPlaneAccessor& accessor,
     const double levelRange = white > parameters.blackLevel
                                   ? static_cast<double>(white - parameters.blackLevel)
                                   : 0.0;
-    const auto normalized = [&](const QPoint& point) {
-        const auto sample = accessor.bayerAtSourcePixel(point);
-        if (!sample || levelRange <= 0.0) return 0.0;
-        return std::clamp((sample->value - parameters.blackLevel) / levelRange, 0.0, 1.0);
-    };
+    const double invLevelRange = levelRange > 0.0 ? 1.0 / levelRange : 0.0;
 
     std::array<double, 3> sums{};
     std::array<double, 3> peaks{};
@@ -296,16 +562,17 @@ BayerEvaluatedPixel evaluateBayerPixel(const RawPlaneAccessor& accessor,
     const int maxX = std::max(0, parameters.size.width() - 1);
     const int maxY = std::max(0, parameters.size.height() - 1);
     for (int dy = -radius; dy <= radius; ++dy) {
+        const int sy = std::clamp(sourcePixel.y() + dy, 0, maxY);
         for (int dx = -radius; dx <= radius; ++dx) {
-            const QPoint point(std::clamp(sourcePixel.x() + dx, 0, maxX),
-                               std::clamp(sourcePixel.y() + dy, 0, maxY));
-            const BayerSampleChannel channel =
-                RawPlaneAccessor::channelAtSourcePixel(parameters.bayerPattern, point,
-                                                       parameters.bayerSampling);
-            const std::size_t index = channel == BayerSampleChannel::Red
+            const int sx = std::clamp(sourcePixel.x() + dx, 0, maxX);
+            const auto bayerSample = accessor.bayerAtSourcePixel(QPoint(sx, sy));
+            if (!bayerSample) continue;
+            const std::size_t index = bayerSample->channel == BayerSampleChannel::Red
                                           ? 0
-                                      : channel == BayerSampleChannel::Blue ? 2 : 1;
-            const double sample = normalized(point);
+                                      : bayerSample->channel == BayerSampleChannel::Blue ? 2 : 1;
+            const double sample = invLevelRange > 0.0
+                ? std::clamp((bayerSample->value - parameters.blackLevel) * invLevelRange, 0.0, 1.0)
+                : 0.0;
             sums[index] += sample;
             peaks[index] = std::max(peaks[index], sample);
             ++counts[index];

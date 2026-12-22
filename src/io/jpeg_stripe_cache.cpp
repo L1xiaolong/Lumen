@@ -127,12 +127,29 @@ void build(const QString& path, QSize source) {
     if (!lock.tryLock(0) || QFileInfo::exists(entry)) return;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > maxFile) return;
-    const QByteArray data = file.read(maxFile + 1);
-    if (data.size() != file.size() || data.size() > maxFile) return;
-    const auto* input = reinterpret_cast<const uchar*>(data.constData());
     const auto transform = tj3Init(TJINIT_TRANSFORM);
     if (!transform) return;
     const auto destroy = qScopeGuard([&] { tj3Destroy(transform); });
+    // Pre-check JPEG header from a small prefix before reading up to 128 MiB into RAM.
+    // Most camera JPEGs use 4:2:0 or 4:2:2 subsampling and do not qualify for 4:4:4 stripes.
+    {
+        const QByteArray head = file.read(std::min<qint64>(file.size(), 256LL * 1024));
+        if (head.size() < 32) return;
+        const auto* headPtr = reinterpret_cast<const uchar*>(head.constData());
+        if (tj3DecompressHeader(transform, headPtr, size_t(head.size())) == 0) {
+            if (tj3Get(transform, TJPARAM_JPEGWIDTH) != source.width() ||
+                tj3Get(transform, TJPARAM_JPEGHEIGHT) != source.height() ||
+                tj3Get(transform, TJPARAM_PRECISION) != 8 || tj3Get(transform, TJPARAM_LOSSLESS) ||
+                tj3Get(transform, TJPARAM_SUBSAMP) != TJSAMP_444 ||
+                tj3Get(transform, TJPARAM_COLORSPACE) != TJCS_YCbCr) {
+                return;
+            }
+        }
+        if (!file.seek(0)) return;
+    }
+    const QByteArray data = file.read(maxFile + 1);
+    if (data.size() != file.size() || data.size() > maxFile) return;
+    const auto* input = reinterpret_cast<const uchar*>(data.constData());
     if (tj3DecompressHeader(transform, input, size_t(data.size())) ||
         tj3Get(transform, TJPARAM_JPEGWIDTH) != source.width() ||
         tj3Get(transform, TJPARAM_JPEGHEIGHT) != source.height() ||

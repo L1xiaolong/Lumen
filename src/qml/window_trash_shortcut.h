@@ -30,6 +30,7 @@ class WindowTrashShortcut : public QObject {
     void setSequences(const QStringList& sequences) {
         if (sequences_ == sequences) return;
         sequences_ = sequences;
+        sequencesDirty_ = true;
         emit sequencesChanged();
     }
 
@@ -54,12 +55,7 @@ class WindowTrashShortcut : public QObject {
             return false;
 
         // Window shortcuts can be blocked while a Qt Quick popup holds focus.
-        QList<QKeySequence> activeSequences;
-        const QStringList texts = sequences_.isEmpty()
-            ? fileShortcutBindings().value(QStringLiteral("trash")).toStringList()
-            : sequences_;
-        for (const QString& text : texts)
-            activeSequences.append(QKeySequence::fromString(text, QKeySequence::PortableText));
+        const auto& activeSequences = resolvedSequences();
         const auto* key = static_cast<QKeyEvent*>(event);
         const QKeySequence pressed(key->keyCombination());
         if (std::find(activeSequences.cbegin(), activeSequences.cend(), pressed) == activeSequences.cend())
@@ -71,9 +67,34 @@ class WindowTrashShortcut : public QObject {
     }
 
   private:
+    const QList<QKeySequence>& resolvedSequences() const {
+        if (sequences_.isEmpty()) {
+            static const QList<QKeySequence> defaultTrash = [] {
+                QList<QKeySequence> list;
+                const QStringList texts =
+                    fileShortcutBindings().value(QStringLiteral("trash")).toStringList();
+                list.reserve(texts.size());
+                for (const QString& text : texts)
+                    list.append(QKeySequence::fromString(text, QKeySequence::PortableText));
+                return list;
+            }();
+            return defaultTrash;
+        }
+        if (sequencesDirty_) {
+            cachedSequences_.clear();
+            cachedSequences_.reserve(sequences_.size());
+            for (const QString& text : sequences_)
+                cachedSequences_.append(QKeySequence::fromString(text, QKeySequence::PortableText));
+            sequencesDirty_ = false;
+        }
+        return cachedSequences_;
+    }
+
     QPointer<QQuickWindow> window_;
     bool enabled_ = false;
     QStringList sequences_;
+    mutable QList<QKeySequence> cachedSequences_;
+    mutable bool sequencesDirty_ = true;
 };
 
 } // namespace mvpview

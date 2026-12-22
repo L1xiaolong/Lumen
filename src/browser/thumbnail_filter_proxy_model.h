@@ -23,6 +23,8 @@ class ThumbnailFilterProxyModel final : public QSortFilterProxyModel {
 
     void setFormatFilter(const QString& filter);
     [[nodiscard]] QString formatFilter() const { return formatFilter_; }
+    void setSearchFilter(const QString& text);
+    [[nodiscard]] QString searchFilter() const { return searchFilter_; }
 
     void setDirectoriesHidden(bool hidden);
     [[nodiscard]] bool directoriesHidden() const { return directoriesHidden_; }
@@ -32,10 +34,14 @@ class ThumbnailFilterProxyModel final : public QSortFilterProxyModel {
     [[nodiscard]] bool lessThan(const QModelIndex& left, const QModelIndex& right) const override;
 
   private:
+    enum class FormatFilterKind : quint8 { All, Raw, Yuv, Hdr, Pano, Std };
     [[nodiscard]] bool naturalNameLessThan(const QModelIndex& left, const QModelIndex& right) const;
 
     BrowserSortMode sortMode_ = BrowserSortMode::Name;
     QString formatFilter_;
+    FormatFilterKind formatFilterKind_ = FormatFilterKind::All;
+    QString searchFilter_;
+    bool hasSearchFilter_ = false;
     bool directoriesHidden_ = false;
     QCollator collator_;
     QPointer<ThumbnailModel> thumbnailSource_;

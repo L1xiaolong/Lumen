@@ -18,6 +18,8 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QLockFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QReadLocker>
 #include <QReadWriteLock>
 #include <QSaveFile>
@@ -574,8 +576,41 @@ QSet<int> availablePanoramaRows(const QString& directory) {
     return rows;
 }
 
+struct PanoramaProfileCache {
+    QMutex mutex;
+    QHash<QString, QColorSpace> entries;
+};
+
+PanoramaProfileCache& panoramaProfileCache() {
+    static PanoramaProfileCache cache;
+    return cache;
+}
+
+QColorSpace cachedPanoramaColorSpace(const QString& directory) {
+    auto& cache = panoramaProfileCache();
+    {
+        const QMutexLocker lock(&cache.mutex);
+        const auto found = cache.entries.constFind(directory);
+        if (found != cache.entries.cend()) return *found;
+    }
+    QColorSpace colorSpace;
+    QFile profile(profilePath(directory));
+    if (profile.open(QIODevice::ReadOnly) && profile.size() <= maximumMetadataBytes) {
+        colorSpace = QColorSpace::fromIccProfile(profile.readAll());
+    }
+    const QMutexLocker lock(&cache.mutex);
+    if (cache.entries.size() >= 16) cache.entries.clear();
+    cache.entries.insert(directory, colorSpace);
+    return colorSpace;
+}
+
 void invalidatePanoramaCache(const QString& directory) {
     if (directory.isEmpty()) return;
+    {
+        auto& cache = panoramaProfileCache();
+        const QMutexLocker lock(&cache.mutex);
+        cache.entries.remove(directory);
+    }
     const QWriteLocker writeGuard(&panoramaCacheLock());
     QFile::remove(directory + QStringLiteral("/complete"));
 }
@@ -612,9 +647,9 @@ QImage readPanoramaTile(const QString& directory, PanoramaTile tile) {
                          static_cast<uLong>(length)) != Z_OK ||
             pixelLength != static_cast<uLongf>(tileBytes)) return {};
     }
-    QFile profile(profilePath(directory));
-    if (profile.open(QIODevice::ReadOnly) && profile.size() <= maximumMetadataBytes)
-        result.setColorSpace(QColorSpace::fromIccProfile(profile.readAll()));
+    if (const QColorSpace cs = cachedPanoramaColorSpace(directory); cs.isValid()) {
+        result.setColorSpace(cs);
+    }
     return result;
 }
 
@@ -644,6 +679,9 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
         QSaveFile file(profilePath(directory));
         if (!file.open(QIODevice::WriteOnly) || file.write(profile) != profile.size() || !file.commit())
             return false;
+        auto& cache = panoramaProfileCache();
+        const QMutexLocker lock(&cache.mutex);
+        cache.entries.remove(directory);
     }
 
     std::vector<TileLevel> levels;

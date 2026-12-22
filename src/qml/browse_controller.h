@@ -190,6 +190,8 @@ class BrowseController final : public QObject {
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE QString registerThumbnailViewport();
     Q_INVOKABLE void setThumbnailViewport(const QString& owner, const QVariantList& entries, bool fast);
+    Q_INVOKABLE void setThumbnailViewportLists(const QString& owner, const QStringList& paths,
+                                               const QList<int>& priorities, bool fast);
     Q_INVOKABLE int thumbnailIndexForPath(const QString& path) const;
     Q_INVOKABLE void setFilterText(const QString& text);
     Q_INVOKABLE void setFormatFilter(const QString& filter);
@@ -341,6 +343,8 @@ class BrowseController final : public QObject {
     void requestGalleryFull();
     void applyGalleryFrame(const ImageFramePtr& frame, bool fullResolution);
     void updateSelection(const QStringList& paths);
+    void scheduleDerivedSignals(bool subfolders, bool formatFilters);
+    void probeSingleSelectionAsync(const QString& path);
     void transferPaths(const QStringList& paths, bool move, const QString& targetDirectory, bool fromClipboard = false);
     void runTransfer(const QStringList& paths, bool move, const QString& target, bool fromClipboard,
                      ConflictPolicy policy, const QDateTime& created = {});
@@ -372,6 +376,13 @@ class BrowseController final : public QObject {
     std::deque<qsizetype> pendingScanBatchEnds_;
     qsizetype pendingScanOffset_ = 0;
     QTimer* filterTimer_ = nullptr;
+    QTimer* derivedSignalsTimer_ = nullptr;
+    bool pendingSubfoldersSignal_ = false;
+    bool pendingFormatFiltersSignal_ = false;
+    QString selectedProbePath_;
+    bool selectedProbeCanRestore_ = false;
+    QSize selectedProbeSize_;
+    quint64 selectedProbeGeneration_ = 0;
     QString viewportOwner_;
     QStringList viewportOwners_;
     QTimer* refreshTimer_ = nullptr;

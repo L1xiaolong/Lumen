@@ -50,10 +50,65 @@ QPixmap folderPlaceholder() {
     const QPixmap bundled(QStringLiteral(":/icons/ui/%1").arg(platformFolderIconName()));
     return bundled.isNull() ? textPlaceholder(QStringLiteral("Folder")) : bundled;
 }
+
+const QSet<QString>& rawTypeSetLower() {
+    static const QSet<QString> types = {
+        QStringLiteral("raw"), QStringLiteral("rkraw"), QStringLiteral("dng"), QStringLiteral("cr2"),
+        QStringLiteral("cr3"), QStringLiteral("nef"), QStringLiteral("nrw"), QStringLiteral("arw"),
+        QStringLiteral("sr2"), QStringLiteral("srf"), QStringLiteral("raf"), QStringLiteral("orf"),
+        QStringLiteral("orw"), QStringLiteral("rw2"), QStringLiteral("pef"), QStringLiteral("iiq"),
+        QStringLiteral("3fr"), QStringLiteral("erf"), QStringLiteral("mef"), QStringLiteral("mos"),
+        QStringLiteral("mrw"), QStringLiteral("x3f")
+    };
+    return types;
+}
+
+QString normalizedSuffixLower(const ImageFileRecord& file) {
+    if (!file.fileType.isEmpty()) return file.fileType.toLower();
+    const qsizetype dot = file.fileName.lastIndexOf(QLatin1Char('.'));
+    return dot >= 0 && dot + 1 < file.fileName.size() ? file.fileName.mid(dot + 1).toLower() : QString{};
+}
+
+void incrementFormatCount(ThumbnailModel::FormatCounts& counts, ThumbnailModel::FormatCategory category, int delta) {
+    switch (category) {
+    case ThumbnailModel::FormatCategory::Folder:
+        return;
+    case ThumbnailModel::FormatCategory::Standard:
+        counts.totalImages += delta;
+        counts.stdCount += delta;
+        return;
+    case ThumbnailModel::FormatCategory::Raw:
+        counts.totalImages += delta;
+        counts.rawCount += delta;
+        return;
+    case ThumbnailModel::FormatCategory::Yuv:
+        counts.totalImages += delta;
+        counts.yuvCount += delta;
+        return;
+    case ThumbnailModel::FormatCategory::Hdr:
+        counts.totalImages += delta;
+        counts.hdrCount += delta;
+        return;
+    }
+}
 } // namespace
+
+ThumbnailModel::FormatCategory ThumbnailModel::classifyRecord(const ImageFileRecord& record) {
+    if (record.isDirectory) return FormatCategory::Folder;
+    const QString ext = normalizedSuffixLower(record);
+    if (rawTypeSetLower().contains(ext)) return FormatCategory::Raw;
+    if (ext == QStringLiteral("yuv")) return FormatCategory::Yuv;
+    if (ext == QStringLiteral("exr") || ext == QStringLiteral("jxl") || ext == QStringLiteral("hdr")) {
+        return FormatCategory::Hdr;
+    }
+    return FormatCategory::Standard;
+}
 
 ThumbnailModel::ThumbnailModel(ImageLoader* loader, QObject* parent)
     : QAbstractListModel(parent), loader_(loader) {
+    metadataFlushTimer_.setSingleShot(true);
+    metadataFlushTimer_.setInterval(16);
+    connect(&metadataFlushTimer_, &QTimer::timeout, this, &ThumbnailModel::flushPendingMetadataChanges);
     connect(loader_, &ImageLoader::rawParametersChanged, this,
             [this](const QString& path) { invalidateThumbnail(path); });
     connect(loader_, &ImageLoader::displayRevisionChanged, this, [this] {
@@ -66,6 +121,7 @@ ThumbnailModel::ThumbnailModel(ImageLoader* loader, QObject* parent)
         rawParametersRequired_.insert(path);
         dimensions_.remove(path);
         bitDepths_.remove(path);
+        if (panoramaCandidates_.remove(path)) --formatCounts_.panoCount;
         emit dataChanged(index(row), index(row),
                          {DimensionsRole, BitDepthRole, TechnicalLabelRole, RawParametersRequiredRole});
     });
@@ -76,6 +132,7 @@ ThumbnailModel::ThumbnailModel(ImageLoader* loader, QObject* parent)
                 !loader_->rawParameters(file.path)) {
                 dimensions_.remove(file.path);
                 bitDepths_.remove(file.path);
+                if (panoramaCandidates_.remove(file.path)) --formatCounts_.panoCount;
             }
         }
         if (!files_.isEmpty())
@@ -94,10 +151,18 @@ ThumbnailModel::ThumbnailModel(ImageLoader* loader, QObject* parent)
                 }
                 dimensions_.insert(path, sourceSize);
                 bitDepths_.insert(path, validBits);
-                const QModelIndex changed = index(row);
-                emit dataChanged(changed, changed,
-                                 {DimensionsRole, BitDepthRole, TechnicalLabelRole,
-                                  PanoramaCandidateRole, RawParametersRequiredRole});
+                const bool isPano = !files_.at(row).isDirectory &&
+                                    hasPanoramaDimensions(sourceSize) &&
+                                    isPanoramaJpeg(path);
+                const bool wasPano = panoramaCandidates_.contains(path);
+                if (isPano && !wasPano) {
+                    panoramaCandidates_.insert(path);
+                    ++formatCounts_.panoCount;
+                } else if (!isPano && wasPano) {
+                    panoramaCandidates_.remove(path);
+                    --formatCounts_.panoCount;
+                }
+                enqueueMetadataChanged(row);
             });
 }
 
@@ -143,8 +208,20 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const {
     case DimensionsRole:
         return dimensions_.value(file.path);
     case PanoramaCandidateRole:
-        return !file.isDirectory && hasPanoramaDimensions(dimensions_.value(file.path)) &&
-               isPanoramaJpeg(file.path);
+        return panoramaCandidates_.contains(file.path);
+    case FormatBadgeRole: {
+        if (file.isDirectory) return QString{};
+        const auto cat = categories_.at(index.row());
+        if (cat == FormatCategory::Raw || cat == FormatCategory::Yuv || cat == FormatCategory::Hdr) {
+            return normalizedSuffixLower(file).toUpper();
+        }
+        return QString{};
+    }
+    case IsRawFileRole: {
+        if (file.isDirectory) return false;
+        const auto cat = categories_.at(index.row());
+        return cat == FormatCategory::Raw || cat == FormatCategory::Yuv;
+    }
     case BitDepthRole:
         return bitDepths_.value(file.path);
     case RawParametersRequiredRole:
@@ -217,6 +294,8 @@ QHash<int, QByteArray> ThumbnailModel::roleNames() const {
     roles.insert(SelectedRole, "isSelected");
     roles.insert(SelectionOrdinalRole, "selectionOrdinal");
     roles.insert(PanoramaCandidateRole, "panoramaCandidate");
+    roles.insert(FormatBadgeRole, "formatBadge");
+    roles.insert(IsRawFileRole, "isRawFile");
     return roles;
 }
 
@@ -286,13 +365,17 @@ QMimeData* ThumbnailModel::mimeData(const QModelIndexList& indexes) const {
 Qt::DropActions ThumbnailModel::supportedDragActions() const { return Qt::CopyAction; }
 
 void ThumbnailModel::setFiles(QVector<ImageFileRecord> files, bool preSortedByDefaultName) {
+    metadataFlushTimer_.stop();
+    pendingMetadataRows_.clear();
     beginResetModel();
     files_ = std::move(files);
     preSortedByDefaultName_ = preSortedByDefaultName;
     dimensions_.clear();
     bitDepths_.clear();
     rawParametersRequired_.clear();
+    panoramaCandidates_.clear();
     rebuildPathIndex();
+    rebuildDerivedState();
     endResetModel();
 }
 
@@ -308,11 +391,19 @@ void ThumbnailModel::appendFiles(const QVector<ImageFileRecord>& files) {
     beginInsertRows({}, first, last);
     // Grow geometrically: reserving the exact next batch repeatedly copies the entire
     // directory and becomes quadratic for 100,000 entries.
-    if (files_.capacity() < files_.size() + files.size())
-        files_.reserve(std::max<qsizetype>(files_.size() + files.size(),
-                                        std::max<qsizetype>(256, files_.capacity() * 2)));
+    if (files_.capacity() < files_.size() + files.size()) {
+        const qsizetype targetCapacity = std::max<qsizetype>(
+            files_.size() + files.size(), std::max<qsizetype>(256, files_.capacity() * 2));
+        files_.reserve(targetCapacity);
+        categories_.reserve(targetCapacity);
+    }
     for (const ImageFileRecord& file : files) {
-        pathToRow_.insert(file.path, static_cast<int>(files_.size()));
+        const int row = static_cast<int>(files_.size());
+        pathToRow_.insert(file.path, row);
+        const FormatCategory cat = classifyRecord(file);
+        categories_.push_back(cat);
+        if (file.isDirectory) directoryRows_.push_back(row);
+        else incrementFormatCount(formatCounts_, cat, 1);
         files_.push_back(file);
     }
     endInsertRows();
@@ -370,6 +461,8 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
                     retainedParameterHints.insert(incoming.path);
             }
         }
+        metadataFlushTimer_.stop();
+        pendingMetadataRows_.clear();
         beginResetModel();
         files_ = files;
         preSortedByDefaultName_ = false;
@@ -377,11 +470,16 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
         bitDepths_ = std::move(retainedBitDepths);
         rawParametersRequired_ = std::move(retainedParameterHints);
         rebuildPathIndex();
+        rebuildDerivedState();
         endResetModel();
         return;
     }
 
     // Remove backwards so every existing persistent index before the removed row stays valid.
+    if (!removals.isEmpty()) {
+        metadataFlushTimer_.stop();
+        pendingMetadataRows_.clear();
+    }
     for (const auto& range : removals) {
         beginRemoveRows({}, range.first, range.second);
         for (int row = range.first; row <= range.second; ++row) {
@@ -389,11 +487,15 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
             dimensions_.remove(path);
             bitDepths_.remove(path);
             rawParametersRequired_.remove(path);
+            panoramaCandidates_.remove(path);
         }
         files_.remove(range.first, range.second - range.first + 1);
         endRemoveRows();
     }
     rebuildPathIndex();
+    if (!removals.isEmpty()) {
+        rebuildDerivedState();
+    }
 
     for (int row = 0; row < files_.size(); ++row) {
         ImageFileRecord& existing = files_[row];
@@ -402,11 +504,19 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
             existing.fileSize != incoming.fileSize || existing.modifiedAt != incoming.modifiedAt;
         if (existing.fileName != incoming.fileName || contentChanged) {
             if (existing.fileName != incoming.fileName) preSortedByDefaultName_ = false;
+            const FormatCategory oldCat = categories_.at(row);
             existing = incoming;
+            const FormatCategory newCat = classifyRecord(existing);
+            if (oldCat != newCat) {
+                incrementFormatCount(formatCounts_, oldCat, -1);
+                incrementFormatCount(formatCounts_, newCat, 1);
+                categories_[row] = newCat;
+            }
             if (contentChanged) {
                 dimensions_.remove(incoming.path);
                 bitDepths_.remove(incoming.path);
                 rawParametersRequired_.remove(incoming.path);
+                if (panoramaCandidates_.remove(incoming.path)) --formatCounts_.panoCount;
             }
             const QModelIndex changed = index(row);
             emit dataChanged(changed, changed);
@@ -455,6 +565,59 @@ void ThumbnailModel::rebuildPathIndex() {
     pathToRow_.reserve(files_.size());
     for (int row = 0; row < files_.size(); ++row) {
         pathToRow_.insert(files_.at(row).path, row);
+    }
+}
+
+void ThumbnailModel::rebuildDerivedState() {
+    categories_.clear();
+    categories_.reserve(files_.size());
+    directoryRows_.clear();
+    formatCounts_ = {};
+    panoramaCandidates_.clear();
+    for (int row = 0; row < files_.size(); ++row) {
+        const auto& file = files_.at(row);
+        const FormatCategory cat = classifyRecord(file);
+        categories_.push_back(cat);
+        if (file.isDirectory) {
+            directoryRows_.push_back(row);
+        } else {
+            incrementFormatCount(formatCounts_, cat, 1);
+            if (hasPanoramaDimensions(dimensions_.value(file.path)) && isPanoramaJpeg(file.path)) {
+                panoramaCandidates_.insert(file.path);
+                ++formatCounts_.panoCount;
+            }
+        }
+    }
+}
+
+void ThumbnailModel::enqueueMetadataChanged(int row) {
+    pendingMetadataRows_.push_back(row);
+    if (!metadataFlushTimer_.isActive()) {
+        metadataFlushTimer_.start();
+    }
+}
+
+void ThumbnailModel::flushPendingMetadataChanges() {
+    if (pendingMetadataRows_.isEmpty()) return;
+    QVector<int> rows = std::exchange(pendingMetadataRows_, {});
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end()), rows.end());
+    const int limit = static_cast<int>(files_.size());
+    static const QList<int> kRoles = {
+        DimensionsRole, BitDepthRole, TechnicalLabelRole,
+        PanoramaCandidateRole, RawParametersRequiredRole
+    };
+    for (qsizetype i = 0; i < rows.size();) {
+        const int first = rows.at(i);
+        if (first < 0 || first >= limit) {
+            ++i;
+            continue;
+        }
+        int last = first;
+        while (++i < rows.size() && rows.at(i) == last + 1 && rows.at(i) < limit) {
+            last = rows.at(i);
+        }
+        emit dataChanged(index(first), index(last), kRoles);
     }
 }
 } // namespace mvpview

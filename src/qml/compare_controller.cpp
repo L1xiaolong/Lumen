@@ -16,6 +16,9 @@
 
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QMetaObject>
+#include <QSet>
+#include <QThreadPool>
 #include <QJsonArray>
 #include <QLocale>
 #include <QPointer>
@@ -371,22 +374,41 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
     if (!loader_ || slot < 0 || slot >= paths_.size())
         return QCoreApplication::translate("FileOperations", "Select an image to rotate.");
     const QString path = paths_.at(slot);
+    if (rotatingPaths_.contains(path))
+        return {};
     const auto loadedRaw = loader_->rawParameters(path);
     auto raw = loadedRaw;
     const bool headerless = RawPresetStore::isHeaderlessImage(path);
     if (!raw && headerless) raw = RawPresetStore::resolveForFile(QFileInfo(path));
     if (!raw && headerless)
         return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
-    const QString error = BrowseController::applyImageEdit(path, loadedRaw, [&] {
-        return ImageTransformer::rotate(path, clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise, raw);
+    rotatingPaths_.insert(path);
+    const QPointer<CompareController> self(this);
+    const QuarterTurn direction = clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise;
+    QThreadPool::globalInstance()->start([self, slot, path, loadedRaw, raw, direction] {
+        const QString error = BrowseController::applyImageEdit(path, loadedRaw, [&] {
+            return ImageTransformer::rotate(path, direction, raw);
+        });
+        const auto updatedRaw = error.isEmpty() ? RawPresetStore::loadForFile(path) : std::nullopt;
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, slot, path, error, updatedRaw] {
+            if (!self) return;
+            self->rotatingPaths_.remove(path);
+            if (!error.isEmpty()) {
+                emit self->rotationFinished(slot, path, error);
+                return;
+            }
+            if (self->loader_) {
+                self->loader_->invalidateFileSnapshots(path);
+                self->loader_->clearCache();
+                if (updatedRaw) self->loader_->setRawParameters(path, *updatedRaw);
+            }
+            self->reloadImage(path);
+            emit self->imageTransformed(path);
+            FileCatalogBus::instance().publishEdited(path);
+            emit self->rotationFinished(slot, path, {});
+        }, Qt::QueuedConnection);
     });
-    if (!error.isEmpty()) return error;
-    loader_->clearCache();
-    if (const auto updatedRaw = RawPresetStore::loadForFile(path))
-        loader_->setRawParameters(path, *updatedRaw);
-    reloadImage(path);
-    emit imageTransformed(path);
-    FileCatalogBus::instance().publishEdited(path);
     return {};
 }
 

@@ -46,37 +46,6 @@ QImage placeholder(const QString& text, const QSize& size, bool darkTheme) {
     return image;
 }
 
-QImage roundThumbnail(const QImage& image, const QSizeF& frameSize, qreal cornerRadius,
-                      bool fill = false) {
-    const QSizeF imageSize(image.size());
-    const qreal horizontalScale = imageSize.width() / frameSize.width();
-    const qreal verticalScale = imageSize.height() / frameSize.height();
-    const qreal sourceScale = fill ? qMin(horizontalScale, verticalScale)
-                                   : qMax(horizontalScale, verticalScale);
-    // In fill mode, round the centered crop so the displayed corners retain their mask.
-    const QSizeF cropSize = fill ? frameSize * sourceScale : imageSize;
-    const QRectF crop(QPointF((imageSize.width() - cropSize.width()) / 2.0,
-                              (imageSize.height() - cropSize.height()) / 2.0), cropSize);
-    const qreal outputScale = qMax(1.0, sourceScale);
-    const QSize outputSize = (cropSize * (outputScale / sourceScale)).toSize().expandedTo(QSize(1, 1));
-    QImage rounded(outputSize, QImage::Format_ARGB32_Premultiplied);
-    if (rounded.isNull()) return image;
-    rounded.setColorSpace(image.colorSpace());
-    rounded.fill(Qt::transparent);
-
-    const qreal radius = qMin(cornerRadius * outputScale, qMin(rounded.width(), rounded.height()) / 2.0);
-    const QRectF bounds(rounded.rect());
-    QPainter painter(&rounded);
-    painter.setRenderHint(QPainter::Antialiasing);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(Qt::white);
-    painter.drawRoundedRect(bounds, radius, radius);
-    painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    painter.drawImage(bounds, image, crop);
-    painter.end();
-    return rounded;
-}
-
 class ThumbnailImageResponse final : public QQuickImageResponse {
   public:
     ThumbnailImageResponse(ImageLoader* loader, QString id, QSize requestedSize)
@@ -174,22 +143,16 @@ class ThumbnailImageResponse final : public QQuickImageResponse {
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::decode(),
                 QStringLiteral("thumbnail.first_ready"), mvpview::diagnostics::startupContext(), true);
         }
-        const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
         if (image.isNull()) {
+            const QUrlQuery query(id_.section(QLatin1Char('?'), 1));
             image = placeholder(
                 result.rawParametersRequired
                     ? result.error
                     : QCoreApplication::translate("ThumbnailImageProvider", "Preview unavailable"),
                 requestedSize_, useDarkPlaceholder(query));
         }
-        const QString shape = query.queryItemValue(QStringLiteral("shape"));
-        if (shape == QStringLiteral("list")) {
-            image = roundThumbnail(image, QSizeF(18, 18), 2.0);
-        } else if (shape.startsWith(QStringLiteral("grid"))) {
-            image = roundThumbnail(image, QSizeF(160, 120), 4.0, shape.endsWith(QStringLiteral("-fill")));
-        } else if (shape.startsWith(QStringLiteral("strip"))) {
-            image = roundThumbnail(image, QSizeF(114, 72), 4.0, shape.endsWith(QStringLiteral("-fill")));
-        }
+        // Deliver the decoded QImage zero-copy to the GPU texture factory. Rounded framing
+        // is handled in the QML scene without per-thumbnail main-thread QPainter copies.
         {
             const QMutexLocker lock(&mutex_);
             image_ = std::move(image);
@@ -230,6 +193,29 @@ QQuickImageResponse* ThumbnailImageProvider::requestImageResponse(const QString&
 
 QImage ThumbnailImageProvider::requestImage(const QString& id, QSize* size,
                                             const QSize& requestedSize) {
+    if (loader_ && QThread::currentThread() == loader_->thread()) {
+        const QString path = QUrl::fromPercentEncoding(
+            id.section(QLatin1Char('?'), 0, 0).toUtf8());
+        const QUrlQuery query(id.section(QLatin1Char('?'), 1));
+        const QString purposeValue = query.queryItemValue(QStringLiteral("purpose"));
+        const bool galleryFull = purposeValue == QStringLiteral("gallery-full");
+        const bool galleryPreview = purposeValue == QStringLiteral("gallery");
+        const QSize target = galleryFull
+                                 ? QSize{}
+                                 : galleryPreview ? requestedSize.boundedTo(QSize(2048, 2048))
+                                                  : bucketedSize(requestedSize);
+        const DecodePurpose purpose = galleryFull
+                                          ? DecodePurpose::Full
+                                          : galleryPreview ? DecodePurpose::Preview
+                                                           : DecodePurpose::Thumbnail;
+        DecodeRequest req{path, purpose, target, loader_->rawParameters(path)};
+        req.requireDisplayImage = galleryFull || galleryPreview;
+        if (auto cached = loader_->cachedFrame(std::move(req)); cached && cached->qImage()) {
+            const QImage& img = *cached->qImage();
+            if (size) *size = img.size();
+            return img;
+        }
+    }
     auto* response = static_cast<ThumbnailImageResponse*>(requestImageResponse(id, requestedSize));
     QEventLoop loop;
     QObject::connect(response, &QQuickImageResponse::finished, &loop, &QEventLoop::quit);

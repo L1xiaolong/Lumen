@@ -21,7 +21,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace mvpview {
@@ -40,34 +42,108 @@ std::size_t planeIndex(int x, int y, int width) {
            static_cast<std::size_t>(x);
 }
 
+struct CubicTap4 {
+    std::array<int, 4> index{};
+    std::array<float, 4> weight{};
+};
+
+std::vector<CubicTap4> buildCubicTaps(int sourceExtent, int targetExtent) {
+    std::vector<CubicTap4> taps(static_cast<std::size_t>(targetExtent));
+    const double scale = static_cast<double>(sourceExtent) / static_cast<double>(targetExtent);
+    for (int i = 0; i < targetExtent; ++i) {
+        const double srcPos = (i + 0.5) * scale - 0.5;
+        const int base = static_cast<int>(std::floor(srcPos));
+        double sum = 0.0;
+        std::array<double, 4> w{};
+        auto& tap = taps[static_cast<std::size_t>(i)];
+        for (int k = 0; k < 4; ++k) {
+            const int sampleIdx = base + (k - 1);
+            tap.index[static_cast<std::size_t>(k)] = std::clamp(sampleIdx, 0, sourceExtent - 1);
+            w[static_cast<std::size_t>(k)] = cubicWeight(srcPos - sampleIdx);
+            sum += w[static_cast<std::size_t>(k)];
+        }
+        const double inv = sum != 0.0 ? 1.0 / sum : 0.0;
+        for (int k = 0; k < 4; ++k) {
+            tap.weight[static_cast<std::size_t>(k)] = static_cast<float>(w[static_cast<std::size_t>(k)] * inv);
+        }
+    }
+    return taps;
+}
+
+template <typename Fn>
+void runParallelBands(int rows, qint64 workPixels, Fn&& fn) {
+    const unsigned hw = std::max(1U, std::thread::hardware_concurrency());
+    const int threads = (workPixels >= 250'000 && rows >= 64)
+        ? std::min<int>(static_cast<int>(hw), 6)
+        : 1;
+    if (threads <= 1) {
+        fn(0, rows);
+        return;
+    }
+    std::vector<std::thread> workers;
+    workers.reserve(static_cast<std::size_t>(threads - 1));
+    for (int t = 1; t < threads; ++t) {
+        const int y0 = (rows * t) / threads;
+        const int y1 = (rows * (t + 1)) / threads;
+        workers.emplace_back([&, y0, y1] { fn(y0, y1); });
+    }
+    fn(0, rows / threads);
+    for (auto& worker : workers) worker.join();
+}
+
 template <typename T>
 std::vector<T> resizePlane(const std::vector<T>& source, int sourceWidth, int sourceHeight,
                            int targetWidth, int targetHeight, int maximum) {
     std::vector<T> result(static_cast<std::size_t>(targetWidth) *
                           static_cast<std::size_t>(targetHeight));
-    for (int y = 0; y < targetHeight; ++y) {
-        const double sourceY = (y + 0.5) * sourceHeight / targetHeight - 0.5;
-        const int baseY = static_cast<int>(std::floor(sourceY));
-        for (int x = 0; x < targetWidth; ++x) {
-            const double sourceX = (x + 0.5) * sourceWidth / targetWidth - 0.5;
-            const int baseX = static_cast<int>(std::floor(sourceX));
-            double sum = 0.0;
-            double weights = 0.0;
-            for (int ky = -1; ky <= 2; ++ky) {
-                const int sy = std::clamp(baseY + ky, 0, sourceHeight - 1);
-                const double wy = cubicWeight(sourceY - (baseY + ky));
-                for (int kx = -1; kx <= 2; ++kx) {
-                    const int sx = std::clamp(baseX + kx, 0, sourceWidth - 1);
-                    const double weight = wy * cubicWeight(sourceX - (baseX + kx));
-                    sum += source[planeIndex(sx, sy, sourceWidth)] * weight;
-                    weights += weight;
+    const auto xTaps = buildCubicTaps(sourceWidth, targetWidth);
+    const auto yTaps = buildCubicTaps(sourceHeight, targetHeight);
+    const float maxF = static_cast<float>(maximum);
+
+    // 2-pass separable Catmull-Rom executed in L2-resident horizontal strips.
+    runParallelBands(targetHeight, qint64(targetWidth) * targetHeight, [&](int yBegin, int yEnd) {
+        constexpr int kStrip = 64;
+        std::vector<float> horiz;
+        for (int stripY = yBegin; stripY < yEnd; stripY += kStrip) {
+            const int stripEnd = std::min(stripY + kStrip, yEnd);
+            int syMin = sourceHeight - 1;
+            int syMax = 0;
+            for (int y = stripY; y < stripEnd; ++y) {
+                for (int sy : yTaps[static_cast<std::size_t>(y)].index) {
+                    syMin = std::min(syMin, sy);
+                    syMax = std::max(syMax, sy);
                 }
             }
-            const int sample = static_cast<int>(std::lround(weights == 0.0 ? 0.0 : sum / weights));
-            result[planeIndex(x, y, targetWidth)] =
-                static_cast<T>(std::clamp(sample, 0, maximum));
+            const int neededRows = syMax - syMin + 1;
+            horiz.resize(static_cast<std::size_t>(neededRows) * static_cast<std::size_t>(targetWidth));
+            for (int sy = syMin; sy <= syMax; ++sy) {
+                const T* srcRow = source.data() + planeIndex(0, sy, sourceWidth);
+                float* dstRow = horiz.data() + static_cast<std::size_t>(sy - syMin) *
+                                               static_cast<std::size_t>(targetWidth);
+                for (int x = 0; x < targetWidth; ++x) {
+                    const auto& t = xTaps[static_cast<std::size_t>(x)];
+                    dstRow[x] = srcRow[t.index[0]] * t.weight[0] +
+                                srcRow[t.index[1]] * t.weight[1] +
+                                srcRow[t.index[2]] * t.weight[2] +
+                                srcRow[t.index[3]] * t.weight[3];
+                }
+            }
+            for (int y = stripY; y < stripEnd; ++y) {
+                const auto& ty = yTaps[static_cast<std::size_t>(y)];
+                const float* r0 = horiz.data() + static_cast<std::size_t>(ty.index[0] - syMin) * static_cast<std::size_t>(targetWidth);
+                const float* r1 = horiz.data() + static_cast<std::size_t>(ty.index[1] - syMin) * static_cast<std::size_t>(targetWidth);
+                const float* r2 = horiz.data() + static_cast<std::size_t>(ty.index[2] - syMin) * static_cast<std::size_t>(targetWidth);
+                const float* r3 = horiz.data() + static_cast<std::size_t>(ty.index[3] - syMin) * static_cast<std::size_t>(targetWidth);
+                const float w0 = ty.weight[0], w1 = ty.weight[1], w2 = ty.weight[2], w3 = ty.weight[3];
+                T* outRow = result.data() + planeIndex(0, y, targetWidth);
+                for (int x = 0; x < targetWidth; ++x) {
+                    const float val = r0[x] * w0 + r1[x] * w1 + r2[x] * w2 + r3[x] * w3;
+                    outRow[x] = static_cast<T>(std::clamp(static_cast<int>(std::lround(val)), 0, maximum));
+                    (void)maxF;
+                }
+            }
         }
-    }
+    });
     return result;
 }
 
@@ -76,94 +152,221 @@ std::vector<T> rotatePlane(const std::vector<T>& source, int width, int height,
                            QuarterTurn direction) {
     std::vector<T> result(source.size());
     const int targetWidth = height;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            const int tx = direction == QuarterTurn::Clockwise ? height - 1 - y : y;
-            const int ty = direction == QuarterTurn::Clockwise ? x : width - 1 - x;
-            result[planeIndex(tx, ty, targetWidth)] = source[planeIndex(x, y, width)];
+    const bool cw = direction == QuarterTurn::Clockwise;
+    constexpr int kTile = 32;
+    // 32x32 cache-blocked transpose keeps both source reads and destination writes in L1 cache.
+    for (int by = 0; by < height; by += kTile) {
+        const int yEnd = std::min(by + kTile, height);
+        for (int bx = 0; bx < width; bx += kTile) {
+            const int xEnd = std::min(bx + kTile, width);
+            for (int y = by; y < yEnd; ++y) {
+                const T* srcRow = source.data() + planeIndex(0, y, width);
+                const int tx = cw ? height - 1 - y : y;
+                for (int x = bx; x < xEnd; ++x) {
+                    const int ty = cw ? x : width - 1 - x;
+                    result[planeIndex(tx, ty, targetWidth)] = srcRow[x];
+                }
+            }
         }
     }
     return result;
 }
 
+QImage rotateEncoded90(const QImage& input, QuarterTurn direction) {
+    if (input.isNull()) return {};
+    const int w = input.width();
+    const int h = input.height();
+    const bool cw = direction == QuarterTurn::Clockwise;
+    const QImage::Format fmt = input.format();
+    const int bpp = (fmt == QImage::Format_RGB32 || fmt == QImage::Format_ARGB32 ||
+                     fmt == QImage::Format_ARGB32_Premultiplied ||
+                     fmt == QImage::Format_RGBA8888 || fmt == QImage::Format_RGBX8888 ||
+                     fmt == QImage::Format_RGBA8888_Premultiplied) ? 4
+                  : (fmt == QImage::Format_RGBA64 || fmt == QImage::Format_RGBX64 ||
+                     fmt == QImage::Format_RGBA64_Premultiplied) ? 8
+                  : 0;
+    if (bpp == 0) {
+        QTransform transform;
+        transform.rotate(cw ? 90 : -90);
+        return input.transformed(transform);
+    }
+    QImage output(h, w, fmt);
+    if (output.isNull()) return {};
+    output.setColorSpace(input.colorSpace());
+    output.setDotsPerMeterX(input.dotsPerMeterY());
+    output.setDotsPerMeterY(input.dotsPerMeterX());
+
+    constexpr int kTile = 32;
+    const uchar* srcBase = input.constBits();
+    const qsizetype srcStride = input.bytesPerLine();
+    uchar* dstBase = output.bits();
+    const qsizetype dstStride = output.bytesPerLine();
+
+    auto runBand = [&](int yBegin, int yEnd) {
+        if (bpp == 4) {
+            for (int by = yBegin; by < yEnd; by += kTile) {
+                const int byEnd = std::min(by + kTile, yEnd);
+                for (int bx = 0; bx < w; bx += kTile) {
+                    const int bxEnd = std::min(bx + kTile, w);
+                    for (int y = by; y < byEnd; ++y) {
+                        const auto* sRow = reinterpret_cast<const quint32*>(srcBase + y * srcStride);
+                        const int tx = cw ? (h - 1 - y) : y;
+                        for (int x = bx; x < bxEnd; ++x) {
+                            const int ty = cw ? x : (w - 1 - x);
+                            reinterpret_cast<quint32*>(dstBase + ty * dstStride)[tx] = sRow[x];
+                        }
+                    }
+                }
+            }
+        } else {
+            for (int by = yBegin; by < yEnd; by += kTile) {
+                const int byEnd = std::min(by + kTile, yEnd);
+                for (int bx = 0; bx < w; bx += kTile) {
+                    const int bxEnd = std::min(bx + kTile, w);
+                    for (int y = by; y < byEnd; ++y) {
+                        const auto* sRow = reinterpret_cast<const quint64*>(srcBase + y * srcStride);
+                        const int tx = cw ? (h - 1 - y) : y;
+                        for (int x = bx; x < bxEnd; ++x) {
+                            const int ty = cw ? x : (w - 1 - x);
+                            reinterpret_cast<quint64*>(dstBase + ty * dstStride)[tx] = sRow[x];
+                        }
+                    }
+                }
+            }
+        }
+    };
+    runParallelBands(h, qint64(w) * h, runBand);
+    return output;
+}
+
 QImage bicubicImage(const QImage& input, const QSize& size) {
     if (input.isNull() || size.isEmpty()) return {};
+    const int dstW = size.width();
+    const int dstH = size.height();
     if (input.depth() > 32) {
-        const QImage source = input.convertToFormat(QImage::Format_RGBA64);
+        const QImage source = input.format() == QImage::Format_RGBA64
+            ? input : input.convertToFormat(QImage::Format_RGBA64);
         if (source.isNull()) return {};
         QImage result(size, QImage::Format_RGBA64);
         if (result.isNull()) return {};
-        for (int y = 0; y < size.height(); ++y) {
-            const double sourceY = (y + 0.5) * source.height() / size.height() - 0.5;
-            const int baseY = static_cast<int>(std::floor(sourceY));
-            auto* destination = reinterpret_cast<QRgba64*>(result.scanLine(y));
-            for (int x = 0; x < size.width(); ++x) {
-                const double sourceX = (x + 0.5) * source.width() / size.width() - 0.5;
-                const int baseX = static_cast<int>(std::floor(sourceX));
-                std::array<double, 4> sum{};
-                double weights = 0.0;
-                for (int ky = -1; ky <= 2; ++ky) {
-                    const int sy = std::clamp(baseY + ky, 0, source.height() - 1);
-                    const auto* row =
-                        reinterpret_cast<const QRgba64*>(source.constScanLine(sy));
-                    const double wy = cubicWeight(sourceY - (baseY + ky));
-                    for (int kx = -1; kx <= 2; ++kx) {
-                        const int sx = std::clamp(baseX + kx, 0, source.width() - 1);
-                        const double weight = wy * cubicWeight(sourceX - (baseX + kx));
-                        const QRgba64 sample = row[sx];
-                        sum[0] += sample.red() * weight;
-                        sum[1] += sample.green() * weight;
-                        sum[2] += sample.blue() * weight;
-                        sum[3] += sample.alpha() * weight;
-                        weights += weight;
+        const auto xTaps = buildCubicTaps(source.width(), dstW);
+        const auto yTaps = buildCubicTaps(source.height(), dstH);
+        const int srcH = source.height();
+        runParallelBands(dstH, qint64(dstW) * dstH, [&](int yBegin, int yEnd) {
+            constexpr int kStrip = 64;
+            std::vector<float> horiz;
+            const std::size_t rowFloats = static_cast<std::size_t>(dstW) * 4;
+            for (int stripY = yBegin; stripY < yEnd; stripY += kStrip) {
+                const int stripEnd = std::min(stripY + kStrip, yEnd);
+                int syMin = srcH - 1, syMax = 0;
+                for (int y = stripY; y < stripEnd; ++y) {
+                    for (int sy : yTaps[static_cast<std::size_t>(y)].index) {
+                        syMin = std::min(syMin, sy);
+                        syMax = std::max(syMax, sy);
                     }
                 }
-                auto channel = [&](std::size_t index) {
-                    const double value = weights == 0.0 ? 0.0 : sum[index] / weights;
-                    return static_cast<quint16>(std::clamp(
-                        static_cast<int>(std::lround(value)), 0, 65535));
-                };
-                destination[x] =
-                    QRgba64::fromRgba64(channel(0), channel(1), channel(2), channel(3));
+                horiz.resize(static_cast<std::size_t>(syMax - syMin + 1) * rowFloats);
+                for (int sy = syMin; sy <= syMax; ++sy) {
+                    const auto* sRow = reinterpret_cast<const QRgba64*>(source.constScanLine(sy));
+                    float* dRow = horiz.data() + static_cast<std::size_t>(sy - syMin) * rowFloats;
+                    for (int x = 0; x < dstW; ++x) {
+                        const auto& t = xTaps[static_cast<std::size_t>(x)];
+                        const QRgba64 p0 = sRow[t.index[0]], p1 = sRow[t.index[1]],
+                                      p2 = sRow[t.index[2]], p3 = sRow[t.index[3]];
+                        const float w0 = t.weight[0], w1 = t.weight[1], w2 = t.weight[2], w3 = t.weight[3];
+                        float* out = dRow + static_cast<std::size_t>(x) * 4;
+                        out[0] = p0.red() * w0 + p1.red() * w1 + p2.red() * w2 + p3.red() * w3;
+                        out[1] = p0.green() * w0 + p1.green() * w1 + p2.green() * w2 + p3.green() * w3;
+                        out[2] = p0.blue() * w0 + p1.blue() * w1 + p2.blue() * w2 + p3.blue() * w3;
+                        out[3] = p0.alpha() * w0 + p1.alpha() * w1 + p2.alpha() * w2 + p3.alpha() * w3;
+                    }
+                }
+                for (int y = stripY; y < stripEnd; ++y) {
+                    const auto& ty = yTaps[static_cast<std::size_t>(y)];
+                    const float* r0 = horiz.data() + static_cast<std::size_t>(ty.index[0] - syMin) * rowFloats;
+                    const float* r1 = horiz.data() + static_cast<std::size_t>(ty.index[1] - syMin) * rowFloats;
+                    const float* r2 = horiz.data() + static_cast<std::size_t>(ty.index[2] - syMin) * rowFloats;
+                    const float* r3 = horiz.data() + static_cast<std::size_t>(ty.index[3] - syMin) * rowFloats;
+                    const float w0 = ty.weight[0], w1 = ty.weight[1], w2 = ty.weight[2], w3 = ty.weight[3];
+                    auto* dst = reinterpret_cast<QRgba64*>(result.scanLine(y));
+                    for (int x = 0; x < dstW; ++x) {
+                        const std::size_t o = static_cast<std::size_t>(x) * 4;
+                        const auto clamp16 = [](float v) {
+                            return static_cast<quint16>(std::clamp(static_cast<int>(v + 0.5F), 0, 65535));
+                        };
+                        dst[x] = QRgba64::fromRgba64(
+                            clamp16(r0[o + 0] * w0 + r1[o + 0] * w1 + r2[o + 0] * w2 + r3[o + 0] * w3),
+                            clamp16(r0[o + 1] * w0 + r1[o + 1] * w1 + r2[o + 1] * w2 + r3[o + 1] * w3),
+                            clamp16(r0[o + 2] * w0 + r1[o + 2] * w1 + r2[o + 2] * w2 + r3[o + 2] * w3),
+                            clamp16(r0[o + 3] * w0 + r1[o + 3] * w1 + r2[o + 3] * w2 + r3[o + 3] * w3));
+                    }
+                }
             }
-        }
+        });
         result.setColorSpace(source.colorSpace());
         return result;
     }
-    const QImage source = input.convertToFormat(QImage::Format_RGBA8888);
+
+    const QImage source = input.format() == QImage::Format_RGBA8888
+        ? input : input.convertToFormat(QImage::Format_RGBA8888);
     if (source.isNull()) return {};
     QImage result(size, QImage::Format_RGBA8888);
     if (result.isNull()) return {};
-    for (int y = 0; y < size.height(); ++y) {
-        const double sourceY = (y + 0.5) * source.height() / size.height() - 0.5;
-        const int baseY = static_cast<int>(std::floor(sourceY));
-        auto* destination = result.scanLine(y);
-        for (int x = 0; x < size.width(); ++x) {
-            const double sourceX = (x + 0.5) * source.width() / size.width() - 0.5;
-            const int baseX = static_cast<int>(std::floor(sourceX));
-            std::array<double, 4> sum{};
-            double weights = 0.0;
-            for (int ky = -1; ky <= 2; ++ky) {
-                const int sy = std::clamp(baseY + ky, 0, source.height() - 1);
-                const uchar* row = source.constScanLine(sy);
-                const double wy = cubicWeight(sourceY - (baseY + ky));
-                for (int kx = -1; kx <= 2; ++kx) {
-                    const int sx = std::clamp(baseX + kx, 0, source.width() - 1);
-                    const double weight = wy * cubicWeight(sourceX - (baseX + kx));
-                    for (int channel = 0; channel < 4; ++channel)
-                        sum[static_cast<std::size_t>(channel)] +=
-                            row[sx * 4 + channel] * weight;
-                    weights += weight;
+    const auto xTaps = buildCubicTaps(source.width(), dstW);
+    const auto yTaps = buildCubicTaps(source.height(), dstH);
+    const int srcH = source.height();
+    runParallelBands(dstH, qint64(dstW) * dstH, [&](int yBegin, int yEnd) {
+        constexpr int kStrip = 64;
+        std::vector<float> horiz;
+        const std::size_t rowFloats = static_cast<std::size_t>(dstW) * 4;
+        for (int stripY = yBegin; stripY < yEnd; stripY += kStrip) {
+            const int stripEnd = std::min(stripY + kStrip, yEnd);
+            int syMin = srcH - 1, syMax = 0;
+            for (int y = stripY; y < stripEnd; ++y) {
+                for (int sy : yTaps[static_cast<std::size_t>(y)].index) {
+                    syMin = std::min(syMin, sy);
+                    syMax = std::max(syMax, sy);
                 }
             }
-            for (int channel = 0; channel < 4; ++channel) {
-                const double value =
-                    weights == 0.0 ? 0.0 : sum[static_cast<std::size_t>(channel)] / weights;
-                destination[x * 4 + channel] = static_cast<uchar>(
-                    std::clamp(static_cast<int>(std::lround(value)), 0, 255));
+            horiz.resize(static_cast<std::size_t>(syMax - syMin + 1) * rowFloats);
+            for (int sy = syMin; sy <= syMax; ++sy) {
+                const uchar* sRow = source.constScanLine(sy);
+                float* dRow = horiz.data() + static_cast<std::size_t>(sy - syMin) * rowFloats;
+                for (int x = 0; x < dstW; ++x) {
+                    const auto& t = xTaps[static_cast<std::size_t>(x)];
+                    const uchar* p0 = sRow + t.index[0] * 4;
+                    const uchar* p1 = sRow + t.index[1] * 4;
+                    const uchar* p2 = sRow + t.index[2] * 4;
+                    const uchar* p3 = sRow + t.index[3] * 4;
+                    const float w0 = t.weight[0], w1 = t.weight[1], w2 = t.weight[2], w3 = t.weight[3];
+                    float* out = dRow + static_cast<std::size_t>(x) * 4;
+                    out[0] = p0[0] * w0 + p1[0] * w1 + p2[0] * w2 + p3[0] * w3;
+                    out[1] = p0[1] * w0 + p1[1] * w1 + p2[1] * w2 + p3[1] * w3;
+                    out[2] = p0[2] * w0 + p1[2] * w1 + p2[2] * w2 + p3[2] * w3;
+                    out[3] = p0[3] * w0 + p1[3] * w1 + p2[3] * w2 + p3[3] * w3;
+                }
+            }
+            for (int y = stripY; y < stripEnd; ++y) {
+                const auto& ty = yTaps[static_cast<std::size_t>(y)];
+                const float* r0 = horiz.data() + static_cast<std::size_t>(ty.index[0] - syMin) * rowFloats;
+                const float* r1 = horiz.data() + static_cast<std::size_t>(ty.index[1] - syMin) * rowFloats;
+                const float* r2 = horiz.data() + static_cast<std::size_t>(ty.index[2] - syMin) * rowFloats;
+                const float* r3 = horiz.data() + static_cast<std::size_t>(ty.index[3] - syMin) * rowFloats;
+                const float w0 = ty.weight[0], w1 = ty.weight[1], w2 = ty.weight[2], w3 = ty.weight[3];
+                uchar* dst = result.scanLine(y);
+                for (int x = 0; x < dstW; ++x) {
+                    const std::size_t o = static_cast<std::size_t>(x) * 4;
+                    const auto clamp8 = [](float v) {
+                        return static_cast<uchar>(std::clamp(static_cast<int>(v + 0.5F), 0, 255));
+                    };
+                    dst[o + 0] = clamp8(r0[o + 0] * w0 + r1[o + 0] * w1 + r2[o + 0] * w2 + r3[o + 0] * w3);
+                    dst[o + 1] = clamp8(r0[o + 1] * w0 + r1[o + 1] * w1 + r2[o + 1] * w2 + r3[o + 1] * w3);
+                    dst[o + 2] = clamp8(r0[o + 2] * w0 + r1[o + 2] * w1 + r2[o + 2] * w2 + r3[o + 2] * w3);
+                    dst[o + 3] = clamp8(r0[o + 3] * w0 + r1[o + 3] * w1 + r2[o + 3] * w2 + r3[o + 3] * w3);
+                }
             }
         }
-    }
+    });
     result.setColorSpace(source.colorSpace());
     return result;
 }
@@ -680,9 +883,11 @@ QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,
         QImage image;
         error = loadEncoded(path, image);
         if (error.isEmpty()) {
-            QTransform transform;
-            transform.rotate(direction == QuarterTurn::Clockwise ? 90 : -90);
-            error = writeEncoded(path, image.transformed(transform));
+            const QImage rotated = rotateEncoded90(image, direction);
+            if (rotated.isNull())
+                error = QCoreApplication::translate("FileOperations", "Not enough memory to rotate image.");
+            else
+                error = writeEncoded(path, rotated);
         }
     }
     if (!error.isEmpty() && createdBackup) {

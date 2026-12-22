@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 // qmllint disable unqualified
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import MvpViewQml
 import "."
 
@@ -16,6 +15,8 @@ Item {
     property string fileName
     property string technicalLabel
     property string fileType
+    property string formatBadge: ""
+    property bool isRawFile: false
     property var dimensions
     property bool panoramaCandidate: false
     property int bitDepth: 0
@@ -25,6 +26,7 @@ Item {
     required property QtObject detailsColumns
     property bool alternateRow: false
     property bool activePane: true
+    property bool contextMenuVisible: false
     readonly property bool detailsMode: displayMode === 1
     readonly property bool macStyle: PlatformInfo.isMacOS
     readonly property int detailsRowRadius: macStyle ? Theme.radius : 2
@@ -52,112 +54,27 @@ Item {
     property bool selected: false
     property int selectionOrdinal: 0
     property int displayMode: 0
-    readonly property string normalizedFileType: fileType.toUpperCase()
+    readonly property string normalizedFileType: formatBadge.length > 0 ? formatBadge : fileType.toUpperCase()
     readonly property bool isYuvFormat: normalizedFileType === "YUV"
-    readonly property bool isRawFormat:
-        normalizedFileType === "RAW" || normalizedFileType === "RKRAW" || normalizedFileType === "DNG" ||
-        normalizedFileType === "CR2" || normalizedFileType === "CR3" ||
-        normalizedFileType === "NEF" || normalizedFileType === "NRW" ||
-        normalizedFileType === "ARW" || normalizedFileType === "SR2" ||
-        normalizedFileType === "SRF" || normalizedFileType === "RAF" ||
-        normalizedFileType === "ORF" || normalizedFileType === "ORW" ||
-        normalizedFileType === "RW2" || normalizedFileType === "PEF" ||
-        normalizedFileType === "IIQ" || normalizedFileType === "3FR" ||
-        normalizedFileType === "ERF" || normalizedFileType === "MEF" ||
-        normalizedFileType === "MOS" || normalizedFileType === "MRW" ||
-        normalizedFileType === "X3F"
-    readonly property bool isProfessionalFormat: isYuvFormat || isRawFormat ||
-        normalizedFileType === "EXR" || normalizedFileType === "JXL" ||
-        normalizedFileType === "HDR" || normalizedFileType === "TIFF" || normalizedFileType === "TIF"
+    readonly property bool isProfessionalFormat: formatBadge.length > 0 ||
+        normalizedFileType === "TIFF" || normalizedFileType === "TIF"
     readonly property color formatBadgeSurface: isYuvFormat ? Theme.yuvBadgeSurface
-                                                            : isRawFormat ? Theme.rawBadgeSurface
-                                                                          : Theme.encodedBadgeSurface
+                                                            : isRawFile ? Theme.rawBadgeSurface
+                                                                        : Theme.encodedBadgeSurface
     readonly property color formatBadgeText: isYuvFormat ? Theme.yuvBadgeText
-                                                        : isRawFormat ? Theme.rawBadgeText
-                                                                      : Theme.encodedBadgeText
+                                                        : isRawFile ? Theme.rawBadgeText
+                                                                    : Theme.encodedBadgeText
+    readonly property bool textTruncated: Boolean(visualLoader.item && visualLoader.item.textTruncated)
+    readonly property bool draggingActive: tileDragHandler.active
     signal activated
     signal selectionRequested(bool extend, bool toggle)
     signal imageResizeRequested()
     signal imageExportRequested()
-
-    component MetadataStrip: Item {
-        id: metadataStrip
-        required property var imageDimensions
-        required property int sourceBitDepth
-        required property string sizeText
-        required property bool directory
-        property string labelObjectName
-
-        readonly property string dimensionText:
-            imageDimensions && imageDimensions.width > 0 && imageDimensions.height > 0
-                ? imageDimensions.width + "×" + imageDimensions.height
-                : qsTr("Reading size…")
-        readonly property string depthText: sourceBitDepth > 0
-                                                ? sourceBitDepth + "b"
-                                                : qsTr("Reading…")
-        readonly property bool truncated: technicalText.truncated
-
-        height: 18
-
-        RowLayout {
-            anchors.fill: parent
-            spacing: 6
-
-            Rectangle {
-                id: typeBadge
-                visible: !metadataStrip.directory && root.detailsMode
-                Layout.preferredWidth: typeLabel.implicitWidth + 10
-                Layout.preferredHeight: 17
-                radius: 4
-                color: root.formatBadgeSurface
-                border.width: 0
-
-                Text {
-                    id: typeLabel
-                    anchors.centerIn: parent
-                    text: root.normalizedFileType
-                    color: root.formatBadgeText
-                    font.family: Theme.uiFont
-                    font.pixelSize: 10
-                    font.weight: Theme.emphasisFontWeight
-                }
-            }
-
-            Text {
-                id: technicalText
-                objectName: metadataStrip.labelObjectName
-                Layout.fillWidth: true
-                readonly property string compactSize: metadataStrip.sizeText
-                readonly property bool showBitDepth: metadataStrip.width >= 164
-                text: metadataStrip.directory
-                      ? qsTr("Folder")
-                      : root.rawParametersRequired
-                        ? qsTranslate("RawParameters", "Set image parameters")
-                        : (showBitDepth
-                           ? metadataStrip.dimensionText + " · " + metadataStrip.depthText + " · " + compactSize
-                           : metadataStrip.dimensionText + " · " + compactSize)
-                elide: Text.ElideRight
-                color: root.selected ? Theme.selectionMutedInk : Theme.mutedInk
-                font.family: Theme.monoFont
-                font.pixelSize: Theme.metadataFontSize
-            }
-        }
-    }
+    signal contextMenuRequested(var tile, real localX, real localY)
+    signal hoverStateChanged(var tile, bool hovered)
 
     width: GridView.view ? GridView.view.cellWidth - 16 : 160
     height: detailsMode ? detailsColumns.rowHeight : width * 0.75 + (displayMode === 2 ? 36 : 48)
-
-    FileToolTip {
-        objectName: "thumbnailFileToolTip"
-        parent: root
-        path: root.path
-        fileName: root.fileName
-        technicalLabel: root.technicalLabel
-        modifiedText: root.modifiedText
-        directory: root.directory
-        visible: tileMouse.containsMouse && !tileDragHandler.active && root.path.length > 0
-                 && (root.displayMode !== 0 || (visualLoader.item !== null && visualLoader.item.textTruncated))
-    }
 
     Loader {
         id: visualLoader
@@ -172,14 +89,13 @@ Item {
     Component {
         id: gridVisual
         Item {
-            readonly property bool textTruncated: gridName.truncated || gridMetaStrip.truncated
+            readonly property bool textTruncated: gridName.truncated || gridMetaText.truncated
             Rectangle {
                 anchors.fill: parent
                 color: root.selected ? Theme.accentSurface : Theme.paperWhite
                 opacity: root.selected ? (Theme.darkMode ? 0.42 : 0.65)
                          : tileMouse.containsMouse ? 1.0 : 0.0
                 radius: 6
-                Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutCubic } }
             }
             Rectangle {
                 id: imageWell
@@ -195,86 +111,84 @@ Item {
                 border.color: root.selected ? Theme.accent
                             : tileMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
                 border.width: root.selected ? 2 : 1
-                clip: true
+                // Only clip the single hovered tile during 1.02 hover scale so the rest of
+                // the contact sheet batches into minimal GPU draw calls.
+                clip: tileMouse.containsMouse
                 Image {
                     id: gridPreview
-                    objectName: "gridImagePreview"
-                    anchors.fill: parent
-                    source: root.requestThumbnail && !root.directory
-                            ? root.thumbnailUrl.toString() + "&shape=grid"
-                              + (root.thumbnailFillMode === Image.PreserveAspectCrop ? "-fill" : "") : ""
-                    visible: !root.directory
-                    opacity: status === Image.Ready ? 1 : 0
-                    scale: tileMouse.containsMouse && status === Image.Ready ? 1.02 : 1.0
-                    Behavior on opacity { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
-                    Behavior on scale { NumberAnimation { duration: Theme.motionNormal; easing.type: Easing.OutCubic } }
+                    objectName: root.directory ? "gridFolderIcon" : "gridImagePreview"
+                    anchors.fill: root.directory ? undefined : parent
+                    anchors.margins: root.directory ? 0 : (root.selected ? 2 : 1)
+                    anchors.centerIn: root.directory ? parent : undefined
+                    width: root.directory ? Math.round(Math.min(imageWell.width, imageWell.height) * 0.58) : 0
+                    height: root.directory ? width : 0
+                    source: root.directory
+                            ? root.thumbnailUrl
+                            : (root.requestThumbnail ? root.thumbnailUrl : "")
+                    opacity: root.directory || status === Image.Ready ? 1 : 0
+                    scale: !root.directory && tileMouse.containsMouse && status === Image.Ready ? 1.02 : 1.0
                     asynchronous: true
                     cache: true
-                    sourceSize: Qt.size(384, 384)
-                    fillMode: root.thumbnailFillMode
-                    smooth: !root.settingsController || root.settingsController.smoothDisplay
-                    mipmap: !root.settingsController || root.settingsController.smoothDisplay
+                    sourceSize: root.directory ? Qt.size(192, 192) : Qt.size(384, 384)
+                    fillMode: root.directory ? Image.PreserveAspectFit : root.thumbnailFillMode
+                    smooth: root.directory || !root.settingsController || root.settingsController.smoothDisplay
+                    mipmap: root.directory || !root.settingsController || root.settingsController.smoothDisplay
                 }
-                Image {
-                    id: gridFolderIcon
-                    objectName: "gridFolderIcon"
-                    anchors.centerIn: parent
-                    width: Math.round(Math.min(imageWell.width, imageWell.height) * 0.58)
-                    height: width
-                    source: root.directory ? root.thumbnailUrl : ""
-                    visible: root.directory
-                    asynchronous: true
-                    cache: true
-                    sourceSize: Qt.size(192, 192)
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                }
-                Row {
+                Loader {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.margins: 5
-                    spacing: 4
-                    visible: !root.directory
-
-                    ThumbnailBadge {
-                        objectName: "gridTypeBadge"
-                        visible: root.isProfessionalFormat &&
-                                 (!root.settingsController || root.settingsController.showThumbnailFormatBadges)
-                        text: root.normalizedFileType
-                        color: "#BF121216"
-                        textColor: "#F4F4F6"
-                    }
-                    PanoramaBadge {
-                        visible: root.panoramaCandidate
+                    active: !root.directory &&
+                            ((root.isProfessionalFormat &&
+                              (!root.settingsController || root.settingsController.showThumbnailFormatBadges)) ||
+                             root.panoramaCandidate)
+                    sourceComponent: Component {
+                        Row {
+                            spacing: 4
+                            ThumbnailBadge {
+                                objectName: "gridTypeBadge"
+                                visible: root.isProfessionalFormat &&
+                                         (!root.settingsController || root.settingsController.showThumbnailFormatBadges)
+                                text: root.normalizedFileType
+                                color: "#BF121216"
+                                textColor: "#F4F4F6"
+                            }
+                            PanoramaBadge {
+                                visible: root.panoramaCandidate
+                            }
+                        }
                     }
                 }
-                // Clickable amber CTA pill when RAW/YUV needs parameters
-                Rectangle {
-                    visible: !root.directory && root.rawParametersRequired
+                // Clickable amber CTA pill loaded only when a headerless RAW/YUV needs parameters
+                Loader {
                     anchors.left: parent.left
                     anchors.bottom: parent.bottom
                     anchors.margins: 5
-                    width: rawWarnLabel.implicitWidth + 12
-                    height: 18
-                    radius: 4
-                    color: "#EBDF9F42"
                     z: 3
-                    Text {
-                        id: rawWarnLabel
-                        anchors.centerIn: parent
-                        text: qsTr("Configure RAW ↗")
-                        color: "#1F1304"
-                        font.family: Theme.uiFont
-                        font.pixelSize: 10
-                        font.weight: Font.DemiBold
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            root.selectionRequested(false, false)
-                            root.controller.editSelectedRawParameters()
+                    active: !root.directory && root.rawParametersRequired
+                    sourceComponent: Component {
+                        Rectangle {
+                            width: rawWarnLabel.implicitWidth + 12
+                            height: 18
+                            radius: 4
+                            color: "#EBDF9F42"
+                            Text {
+                                id: rawWarnLabel
+                                anchors.centerIn: parent
+                                text: qsTr("Configure RAW ↗")
+                                color: "#1F1304"
+                                font.family: Theme.uiFont
+                                font.pixelSize: 10
+                                font.weight: Font.DemiBold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    root.selectionRequested(false, false)
+                                    root.controller.editSelectedRawParameters()
+                                }
+                            }
                         }
                     }
                 }
@@ -296,18 +210,30 @@ Item {
                 font.pixelSize: Theme.bodyFontSize
                 font.weight: Theme.bodyFontWeight
             }
-            MetadataStrip {
-                id: gridMetaStrip
+            Text {
+                id: gridMetaText
+                objectName: "gridTechnicalLabel"
                 visible: root.displayMode !== 2
                 anchors.left: gridName.left
                 anchors.right: gridName.right
                 anchors.top: gridName.bottom
                 anchors.topMargin: 3
-                imageDimensions: root.dimensions
-                sourceBitDepth: root.bitDepth
-                sizeText: root.fileSizeText
-                directory: root.directory
-                labelObjectName: "gridTechnicalLabel"
+                height: 18
+                text: {
+                    if (root.directory) return qsTr("Folder")
+                    if (root.rawParametersRequired) return qsTranslate("RawParameters", "Set image parameters")
+                    const dimText = root.dimensions && root.dimensions.width > 0 && root.dimensions.height > 0
+                        ? root.dimensions.width + "×" + root.dimensions.height : qsTr("Reading size…")
+                    if (width >= 164) {
+                        const depthText = root.bitDepth > 0 ? root.bitDepth + "b" : qsTr("Reading…")
+                        return dimText + " · " + depthText + " · " + root.fileSizeText
+                    }
+                    return dimText + " · " + root.fileSizeText
+                }
+                elide: Text.ElideRight
+                color: root.selected ? Theme.selectionMutedInk : Theme.mutedInk
+                font.family: Theme.monoFont
+                font.pixelSize: Theme.metadataFontSize
             }
         }
     }
@@ -331,7 +257,6 @@ Item {
                     height: parent.height
                     clip: true
 
-                    // Compare ordinal badge or subtle checkbox in List View (fixes hidden ordinal bug!)
                     Rectangle {
                         id: listOrdinalDot
                         visible: !root.directory && (root.selected || tileMouse.containsMouse)
@@ -378,8 +303,7 @@ Item {
                         id: listPreview
                         objectName: "listImagePreview"
                         anchors.fill: listFileIcon
-                        source: root.requestThumbnail && !root.directory
-                                ? root.thumbnailUrl.toString() + "&shape=list" : ""
+                        source: root.requestThumbnail && !root.directory ? root.thumbnailUrl : ""
                         visible: status === Image.Ready
                         asynchronous: true
                         sourceSize: Qt.size(48, 48)
@@ -485,39 +409,42 @@ Item {
         border.color: Theme.keyboardFocus
     }
 
-    // One-hand Compare Queue Toggle / Selection Ordinal Badge (top-right in Grid mode)
-    Rectangle {
-        visible: !root.detailsMode && !root.directory && (root.selected || tileMouse.containsMouse || quickCheckMouse.containsMouse)
+    // One-hand Compare Queue Toggle / Selection Ordinal Badge: instantiated only when hovered or selected.
+    Loader {
         x: root.width - 30
         y: 10
-        width: 20
-        height: 20
-        radius: 10
         z: 5
-        color: root.selected ? Theme.fileSelectionBadge : "#B8121216"
-        border.width: root.selected ? 0 : 1
-        border.color: "#70FFFFFF"
-        scale: root.selected ? 1.0 : 0.92
-        Behavior on scale { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutBack } }
-        Text {
-            anchors.centerIn: parent
-            text: root.selected
-                  ? (root.selectionOrdinal > 0 ? String(root.selectionOrdinal) : "✓")
-                  : "+"
-            color: "#FFFFFF"
-            font.family: Theme.monoFont
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
-        }
-        ToolTip.visible: quickCheckMouse.containsMouse
-        ToolTip.delay: 450
-        ToolTip.text: root.selected ? qsTr("Remove from compare queue") : qsTr("Add to compare queue")
-        MouseArea {
-            id: quickCheckMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.selectionRequested(false, true)
+        active: !root.detailsMode && !root.directory && (root.selected || tileMouse.containsMouse)
+        sourceComponent: Component {
+            Rectangle {
+                width: 20
+                height: 20
+                radius: 10
+                color: root.selected ? Theme.fileSelectionBadge : "#B8121216"
+                border.width: root.selected ? 0 : 1
+                border.color: "#70FFFFFF"
+                scale: root.selected ? 1.0 : 0.92
+                Text {
+                    anchors.centerIn: parent
+                    text: root.selected
+                          ? (root.selectionOrdinal > 0 ? String(root.selectionOrdinal) : "✓")
+                          : "+"
+                    color: "#FFFFFF"
+                    font.family: Theme.monoFont
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                }
+                ToolTip.visible: quickCheckMouse.containsMouse
+                ToolTip.delay: 450
+                ToolTip.text: root.selected ? qsTr("Remove from compare queue") : qsTr("Add to compare queue")
+                MouseArea {
+                    id: quickCheckMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectionRequested(false, true)
+                }
+            }
         }
     }
 
@@ -539,11 +466,12 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         hoverEnabled: true
+        onContainsMouseChanged: root.hoverStateChanged(root, containsMouse)
         onClicked: function (mouse) {
             if (mouse.button === Qt.RightButton) {
                 if (!root.selected)
                     root.selectionRequested(false, false);
-                root.popupContextMenu();
+                root.contextMenuRequested(root, mouse.x, mouse.y);
                 return;
             }
             const toggle = (mouse.modifiers & Qt.ControlModifier) || (mouse.modifiers & Qt.MetaModifier);
@@ -557,8 +485,7 @@ Item {
         id: tileDragHandler
         acceptedButtons: Qt.LeftButton
         target: null
-        enabled: root.contentInteractionEnabled && root.path.length > 0 &&
-                 (!contextMenuLoader.item || !contextMenuLoader.item.visible)
+        enabled: root.contentInteractionEnabled && root.path.length > 0 && !root.contextMenuVisible
         onActiveChanged: {
             if (!active) return
             if (!root.selected)
@@ -569,52 +496,5 @@ Item {
         }
     }
 
-    property bool contextPopupPending: false
-    function popupContextMenu() {
-        contextPopupPending = true
-        contextMenuLoader.active = true
-        if (contextPopupPending && contextMenuLoader.status === Loader.Ready) {
-            contextPopupPending = false
-            contextMenuLoader.item.popup()
-        }
-    }
-    function closeContextMenu() {
-        contextPopupPending = false
-        if (contextMenuLoader.item) contextMenuLoader.item.close()
-    }
-    onPathChanged: closeContextMenu()
-    onDirectoryChanged: closeContextMenu()
-    onVisibleChanged: {
-        if (!visible) closeContextMenu()
-    }
-    Loader {
-        id: contextMenuLoader
-        objectName: "thumbnailContextMenuLoader"
-        active: false
-        sourceComponent: contextMenuComponent
-        onLoaded: {
-            if (root.contextPopupPending) {
-                root.contextPopupPending = false
-                item.popup()
-            }
-        }
-    }
-
-    Component {
-        id: contextMenuComponent
-        ItemContextMenu {
-            id: itemMenu
-            parent: root
-            objectName: root.directory ? "folderContextMenu"
-                     : itemMenu.isRawFile ? "rawContextMenu" : "imageContextMenu"
-            controller: root.controller
-            workspaceController: root.workspaceController
-            itemPath: root.path
-            isFolder: root.directory
-            onOpenRequested: root.activated()
-            onResizeRequested: root.imageResizeRequested()
-            onExportRequested: root.imageExportRequested()
-        }
-    }
-
+    Component.onDestruction: root.hoverStateChanged(root, false)
 }

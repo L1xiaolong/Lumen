@@ -589,30 +589,38 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     filterTimer_->setSingleShot(true);
     filterTimer_->setInterval(100);
     connect(filterTimer_, &QTimer::timeout, this, [this] {
-        filterModel_->setFilterFixedString(filterText_);
+        filterModel_->setSearchFilter(filterText_);
         setStatusText(selectionStatusText());
+    });
+    derivedSignalsTimer_ = new QTimer(this);
+    derivedSignalsTimer_->setSingleShot(true);
+    derivedSignalsTimer_->setInterval(32);
+    connect(derivedSignalsTimer_, &QTimer::timeout, this, [this] {
+        if (std::exchange(pendingSubfoldersSignal_, false)) emit currentSubfoldersChanged();
+        if (std::exchange(pendingFormatFiltersSignal_, false)) emit availableFormatFiltersChanged();
     });
     refreshTimer_ = new QTimer(this);
     refreshDeadlineTimer_ = new QTimer(this);
     filterModel_->setSourceModel(thumbnailModel_);
     filterModel_->setDirectoriesHidden(displayMode_ != 1);
     connect(thumbnailModel_, &QAbstractItemModel::modelReset, this, [this] {
+        derivedSignalsTimer_->stop();
+        pendingSubfoldersSignal_ = false;
+        pendingFormatFiltersSignal_ = false;
         emit currentSubfoldersChanged();
         emit availableFormatFiltersChanged();
     });
     connect(thumbnailModel_, &QAbstractItemModel::rowsInserted, this, [this] {
-        emit currentSubfoldersChanged();
-        emit availableFormatFiltersChanged();
+        scheduleDerivedSignals(true, true);
     });
     connect(thumbnailModel_, &QAbstractItemModel::rowsRemoved, this, [this] {
-        emit currentSubfoldersChanged();
-        emit availableFormatFiltersChanged();
+        scheduleDerivedSignals(true, true);
     });
     connect(thumbnailModel_, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
                 if (roles.isEmpty() || roles.contains(ThumbnailModel::PanoramaCandidateRole) ||
                     roles.contains(ThumbnailModel::TypeRole)) {
-                    emit availableFormatFiltersChanged();
+                    scheduleDerivedSignals(false, true);
                 }
             });
     QSettings settings;
@@ -726,11 +734,13 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     refreshTimer_->setInterval(250);
     refreshDeadlineTimer_->setSingleShot(true);
     refreshDeadlineTimer_->setInterval(1'000);
-    connect(directoryWatcher_, &QFileSystemWatcher::directoryChanged, this, [this] {
+    connect(directoryWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& dir) {
+        loader_->invalidateFileSnapshots(dir);
         refreshTimer_->start();
         if (!refreshDeadlineTimer_->isActive()) refreshDeadlineTimer_->start();
     });
-    connect(directoryWatcher_, &QFileSystemWatcher::fileChanged, this, [this] {
+    connect(directoryWatcher_, &QFileSystemWatcher::fileChanged, this, [this](const QString& path) {
+        loader_->invalidateFileSnapshots(path);
         refreshTimer_->start();
         if (!refreshDeadlineTimer_->isActive()) refreshDeadlineTimer_->start();
     });
@@ -854,8 +864,9 @@ QStringList BrowseController::exportableSelection() const {
 bool BrowseController::canRestoreSelected() const {
     if (!imageOperationPaths.isEmpty()) return false;
     const auto paths = selectedImagePaths();
-    return paths.size() == 1 && ImageTransformer::supportsEditing(paths.first()) &&
-           ImageTransformer::canRestore(paths.first());
+    if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first())) return false;
+    if (selectedProbePath_ == paths.first()) return selectedProbeCanRestore_;
+    return false;
 }
 
 bool BrowseController::canRedoOperation() const {
@@ -885,6 +896,8 @@ QSize BrowseController::selectedImageSize() const {
     if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first())) return {};
     const QString& path = paths.first();
     if (galleryPath_ == path && galleryImageSize_.isValid()) return galleryImageSize_;
+    if (const QSize cached = thumbnailModel_->dimensionsForPath(path); cached.isValid()) return cached;
+    if (selectedProbePath_ == path && selectedProbeSize_.isValid()) return selectedProbeSize_;
     if (RawImageDecoder::isRockchipRaw(path)) {
         const auto raw = RawImageDecoder::rockchipParameters(path);
         return raw ? raw->size : QSize{};
@@ -931,13 +944,13 @@ void BrowseController::clearDirectory() {
     if (!filterText_.isEmpty()) {
         filterTimer_->stop();
         filterText_.clear();
-        filterModel_->setFilterFixedString({});
+        filterModel_->setSearchFilter({});
         emit filterTextChanged();
     }
     if (!filterText_.isEmpty()) {
         filterTimer_->stop();
         filterText_.clear();
-        filterModel_->setFilterFixedString({});
+        filterModel_->setSearchFilter({});
         emit filterTextChanged();
     }
     if (formatFilter_ != QStringLiteral("all")) {
@@ -1008,38 +1021,13 @@ QVariantList BrowseController::childFolders(const QString& path) const {
 }
 
 QVariantList BrowseController::availableFormatFilters() const {
-    static const QSet<QString> rawTypes = {
-        QStringLiteral("RAW"), QStringLiteral("RKRAW"), QStringLiteral("DNG"), QStringLiteral("CR2"), QStringLiteral("CR3"),
-        QStringLiteral("NEF"), QStringLiteral("NRW"), QStringLiteral("ARW"), QStringLiteral("SR2"),
-        QStringLiteral("SRF"), QStringLiteral("RAF"), QStringLiteral("ORF"), QStringLiteral("ORW"),
-        QStringLiteral("RW2"), QStringLiteral("PEF"), QStringLiteral("IIQ"), QStringLiteral("3FR"),
-        QStringLiteral("ERF"), QStringLiteral("MEF"), QStringLiteral("MOS"), QStringLiteral("MRW"),
-        QStringLiteral("X3F")
-    };
-    int totalImages = 0;
-    int stdCount = 0;
-    int rawCount = 0;
-    int yuvCount = 0;
-    int hdrCount = 0;
-    int panoCount = 0;
-    const int rowCount = thumbnailModel_->rowCount();
-    for (int row = 0; row < rowCount; ++row) {
-        const QModelIndex idx = thumbnailModel_->index(row, 0);
-        if (idx.data(ThumbnailModel::DirectoryRole).toBool()) continue;
-        ++totalImages;
-        const QString type = idx.data(ThumbnailModel::TypeRole).toString().toUpper();
-        if (rawTypes.contains(type)) {
-            ++rawCount;
-        } else if (type == QStringLiteral("YUV")) {
-            ++yuvCount;
-        } else if (type == QStringLiteral("EXR") || type == QStringLiteral("JXL") ||
-                   type == QStringLiteral("HDR")) {
-            ++hdrCount;
-        } else {
-            ++stdCount;
-        }
-        if (idx.data(ThumbnailModel::PanoramaCandidateRole).toBool()) ++panoCount;
-    }
+    const auto& counts = thumbnailModel_->formatCounts();
+    const int totalImages = counts.totalImages;
+    const int stdCount = counts.stdCount;
+    const int rawCount = counts.rawCount;
+    const int yuvCount = counts.yuvCount;
+    const int hdrCount = counts.hdrCount;
+    const int panoCount = counts.panoCount;
 
     int primaryBuckets = 0;
     if (stdCount > 0) ++primaryBuckets;
@@ -1096,11 +1084,7 @@ QVariantList BrowseController::availableFormatFilters() const {
 }
 
 int BrowseController::imageCount() const {
-    int count = 0;
-    for (const auto& file : thumbnailModel_->files()) {
-        if (!file.isDirectory) ++count;
-    }
-    return count;
+    return thumbnailModel_->imageCount();
 }
 
 QVariantList BrowseController::currentSubfolders() const {
@@ -1266,10 +1250,8 @@ void BrowseController::clearRecentLocations() {
 }
 
 void BrowseController::activatePath(const QString& path) {
-    const auto& files = thumbnailModel_->files();
-    const auto entry = std::find_if(files.cbegin(), files.cend(),
-                                   [&path](const auto& file) { return file.path == path; });
-    const bool directory = entry != files.cend() ? entry->isDirectory
+    const int row = thumbnailModel_->rowForPath(path);
+    const bool directory = row >= 0 ? thumbnailModel_->recordAt(row).isDirectory
         : networkAccess_->isRemote(path) ? !hasSupportedImageSuffix(path) : QFileInfo(path).isDir();
     if (directory) {
         openDirectoryInternal(path, true);
@@ -1285,39 +1267,30 @@ void BrowseController::selectPath(const QString& path, bool extend, bool toggle)
     }
     QStringList selection = selectedPaths_;
     if (extend && !selectionAnchorPath_.isEmpty()) {
-        int anchorRow = -1;
-        int targetRow = -1;
-        for (int row = 0; row < filterModel_->rowCount(); ++row) {
-            const QString candidate =
-                filterModel_->index(row, 0).data(ThumbnailModel::PathRole).toString();
-            if (candidate == selectionAnchorPath_) {
-                anchorRow = row;
-            }
-            if (candidate == path) {
-                targetRow = row;
-            }
-        }
+        const int anchorRow = thumbnailIndexForPath(selectionAnchorPath_);
+        const int targetRow = thumbnailIndexForPath(path);
         if (anchorRow >= 0 && targetRow >= 0) {
             selection.clear();
             const int first = std::min(anchorRow, targetRow);
             const int last = std::max(anchorRow, targetRow);
+            selection.reserve(last - first + 1);
             for (int row = first; row <= last; ++row) {
-                selection.append(
-                    filterModel_->index(row, 0).data(ThumbnailModel::PathRole).toString());
+                const int srcRow = filterModel_->mapToSource(filterModel_->index(row, 0)).row();
+                selection.append(thumbnailModel_->pathAt(srcRow));
             }
         } else {
             selection = {path};
             selectionAnchorPath_ = path;
         }
     } else if (toggle) {
-        if (selection.contains(path)) {
+        if (thumbnailModel_->isPathSelected(path) || selection.contains(path)) {
             selection.removeAll(path);
         } else {
             selection.append(path);
         }
         selectionAnchorPath_ = path;
     } else if (extend) {
-        if (!selection.contains(path)) {
+        if (!thumbnailModel_->isPathSelected(path) && !selection.contains(path)) {
             selection.append(path);
         }
         selectionAnchorPath_ = path;
@@ -1362,12 +1335,25 @@ int BrowseController::thumbnailIndexForPath(const QString& path) const {
 
 void BrowseController::setThumbnailViewport(const QString& owner, const QVariantList& entries, bool fast) {
     QHash<QString, int> priorities;
+    priorities.reserve(entries.size());
     for (const auto& entry : entries) {
         const auto value = entry.toMap();
         const auto path = value.value(QStringLiteral("path")).toString();
         if (!path.isEmpty()) priorities.insert(path, value.value(QStringLiteral("priority")).toInt());
     }
     loader_->updateViewport(owner, priorities, fast);
+}
+
+void BrowseController::setThumbnailViewportLists(const QString& owner, const QStringList& paths,
+                                                 const QList<int>& priorities, bool fast) {
+    QHash<QString, int> map;
+    const qsizetype count = std::min(paths.size(), priorities.size());
+    map.reserve(count);
+    for (qsizetype i = 0; i < count; ++i) {
+        const QString& path = paths.at(i);
+        if (!path.isEmpty()) map.insert(path, priorities.at(i));
+    }
+    loader_->updateViewport(owner, map, fast);
 }
 
 void BrowseController::setFilterText(const QString& text) {
@@ -1378,7 +1364,7 @@ void BrowseController::setFilterText(const QString& text) {
     filterText_ = normalized;
     if (filterText_.isEmpty()) {
         filterTimer_->stop();
-        filterModel_->setFilterFixedString({});
+        filterModel_->setSearchFilter({});
         emit filterTextChanged();
         setStatusText(selectionStatusText());
         return;
@@ -1402,11 +1388,19 @@ void BrowseController::selectRectangle(int columns, int firstRow, int lastRow, i
     if (columns < 1) return;
     QStringList paths = initial;
     const int count = filterModel_->rowCount();
-    for (int row = std::max(0, firstRow); row <= std::min(lastRow, count / columns); ++row) {
-        for (int col = std::max(0, firstColumn); col <= std::min(lastColumn, columns - 1); ++col) {
+    const int r0 = std::max(0, firstRow);
+    const int r1 = std::min(lastRow, count / columns);
+    const int c0 = std::max(0, firstColumn);
+    const int c1 = std::min(lastColumn, columns - 1);
+    if (r1 >= r0 && c1 >= c0) {
+        paths.reserve(paths.size() + (r1 - r0 + 1) * (c1 - c0 + 1));
+    }
+    for (int row = r0; row <= r1; ++row) {
+        for (int col = c0; col <= c1; ++col) {
             const int index = row * columns + col;
             if (index >= count) break;
-            paths.append(filterModel_->index(index, 0).data(ThumbnailModel::PathRole).toString());
+            const int srcRow = filterModel_->mapToSource(filterModel_->index(index, 0)).row();
+            paths.append(thumbnailModel_->pathAt(srcRow));
         }
     }
     updateSelection(paths);
@@ -1574,9 +1568,11 @@ void BrowseController::refresh() {
 
 void BrowseController::selectAll() {
     QStringList paths;
-    paths.reserve(filterModel_->rowCount());
-    for (int row = 0; row < filterModel_->rowCount(); ++row) {
-        paths.append(filterModel_->index(row, 0).data(ThumbnailModel::PathRole).toString());
+    const int count = filterModel_->rowCount();
+    paths.reserve(count);
+    for (int row = 0; row < count; ++row) {
+        const int srcRow = filterModel_->mapToSource(filterModel_->index(row, 0)).row();
+        paths.append(thumbnailModel_->pathAt(srcRow));
     }
     updateSelection(paths);
 }
@@ -2148,8 +2144,12 @@ QString BrowseController::resizeImages(const QStringList& paths, double width, d
 
 QString BrowseController::restoreSelected() {
     if (!imageOperationPaths.isEmpty()) return transformInProgress();
-    if (!canRestoreSelected()) return QCoreApplication::translate("FileOperations", "No original image backup is available.");
-    return startTransform(selectedImagePaths(), ImageTransformer::restore, true);
+    const auto paths = selectedImagePaths();
+    if (paths.size() != 1 || !ImageTransformer::supportsEditing(paths.first()) ||
+        !ImageTransformer::canRestore(paths.first())) {
+        return QCoreApplication::translate("FileOperations", "No original image backup is available.");
+    }
+    return startTransform(paths, ImageTransformer::restore, true);
 }
 
 QString BrowseController::applyImageEdit(const QString& path, const std::optional<RawImageParameters>& loadedRaw,
@@ -2523,6 +2523,13 @@ void BrowseController::cancelImageExport() {
 
 void BrowseController::refreshTransformedPaths(const QStringList& paths) {
     loader_->invalidatePaths(paths);
+    if (!selectedProbePath_.isEmpty() && paths.contains(selectedProbePath_)) {
+        const QString probe = selectedProbePath_;
+        selectedProbePath_.clear();
+        selectedProbeCanRestore_ = false;
+        selectedProbeSize_ = {};
+        probeSingleSelectionAsync(probe);
+    }
     for (const QString& path : paths) {
         thumbnailModel_->invalidateThumbnail(path);
         if (galleryPath_ == path) {
@@ -2847,7 +2854,7 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     if (!filterText_.isEmpty()) {
         filterTimer_->stop();
         filterText_.clear();
-        filterModel_->setFilterFixedString({});
+        filterModel_->setSearchFilter({});
         emit filterTextChanged();
     }
     if (formatFilter_ != QStringLiteral("all")) {
@@ -3000,6 +3007,62 @@ void BrowseController::setStatusText(const QString& text) {
     emit statusTextChanged();
 }
 
+void BrowseController::scheduleDerivedSignals(bool subfolders, bool formatFilters) {
+    pendingSubfoldersSignal_ = pendingSubfoldersSignal_ || subfolders;
+    pendingFormatFiltersSignal_ = pendingFormatFiltersSignal_ || formatFilters;
+    if (!derivedSignalsTimer_->isActive()) {
+        derivedSignalsTimer_->start();
+    }
+}
+
+void BrowseController::probeSingleSelectionAsync(const QString& path) {
+    const quint64 generation = ++selectedProbeGeneration_;
+    if (path.isEmpty() || !ImageTransformer::supportsEditing(path)) {
+        selectedProbePath_.clear();
+        selectedProbeCanRestore_ = false;
+        selectedProbeSize_ = {};
+        return;
+    }
+    const bool needSize = !(galleryPath_ == path && galleryImageSize_.isValid()) &&
+                          !thumbnailModel_->dimensionsForPath(path).isValid();
+    const auto rawParam = loader_->rawParameters(path);
+    const QPointer<BrowseController> self(this);
+    struct SelectionProbeResult {
+        bool canRestore = false;
+        QSize imageSize;
+    };
+    runDirectoryAccessTask(
+        this,
+        [path, needSize, rawParam]() -> SelectionProbeResult {
+            SelectionProbeResult out;
+            out.canRestore = ImageTransformer::canRestore(path);
+            if (needSize) {
+                if (RawImageDecoder::isRockchipRaw(path)) {
+                    const auto raw = RawImageDecoder::rockchipParameters(path);
+                    if (raw) out.imageSize = raw->size;
+                } else if (RawPresetStore::isHeaderlessImage(path)) {
+                    auto raw = rawParam;
+                    if (!raw) raw = RawPresetStore::resolveForFile(QFileInfo(path));
+                    if (raw) out.imageSize = raw->size;
+                } else {
+                    out.imageSize = QImageReader(path).size();
+                }
+            }
+            return out;
+        },
+        [self, path, generation](const SelectionProbeResult& result) {
+            if (!self || self->selectedProbeGeneration_ != generation) return;
+            if (self->selectedPaths_.size() != 1 || self->selectedPaths_.constFirst() != path) return;
+            const bool changed = (self->selectedProbePath_ != path) ||
+                                 (self->selectedProbeCanRestore_ != result.canRestore) ||
+                                 (result.imageSize.isValid() && self->selectedProbeSize_ != result.imageSize);
+            self->selectedProbePath_ = path;
+            self->selectedProbeCanRestore_ = result.canRestore;
+            if (result.imageSize.isValid()) self->selectedProbeSize_ = result.imageSize;
+            if (changed) emit self->selectionChanged();
+        });
+}
+
 void BrowseController::updateSelection(const QStringList& paths) {
     QStringList normalized;
     normalized.reserve(paths.size());
@@ -3016,6 +3079,23 @@ void BrowseController::updateSelection(const QStringList& paths) {
     }
     selectedPaths_ = normalized;
     thumbnailModel_->setSelectedPaths(selectedPaths_);
+    if (selectedPaths_.size() == 1) {
+        const QString& single = selectedPaths_.constFirst();
+        if (selectedProbePath_ != single) {
+            selectedProbePath_.clear();
+            selectedProbeCanRestore_ = false;
+            selectedProbeSize_ = {};
+            const int row = thumbnailModel_->rowForPath(single);
+            if (row < 0 || !thumbnailModel_->recordAt(row).isDirectory) {
+                probeSingleSelectionAsync(single);
+            }
+        }
+    } else {
+        ++selectedProbeGeneration_;
+        selectedProbePath_.clear();
+        selectedProbeCanRestore_ = false;
+        selectedProbeSize_ = {};
+    }
     emit selectionChanged();
     setStatusText(selectionStatusText());
 }
@@ -3254,8 +3334,12 @@ bool BrowseController::hasPendingFileOperations() {
 
 QStringList BrowseController::selectedImagePaths() const {
     QStringList result;
+    result.reserve(selectedPaths_.size());
     for (const QString& path : selectedPaths_) {
-        if (DirectoryScanner::isSupportedImageFile(path)) {
+        const int row = thumbnailModel_->rowForPath(path);
+        if (row >= 0) {
+            if (!thumbnailModel_->recordAt(row).isDirectory) result.append(path);
+        } else if (DirectoryScanner::isSupportedImageFile(path)) {
             result.append(path);
         }
     }
@@ -3264,10 +3348,12 @@ QStringList BrowseController::selectedImagePaths() const {
 
 QStringList BrowseController::allImagePaths() const {
     QStringList result;
-    for (int row = 0; row < filterModel_->rowCount(); ++row) {
-        const QModelIndex index = filterModel_->index(row, 0);
-        if (!index.data(ThumbnailModel::DirectoryRole).toBool()) {
-            result.append(index.data(ThumbnailModel::PathRole).toString());
+    const int count = filterModel_->rowCount();
+    result.reserve(count);
+    for (int row = 0; row < count; ++row) {
+        const int srcRow = filterModel_->mapToSource(filterModel_->index(row, 0)).row();
+        if (srcRow >= 0 && !thumbnailModel_->recordAt(srcRow).isDirectory) {
+            result.append(thumbnailModel_->pathAt(srcRow));
         }
     }
     return result;

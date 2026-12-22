@@ -1055,6 +1055,8 @@ Rectangle {
             required property string fileName
             required property string technicalLabel
             required property string fileType
+            required property string formatBadge
+            required property bool isRawFile
             required property var dimensions
             required property bool panoramaCandidate
             required property int bitDepth
@@ -1080,10 +1082,13 @@ Rectangle {
                 workspaceController: root.workspaceController
                 settingsController: root.settingsController
                 contentInteractionEnabled: root.contentInteractionEnabled
+                contextMenuVisible: Boolean(root.paneItemMenu && root.paneItemMenu.visible)
                 path: parent.path
                 fileName: parent.fileName
                 technicalLabel: parent.technicalLabel
                 fileType: parent.fileType
+                formatBadge: parent.formatBadge
+                isRawFile: parent.isRawFile
                 dimensions: parent.dimensions
                 panoramaCandidate: parent.panoramaCandidate
                 bitDepth: parent.bitDepth
@@ -1108,6 +1113,13 @@ Rectangle {
                 }
                 onImageResizeRequested: root.imageResizeRequested()
                 onImageExportRequested: root.imageExportRequested()
+                onContextMenuRequested: function(tile, localX, localY) {
+                    root.openTileContextMenu(tile, localX, localY)
+                }
+                onHoverStateChanged: function(tile, hovered) {
+                    if (hovered) root.hoveredTile = tile
+                    else if (root.hoveredTile === tile) root.hoveredTile = null
+                }
             }
         }
 
@@ -1370,6 +1382,61 @@ Rectangle {
             text: root.smoothDisplay ? qsTranslate("BrowsePage", "Disable smooth display")
                                      : qsTranslate("BrowsePage", "Enable smooth display")
             onTriggered: root.smoothDisplayToggled(!root.smoothDisplay)
+        }
+    }
+
+    property var hoveredTile: null
+    property string tileContextPath: ""
+    property bool tileContextIsDirectory: false
+    readonly property var paneItemMenu: paneItemContextMenuLoader.item
+
+    function openTileContextMenu(tile, localX, localY) {
+        if (!tile || !tile.path) return
+        root.tileContextPath = tile.path
+        root.tileContextIsDirectory = tile.directory
+        if (!paneItemContextMenuLoader.active) paneItemContextMenuLoader.active = true
+        const menu = paneItemContextMenuLoader.item
+        if (!menu) return
+        const pos = tile.mapToItem(root, localX, localY)
+        menu.popup(pos.x, pos.y)
+    }
+
+    // Pane-level singleton tooltip shared across all thumbnail delegates (eliminates per-tile FileToolTip).
+    FileToolTip {
+        objectName: "thumbnailFileToolTip"
+        parent: root.hoveredTile || root
+        path: root.hoveredTile ? root.hoveredTile.path : ""
+        fileName: root.hoveredTile ? root.hoveredTile.fileName : ""
+        technicalLabel: root.hoveredTile ? root.hoveredTile.technicalLabel : ""
+        modifiedText: root.hoveredTile ? root.hoveredTile.modifiedText : ""
+        directory: Boolean(root.hoveredTile && root.hoveredTile.directory)
+        visible: Boolean(root.hoveredTile && !root.hoveredTile.draggingActive &&
+                         root.hoveredTile.path.length > 0 &&
+                         (root.displayMode !== 0 || root.hoveredTile.textTruncated))
+    }
+
+    // Pane-level singleton lazy item context menu shared across all thumbnail delegates.
+    Loader {
+        id: paneItemContextMenuLoader
+        objectName: "thumbnailContextMenuLoader"
+        active: false
+        sourceComponent: Component {
+            ItemContextMenu {
+                id: itemMenu
+                parent: root
+                objectName: root.tileContextIsDirectory ? "folderContextMenu"
+                         : itemMenu.isRawFile ? "rawContextMenu" : "imageContextMenu"
+                controller: root.controller
+                workspaceController: root.workspaceController
+                itemPath: root.tileContextPath
+                isFolder: root.tileContextIsDirectory
+                onOpenRequested: {
+                    root.activate()
+                    root.controller.activatePath(root.tileContextPath)
+                }
+                onResizeRequested: root.imageResizeRequested()
+                onExportRequested: root.imageExportRequested()
+            }
         }
     }
 
