@@ -246,17 +246,59 @@ struct Service::Impl {
     std::condition_variable wake, drained;
     struct Entry { Level level; QByteArray bytes; };
     std::deque<Entry> queue;
-    bool stopping = false, urgent = false;
+    bool stopping = false, urgent = false, storageInitialized = false;
     quint64 accepted = 0, completed = 0, dropped = 0;
-    std::thread worker;
+    std::thread worker, crashStartWorker;
     QFile log, crumbs;
+    QByteArray memoryCrumbs;
     uchar* mapped = nullptr;
     int slot = 0, part = 0;
     quint64 crumbSequence = 0;
     QHash<QString, QPair<qint64, quint64>> repeated;
     explicit Impl(Options o) : options(std::move(o)), enabled(options.loggingEnabled), level(options.level) {}
     void fail(const QString& message) { std::lock_guard guard(statusMutex); error = message; }
+    // Must be called with ioMutex held. Defers all filesystem I/O (directory creation,
+    // lock file, session metadata, and 256 KiB breadcrumb mmap) off the startup critical path.
+    void ensureStorageInitialized(bool forceSession = false) {
+        if (storageInitialized) return;
+        const bool needSession = forceSession || enabled.load() || options.crashEnabled;
+        if (!needSession) return;
+        if (!QDir().mkpath(dir)) fail(QStringLiteral("Cannot create diagnostics directory"));
+        QFile::setPermissions(options.root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        sessionLock = std::make_unique<QLockFile>(dir + QStringLiteral("/active.lock"));
+        sessionLock->setStaleLockTime(0);
+        if (!sessionLock->tryLock()) fail(QStringLiteral("Cannot lock diagnostics session"));
+        const QString sessionPath = dir + QStringLiteral("/session.json");
+        if (!save(sessionPath, json({{"session", id}, {"started", now()},
+                  {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID},
+                  {"os", QSysInfo::prettyProductName()}, {"architecture", QSysInfo::currentCpuArchitecture()},
+                  {"qt", QT_VERSION_STR}}))) {
+            fail(QStringLiteral("Cannot save diagnostic session"));
+        }
+        QFile::setPermissions(sessionPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        if (options.crashEnabled && !mapped) {
+            crumbs.setFileName(dir + QStringLiteral("/breadcrumbs.bin"));
+            if (crumbs.open(QIODevice::ReadWrite) && crumbs.resize(slotSize * slotCount)) {
+                uchar* newMap = crumbs.map(0, slotSize * slotCount);
+                if (newMap) {
+                    std::lock_guard crumbLock(crumbMutex);
+                    if (memoryCrumbs.size() == slotSize * slotCount) {
+                        std::memcpy(newMap, memoryCrumbs.constData(), static_cast<size_t>(memoryCrumbs.size()));
+                    } else {
+                        std::memset(newMap, 0, static_cast<size_t>(slotSize * slotCount));
+                    }
+                    mapped = newMap;
+                    memoryCrumbs.clear();
+                    memoryCrumbs.squeeze();
+                }
+            }
+            if (!mapped) fail(QStringLiteral("Cannot initialize crash breadcrumbs"));
+        }
+        storageInitialized = true;
+    }
     bool openLog() {
+        ensureStorageInitialized(true);
         log.setFileName(dir + QStringLiteral("/log-%1.jsonl").arg(part++, 4, 10, QLatin1Char('0')));
         if (!log.open(QIODevice::WriteOnly | QIODevice::Append)) { fail(QStringLiteral("Cannot write diagnostic log")); return false; }
         QFile::setPermissions(log.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
@@ -279,17 +321,23 @@ struct Service::Impl {
         if (log.write(bytes) != bytes.size()) fail(QStringLiteral("Diagnostic log write failed (disk full or unavailable)"));
     }
     void run() {
+        bool firstWait = true;
         for (;;) {
             std::deque<Entry> batch;
             quint64 watermark = 0, lost = 0;
             {
                 std::unique_lock lock(queueMutex);
-                wake.wait_for(lock, std::chrono::milliseconds(250), [&] { return stopping || urgent; });
+                const auto waitMs = firstWait ? std::chrono::milliseconds(500) : std::chrono::milliseconds(250);
+                firstWait = false;
+                wake.wait_for(lock, waitMs, [&] { return stopping || urgent; });
                 batch.swap(queue); watermark = accepted; lost = std::exchange(dropped, 0); urgent = false;
                 if (stopping && batch.empty() && lost == 0) break;
             }
             {
                 std::lock_guard lock(ioMutex);
+                if (!batch.empty() || lost || options.crashEnabled || enabled.load()) {
+                    ensureStorageInitialized();
+                }
                 for (const auto& entry : batch) write(entry.bytes);
                 if (lost) write(json({{"timestamp", now()}, {"level", "Warning"}, {"category", "isp.startup"},
                                      {"session", id}, {"event", "log.dropped"}, {"count", static_cast<double>(lost)}}));
@@ -306,23 +354,10 @@ Service::Service(Options options) : impl_(std::make_unique<Impl>(std::move(optio
     auto& d = *impl_;
     d.id = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd'T'HHmmsszzz")) + QLatin1Char('-') + operationId();
     d.dir = QDir(d.options.root).absoluteFilePath(d.id);
-    if (d.options.loggingEnabled || d.options.crashEnabled) {
-        if (!QDir().mkpath(d.dir)) d.fail(QStringLiteral("Cannot create diagnostics directory"));
-        QFile::setPermissions(d.options.root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        QFile::setPermissions(d.dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        d.sessionLock = std::make_unique<QLockFile>(d.dir + QStringLiteral("/active.lock"));
-        d.sessionLock->setStaleLockTime(0);
-        if (!d.sessionLock->tryLock()) d.fail(QStringLiteral("Cannot lock diagnostics session"));
-        if (!save(d.dir + QStringLiteral("/session.json"), json({{"session", d.id}, {"started", now()},
-                  {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID},
-                  {"os", QSysInfo::prettyProductName()}, {"architecture", QSysInfo::currentCpuArchitecture()},
-                  {"qt", QT_VERSION_STR}}))) d.fail(QStringLiteral("Cannot save diagnostic session"));
-    }
+    // Keep startup disk-free: buffer crash breadcrumbs in memory until the background worker
+    // materializes the session directory and mmap (~500 ms after launch or on first flush).
     if (d.options.crashEnabled) {
-        d.crumbs.setFileName(d.dir + QStringLiteral("/breadcrumbs.bin"));
-        if (d.crumbs.open(QIODevice::ReadWrite) && d.crumbs.resize(slotSize * slotCount))
-            d.mapped = d.crumbs.map(0, slotSize * slotCount);
-        if (!d.mapped) d.fail(QStringLiteral("Cannot initialize crash breadcrumbs"));
+        d.memoryCrumbs.fill('\0', slotSize * slotCount);
     }
     d.worker = std::thread([&d] { d.run(); });
     // DiagnosticsController schedules maintenance on its owned background worker.
@@ -333,6 +368,7 @@ Service::Service(Options options) : impl_(std::make_unique<Impl>(std::move(optio
 Service::~Service() {
     { std::unique_lock lock(globalMutex); qInstallMessageHandler(oldHandler); current = nullptr; }
     auto& d = *impl_;
+    if (d.crashStartWorker.joinable()) d.crashStartWorker.join();
     { std::lock_guard lock(d.queueMutex); d.stopping = true; }
     d.wake.notify_one();
     d.worker.join();
@@ -340,20 +376,11 @@ Service::~Service() {
 }
 void Service::configure(bool enabled, Level level) {
     auto& d = *impl_;
-    // Even a session started with both switches off can enable ordinary logging at runtime.
-    if (enabled && !d.sessionLock) {
-        if (!QDir().mkpath(d.dir)) d.fail(QStringLiteral("Cannot create diagnostics directory"));
-        QFile::setPermissions(d.options.root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        QFile::setPermissions(d.dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        d.sessionLock = std::make_unique<QLockFile>(d.dir + QStringLiteral("/active.lock"));
-        d.sessionLock->setStaleLockTime(0);
-        if (!d.sessionLock->tryLock()) d.fail(QStringLiteral("Cannot lock diagnostics session"));
-        const QString sessionPath = d.dir + QStringLiteral("/session.json");
-        save(sessionPath, json({{"session", d.id}, {"started", now()},
-             {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID}}));
-        QFile::setPermissions(sessionPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    }
     d.level.store(level); d.enabled.store(enabled);
+    if (enabled) {
+        std::lock_guard lock(d.ioMutex);
+        d.ensureStorageInitialized(true);
+    }
 }
 void Service::record(Level level, const char* category, const QString& name, const QJsonObject& context, bool breadcrumb) {
     auto& d = *impl_;
@@ -366,16 +393,21 @@ void Service::record(Level level, const char* category, const QString& name, con
                     {"session", d.id}, {"pid", QCoreApplication::applicationPid()},
                     {"thread", QString::number(reinterpret_cast<quintptr>(QThread::currentThreadId()), 16)},
                     {"event", name}, {"context", safe}};
-    if (breadcrumb && d.mapped) {
+    if (breadcrumb && d.options.crashEnabled) {
         std::lock_guard lock(d.crumbMutex);
-        obj.insert(QStringLiteral("sequence"), static_cast<double>(++d.crumbSequence));
-        QByteArray bytes = json(obj);
-        if (bytes.size() >= slotSize) {
-            obj.insert(QStringLiteral("context"), QJsonObject{{"truncated", true}}); bytes = json(obj);
+        uchar* ringBase = d.mapped ? d.mapped
+            : (d.memoryCrumbs.size() == slotSize * slotCount
+                ? reinterpret_cast<uchar*>(d.memoryCrumbs.data()) : nullptr);
+        if (ringBase) {
+            obj.insert(QStringLiteral("sequence"), static_cast<double>(++d.crumbSequence));
+            QByteArray bytes = json(obj);
+            if (bytes.size() >= slotSize) {
+                obj.insert(QStringLiteral("context"), QJsonObject{{"truncated", true}}); bytes = json(obj);
+            }
+            auto* slot = ringBase + (d.slot++ % slotCount) * slotSize;
+            memset(slot, 0, slotSize);
+            memcpy(slot, bytes.constData(), static_cast<size_t>(qMin(bytes.size(), qsizetype(slotSize - 1))));
         }
-        auto* slot = d.mapped + (d.slot++ % slotCount) * slotSize;
-        memset(slot, 0, slotSize);
-        memcpy(slot, bytes.constData(), static_cast<size_t>(qMin(bytes.size(), qsizetype(slotSize - 1))));
     }
     if (!persist) return;
     std::lock_guard lock(d.queueMutex);
@@ -412,18 +444,35 @@ bool Service::flush(int timeoutMs) {
 void Service::markCleanExit() {
     record(Level::Info, "isp.startup", QStringLiteral("application.exit"), {}, true);
     flush();
+    std::lock_guard lock(impl_->ioMutex);
     if (impl_->sessionLock && !save(impl_->dir + QStringLiteral("/closed.json"), json({{"ended", now()}})))
         impl_->fail(QStringLiteral("Cannot save clean shutdown marker"));
 }
 void Service::startCrashCapture(const QString& executableDirectory) {
     auto& d = *impl_;
     if (!d.options.crashEnabled) return;
+    {
+        std::lock_guard lock(d.ioMutex);
+        d.ensureStorageInitialized(true);
+    }
     const QString result = d.crash.start(d.dir, executableDirectory, d.id);
     {
         std::lock_guard lock(d.statusMutex);
         d.crashStatus = result.isEmpty() ? QStringLiteral("active") : QStringLiteral("unavailable");
     }
     if (!result.isEmpty()) d.fail(result);
+}
+void Service::startCrashCaptureAsync(const QString& executableDirectory, std::function<void()> onFinished) {
+    auto& d = *impl_;
+    if (!d.options.crashEnabled) {
+        if (onFinished) onFinished();
+        return;
+    }
+    if (d.crashStartWorker.joinable()) d.crashStartWorker.join();
+    d.crashStartWorker = std::thread([this, executableDirectory, onFinished = std::move(onFinished)]() mutable {
+        startCrashCapture(executableDirectory);
+        if (onFinished) onFinished();
+    });
 }
 QString Service::root() const { return impl_->options.root; }
 QString Service::sessionDirectory() const { return impl_->dir; }
@@ -523,6 +572,10 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
     {
         std::lock_guard lock(d.statusMutex);
         d.skipped.clear();
+    }
+    if (d.enabled.load() || d.options.crashEnabled) {
+        std::lock_guard lock(d.ioMutex);
+        d.ensureStorageInitialized();
     }
     if (!QDir(root()).exists()) return QStringLiteral("No diagnostic records are available");
     if (!flush()) return QStringLiteral("Timed out flushing diagnostics");

@@ -5,8 +5,8 @@
 
 #include "io/panorama_source.h"
 
-#include "io/metadata_exiv2_lock.h"
 #include "io/jpeg_dc_preview_p.h"
+#include "io/metadata_reader.h"
 
 #include <QBuffer>
 #include <QColorSpace>
@@ -27,8 +27,6 @@
 #include <QWriteLocker>
 #include <QXmlStreamReader>
 #include <QtEndian>
-
-#include <exiv2/exiv2.hpp>
 
 #include <algorithm>
 #include <array>
@@ -240,20 +238,8 @@ HeaderMetadata readHeaderMetadata(const QString& path, bool readProfile = false)
             const auto tags = panoramaTags(data.sliced(xmpPrefix.size()));
             for (auto it = tags.cbegin(); it != tags.cend(); ++it) result.tags.insert(it.key(), it.value());
         } else if (data.startsWith(exifPrefix)) {
-            try {
-                const std::scoped_lock lock(exiv2MetadataMutex());
-                Exiv2::ExifData exif;
-                const int offset = int(exifPrefix.size());
-                Exiv2::ExifParser::decode(exif, reinterpret_cast<const Exiv2::byte*>(data.constData() + offset),
-                                           size_t(data.size() - offset));
-                const auto orientation = exif.findKey(Exiv2::ExifKey("Exif.Image.Orientation"));
-                if (orientation != exif.end() && orientation->count() > 0)
-                    result.orientation = int(orientation->toInt64());
-                const auto thumb = Exiv2::ExifThumbC(exif).copy();
-                if (thumb.size() && thumb.size() < 65536)
-                    result.thumbnail = QByteArray(reinterpret_cast<const char*>(thumb.c_data()), qsizetype(thumb.size()));
-            } catch (const Exiv2::Error&) {
-            }
+            MetadataReader::decodeJpegExifApp1(
+                QByteArrayView(data).sliced(exifPrefix.size()), result.orientation, result.thumbnail);
         }
     }
     if (readProfile && !badProfile && std::all_of(profileParts.begin(),

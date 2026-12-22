@@ -84,21 +84,7 @@ Button {
         }
     }
 
-    ToolTip {
-        id: buttonTip
-        visible: (control.hovered || control.visualFocus) && control.toolTipText.length > 0
-        text: control.toolTipText + (control.shortcutText.length > 0 ? " · " + control.shortcutText : "")
-        delay: 500
-        contentItem: Text {
-            text: buttonTip.text
-            color: "white"
-            font.family: Theme.uiFont
-            font.pixelSize: Theme.captionFontSize
-        }
-        background: ElevatedSurface {
-            level: 1
-            color: "#E6202024"
-            radius: Theme.radiusMd
-        }
-    }
+    ToolTip.visible: (control.hovered || control.visualFocus) && control.toolTipText.length > 0
+    ToolTip.text: control.toolTipText + (control.shortcutText.length > 0 ? " · " + control.shortcutText : "")
+    ToolTip.delay: 500
 }

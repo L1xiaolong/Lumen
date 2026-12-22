@@ -45,14 +45,16 @@ class ThumbnailModel final : public QAbstractListModel {
     [[nodiscard]] QMimeData* mimeData(const QModelIndexList& indexes) const override;
     [[nodiscard]] Qt::DropActions supportedDragActions() const override;
 
-    void setFiles(QVector<ImageFileRecord> files);
+    void setFiles(QVector<ImageFileRecord> files, bool preSortedByDefaultName = false);
     void appendFiles(const QVector<ImageFileRecord>& files);
     void updateFiles(const QVector<ImageFileRecord>& files);
+    void ensureSortKeys();
     void invalidateThumbnail(const QString& path);
     void setSelectedPaths(const QStringList& paths);
     [[nodiscard]] QString pathAt(int row) const;
     [[nodiscard]] int rowForPath(const QString& path) const { return pathToRow_.value(path, -1); }
     [[nodiscard]] const QVector<ImageFileRecord>& files() const { return files_; }
+    [[nodiscard]] bool isPreSortedByDefaultName() const { return preSortedByDefaultName_; }
 
   private:
     void rebuildPathIndex();
@@ -68,6 +70,7 @@ class ThumbnailModel final : public QAbstractListModel {
     // QML uses ThumbnailUrlRole; legacy decoration artwork is created only when requested.
     mutable QPixmap placeholder_;
     mutable QPixmap folderPlaceholder_;
+    bool preSortedByDefaultName_ = false;
 };
 
 } // namespace mvpview

@@ -24,6 +24,15 @@ constexpr int peerTimeoutMs = 5000;
 constexpr int maxRetryAttempts = 5;
 constexpr unsigned long retryDelayMs = 50;
 
+HANDLE& earlyClaimMutexHandle() {
+    static HANDLE handle = nullptr;
+    return handle;
+}
+
+QString claimMutexName(const QString& endpoint) {
+    return QStringLiteral("Local\\") + endpoint + QStringLiteral("-claim");
+}
+
 QString endpointName() {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return {};
@@ -130,11 +139,49 @@ QString WindowsLaunchBridge::singleShellImage() {
     return PlatformPath::normalizePath(info.absoluteFilePath());
 }
 
+void WindowsLaunchBridge::releaseEarlyClaim() {
+    HANDLE& handle = earlyClaimMutexHandle();
+    if (handle) {
+        CloseHandle(handle);
+        handle = nullptr;
+    }
+}
+
 WindowsLaunchBridge::Result WindowsLaunchBridge::tryForward(int& argc, char** argv, const QString& path) {
     const auto name = endpointName();
     if (name.isEmpty()) return Result::Unavailable;
     const auto pipe = QStringLiteral("\\\\.\\pipe\\") + name;
-    if (!WaitNamedPipeW(reinterpret_cast<LPCWSTR>(pipe.utf16()), 1)) return Result::Unavailable;
+
+    // Fast path: if an existing primary pipe is already listening, forward immediately.
+    bool pipeReady = WaitNamedPipeW(reinterpret_cast<LPCWSTR>(pipe.utf16()), 1) != FALSE;
+    if (!pipeReady) {
+        // When Explorer spawns multiple Lumen processes concurrently (multi-select open),
+        // race on a lightweight named mutex before QGuiApplication and diagnostics startup:
+        // the winner immediately boots as primary, while secondary processes wait briefly
+        // for the winner's pipe instead of initializing duplicate GUIs and diagnostic sessions.
+        const auto claimName = claimMutexName(name);
+        HANDLE claim = CreateMutexW(nullptr, FALSE, reinterpret_cast<LPCWSTR>(claimName.utf16()));
+        if (!claim) return Result::Unavailable;
+        if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            earlyClaimMutexHandle() = claim;
+            return Result::Unavailable;
+        }
+        CloseHandle(claim);
+        QDeadlineTimer waitDeadline(peerTimeoutMs);
+        while (!waitDeadline.hasExpired()) {
+            const DWORD slice = static_cast<DWORD>(qBound<qint64>(10, waitDeadline.remainingTime(), 100));
+            if (WaitNamedPipeW(reinterpret_cast<LPCWSTR>(pipe.utf16()), slice)) {
+                pipeReady = true;
+                break;
+            }
+            // If the early claimant exited without creating a pipe, stop waiting and take over.
+            HANDLE probe = OpenMutexW(SYNCHRONIZE, FALSE, reinterpret_cast<LPCWSTR>(claimName.utf16()));
+            if (!probe) break;
+            CloseHandle(probe);
+            Sleep(15);
+        }
+        if (!pipeReady) return Result::Unavailable;
+    }
     // QLocalSocket needs an event dispatcher, but forwarding needs no GUI,
     // settings migration, diagnostics, QML or GPU initialization.
     QCoreApplication client(argc, argv);
@@ -148,6 +195,10 @@ WindowsLaunchBridge::Result WindowsLaunchBridge::tryForward(int& argc, char** ar
     if (!intent.valid || intent.paths != QStringList{path}) return Result::Unconfirmed;
     WindowsLaunchBridge bridge;
     return bridge.start(intent, true);
+}
+
+WindowsLaunchBridge::~WindowsLaunchBridge() {
+    releaseEarlyClaim();
 }
 
 WindowsLaunchBridge::WindowsLaunchBridge(QObject* parent) : QLocalServer(parent) {
@@ -201,7 +252,10 @@ WindowsLaunchBridge::Result WindowsLaunchBridge::start(const LaunchIntent& inten
         const bool primary = !connected && !clientOnly && listen(name);
         ReleaseMutex(mutex);
         CloseHandle(mutex);
-        if (primary) return Result::Primary;
+        if (primary) {
+            releaseEarlyClaim();
+            return Result::Primary;
+        }
         if (!connected) return Result::Unavailable;
 
         if (!waitForLine(socket)) {

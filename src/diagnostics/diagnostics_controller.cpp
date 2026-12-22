@@ -26,8 +26,11 @@ size_t readZip(void* opaque, mz_uint64 offset, void* data, size_t count) {
 }
 DiagnosticsController::DiagnosticsController(diagnostics::Service& service, QObject* parent)
     : QObject(parent), service_(service) {
-    // Detect the previous exit on the background worker as soon as diagnostics is available.
-    scheduleScan(true);
+    // Defer initial history/crash maintenance past the startup critical path so disk
+    // enumeration never competes with first-frame rendering.
+    QTimer::singleShot(1500, this, [this] {
+        if (!closing_.load(std::memory_order_relaxed) && !busy_) scheduleScan(true);
+    });
     timer_.setInterval(60000);
     connect(&timer_, &QTimer::timeout, this, [this] { if (!busy_) scheduleScan(true); });
     timer_.start();

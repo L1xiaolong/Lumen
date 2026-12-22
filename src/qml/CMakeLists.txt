@@ -11,6 +11,8 @@ qt_add_executable(LumenQml
     image_clipboard.h
     window_chrome_controller.h
     window_chrome_controller.cpp
+    workspace_services.h
+    workspace_services.cpp
     app_settings.h
     app_settings.cpp
     file_catalog_bus.h
@@ -149,7 +151,14 @@ qt_add_qml_module(LumenQml
 
 qt_add_translations(LumenQml
     IMMEDIATE_CALL
-    SOURCE_TARGETS LumenQml mvpview_diagnostics mvpview_io
+    SOURCE_TARGETS
+        LumenQml
+        mvpview_diagnostics
+        mvpview_io
+        lumen_codec_libraw
+        lumen_codec_jxl_exr
+        lumen_metadata_exiv2
+        lumen_color_lcms2
     TS_FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/i18n/lumen_zh_CN.ts"
     RESOURCE_PREFIX "/i18n"
@@ -394,9 +403,52 @@ unset(_mvpview_qml_windows_icon_rc_content)
 
 if(WIN32)
     add_dependencies(LumenQml mvpview_crash_handler)
+    if(MSVC)
+        # Delay-load remaining image codec DLLs on Windows so cold startup loads only
+        # core Qt and OS libraries until an image of each format is actually opened.
+        target_link_libraries(LumenQml PRIVATE delayimp.lib)
+        target_link_options(LumenQml PRIVATE
+            /IGNORE:4199
+            /DELAYLOAD:tiff.dll
+            /DELAYLOAD:gif.dll
+            /DELAYLOAD:zstd.dll
+            /DELAYLOAD:deflate.dll
+            /DELAYLOAD:jpeg62.dll
+            /DELAYLOAD:turbojpeg.dll
+            /DELAYLOAD:libpng16.dll
+        )
+    endif()
     add_custom_command(TARGET LumenQml POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:mvpview_crash_handler>
-            $<TARGET_FILE_DIR:LumenQml>)
+            $<TARGET_FILE_DIR:LumenQml>
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LumenQml>/codecs"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:lumen_codec_libraw>
+            $<TARGET_FILE:lumen_codec_jxl_exr>
+            $<TARGET_FILE:lumen_metadata_exiv2>
+            $<TARGET_FILE:lumen_color_lcms2>
+            "$<TARGET_FILE_DIR:LumenQml>/codecs"
+    )
+elseif(APPLE)
+    add_custom_command(TARGET LumenQml POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:LumenQml>/PlugIns/codecs"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:lumen_codec_libraw>
+            $<TARGET_FILE:lumen_codec_jxl_exr>
+            $<TARGET_FILE:lumen_metadata_exiv2>
+            $<TARGET_FILE:lumen_color_lcms2>
+            "$<TARGET_BUNDLE_CONTENT_DIR:LumenQml>/PlugIns/codecs"
+    )
+else()
+    add_custom_command(TARGET LumenQml POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:LumenQml>/codecs"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:lumen_codec_libraw>
+            $<TARGET_FILE:lumen_codec_jxl_exr>
+            $<TARGET_FILE:lumen_metadata_exiv2>
+            $<TARGET_FILE:lumen_color_lcms2>
+            "$<TARGET_FILE_DIR:LumenQml>/codecs"
+    )
 endif()
 if(APPLE AND MVPVIEW_HAS_CRASHPAD)
     add_custom_command(TARGET LumenQml POST_BUILD

@@ -48,6 +48,8 @@ public:
     Service& operator=(const Service&) = delete;
     void configure(bool enabled, Level level);
     void startCrashCapture(const QString& executableDirectory);
+    void startCrashCaptureAsync(const QString& executableDirectory,
+                                std::function<void()> onFinished = {});
     void markCleanExit();
     bool flush(int timeoutMs = 5000);
     QString root() const;

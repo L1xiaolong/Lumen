@@ -34,6 +34,9 @@ QModelIndexList ThumbnailFilterProxyModel::sortedDirectories() const {
 void ThumbnailFilterProxyModel::setSorting(BrowserSortMode mode, Qt::SortOrder order) {
     const bool modeChanged = sortMode_ != mode;
     sortMode_ = mode;
+    if (thumbnailSource_ && mode == BrowserSortMode::Type) {
+        thumbnailSource_->ensureSortKeys();
+    }
     if (sortOrder() != order) {
         sort(0, order);
     } else if (modeChanged) {
@@ -144,6 +147,9 @@ bool ThumbnailFilterProxyModel::lessThan(const QModelIndex& left, const QModelIn
             break;
         }
         case BrowserSortMode::Name: break;
+        }
+        if (model->isPreSortedByDefaultName()) {
+            return left.row() < right.row();
         }
         return a.nameSortKey && b.nameSortKey
             ? a.nameSortKey->compare(*b.nameSortKey) < 0 : collator_.compare(a.fileName, b.fileName) < 0;

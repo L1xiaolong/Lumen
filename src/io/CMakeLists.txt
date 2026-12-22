@@ -1,18 +1,74 @@
-add_library(mvpview_io_libraw_adapter STATIC
+set(MVPVIEW_CODEC_PLUGIN_DIR "${CMAKE_CURRENT_BINARY_DIR}/codecs" CACHE INTERNAL
+    "Build-tree directory containing lazy-loaded codec and metadata plugins")
+
+function(mvpview_configure_codec_plugin target_name)
+    set_target_properties(${target_name} PROPERTIES
+        PREFIX ""
+        LIBRARY_OUTPUT_DIRECTORY "${MVPVIEW_CODEC_PLUGIN_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY "${MVPVIEW_CODEC_PLUGIN_DIR}"
+    )
+    foreach(cfg Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER "${cfg}" cfg_upper)
+        set_target_properties(${target_name} PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY_${cfg_upper} "${MVPVIEW_CODEC_PLUGIN_DIR}"
+            RUNTIME_OUTPUT_DIRECTORY_${cfg_upper} "${MVPVIEW_CODEC_PLUGIN_DIR}"
+        )
+    endforeach()
+    if(APPLE)
+        set_target_properties(${target_name} PROPERTIES
+            SUFFIX ".dylib"
+            INSTALL_RPATH "@executable_path/../Frameworks;@loader_path/../../Frameworks"
+        )
+    endif()
+    if(MVPVIEW_OPTIMIZE_SIZE)
+        if(MSVC)
+            target_compile_options(${target_name} PRIVATE $<$<CONFIG:Release>:/O2>)
+        else()
+            target_compile_options(${target_name} PRIVATE $<$<CONFIG:Release>:-O2>)
+        endif()
+    endif()
+    mvpview_enable_warnings(${target_name})
+endfunction()
+
+add_library(lumen_codec_libraw MODULE
     camera_raw_decoder.h
     camera_raw_decoder.cpp
+    camera_raw_plugin_entry.cpp
+    codec_plugin_abi.h
+    codec_plugin_host_bridge.cpp
 )
-target_include_directories(mvpview_io_libraw_adapter PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io_libraw_adapter PUBLIC mvpview_core Qt6::Core Qt6::Gui)
-target_compile_definitions(mvpview_io_libraw_adapter PRIVATE
+target_include_directories(lumen_codec_libraw PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(lumen_codec_libraw PRIVATE mvpview_core Qt6::Core Qt6::Gui)
+target_compile_definitions(lumen_codec_libraw PRIVATE
     MVPVIEW_HAS_LIBRAW=$<BOOL:${MVPVIEW_HAS_LIBRAW}>
+    MVPVIEW_PLUGIN_NEEDS_QT_BRIDGE=1
+    MVPVIEW_PLUGIN_NEEDS_COLOR_BRIDGE=1
 )
 if(MVPVIEW_HAS_LIBRAW)
-    target_link_libraries(mvpview_io_libraw_adapter PRIVATE LibRaw::LibRaw)
+    target_link_libraries(lumen_codec_libraw PRIVATE LibRaw::LibRaw)
 endif()
-mvpview_enable_warnings(mvpview_io_libraw_adapter)
+mvpview_configure_codec_plugin(lumen_codec_libraw)
 
-add_library(mvpview_io_exiv2_adapter STATIC
+add_library(lumen_codec_jxl_exr MODULE
+    jxl_exr_decoder.h
+    jxl_exr_decoder.cpp
+    jxl_native_metadata.h
+    jxl_native_metadata.cpp
+    jxl_exr_plugin_entry.cpp
+    codec_plugin_abi.h
+    codec_plugin_host_bridge.cpp
+)
+target_include_directories(lumen_codec_jxl_exr PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(lumen_codec_jxl_exr PRIVATE
+    mvpview_core Qt6::Core Qt6::Gui JpegXL::JpegXL OpenEXR::OpenEXR
+)
+target_compile_definitions(lumen_codec_jxl_exr PRIVATE
+    MVPVIEW_PLUGIN_NEEDS_QT_BRIDGE=1
+    MVPVIEW_PLUGIN_NEEDS_COLOR_BRIDGE=1
+)
+mvpview_configure_codec_plugin(lumen_codec_jxl_exr)
+
+add_library(lumen_metadata_exiv2 MODULE
     metadata_exiv2_lock.h
     qfile_exiv2_io.h
     metadata_reader.h
@@ -23,31 +79,36 @@ add_library(mvpview_io_exiv2_adapter STATIC
     metadata_reader.cpp
     metadata_writer.h
     metadata_writer.cpp
+    metadata_exiv2_plugin_entry.cpp
+    codec_plugin_abi.h
+    codec_plugin_host_bridge.cpp
 )
-target_include_directories(mvpview_io_exiv2_adapter PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io_exiv2_adapter PUBLIC mvpview_core Qt6::Core Qt6::Gui)
-target_compile_definitions(mvpview_io_exiv2_adapter PRIVATE
+target_include_directories(lumen_metadata_exiv2 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(lumen_metadata_exiv2 PRIVATE mvpview_core Qt6::Core Qt6::Gui)
+target_compile_definitions(lumen_metadata_exiv2 PRIVATE
     MVPVIEW_HAS_EXIV2=$<BOOL:${MVPVIEW_HAS_EXIV2}>
+    MVPVIEW_PLUGIN_NEEDS_JXL_META_BRIDGE=1
 )
 if(MVPVIEW_HAS_EXIV2)
-    target_link_libraries(mvpview_io_exiv2_adapter PRIVATE Exiv2::exiv2lib)
+    target_link_libraries(lumen_metadata_exiv2 PRIVATE Exiv2::exiv2lib)
 endif()
-target_link_libraries(mvpview_io_exiv2_adapter PRIVATE JpegXL::JpegXL)
-mvpview_enable_warnings(mvpview_io_exiv2_adapter)
+mvpview_configure_codec_plugin(lumen_metadata_exiv2)
 
-add_library(mvpview_io_lcms2_adapter STATIC
+add_library(lumen_color_lcms2 MODULE
     encoded_color_management.h
     encoded_color_management.cpp
+    color_lcms2_plugin_entry.cpp
+    codec_plugin_abi.h
 )
-target_include_directories(mvpview_io_lcms2_adapter PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io_lcms2_adapter PUBLIC mvpview_core Qt6::Core Qt6::Gui)
-target_compile_definitions(mvpview_io_lcms2_adapter PRIVATE
+target_include_directories(lumen_color_lcms2 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(lumen_color_lcms2 PRIVATE mvpview_core Qt6::Core Qt6::Gui)
+target_compile_definitions(lumen_color_lcms2 PRIVATE
     MVPVIEW_HAS_LCMS2=$<BOOL:${MVPVIEW_HAS_LCMS2}>
 )
 if(MVPVIEW_HAS_LCMS2)
-    target_link_libraries(mvpview_io_lcms2_adapter PRIVATE LCMS2::LCMS2)
+    target_link_libraries(lumen_color_lcms2 PRIVATE LCMS2::LCMS2)
 endif()
-mvpview_enable_warnings(mvpview_io_lcms2_adapter)
+mvpview_configure_codec_plugin(lumen_color_lcms2)
 
 qt_add_library(mvpview_io STATIC
     image_decoder.h
@@ -69,7 +130,10 @@ qt_add_library(mvpview_io STATIC
     sequence_image_codec.h
     sequence_image_codec.cpp
     jxl_exr_decoder.h
-    jxl_exr_decoder.cpp
+    codec_plugin_abi.h
+    codec_plugin_loader.h
+    codec_plugin_loader.cpp
+    codec_proxies.cpp
     jpeg_stripe_cache.h
     panorama_source.h
     panorama_source.cpp
@@ -100,8 +164,24 @@ qt_add_library(mvpview_io STATIC
 )
 
 target_include_directories(mvpview_io PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG ZLIB::ZLIB Exiv2::exiv2lib
-    JpegXL::JpegXL OpenEXR::OpenEXR)
+target_link_libraries(mvpview_io PRIVATE libjpeg-turbo::jpeg PNG::PNG ZLIB::ZLIB)
+target_compile_definitions(mvpview_io PRIVATE
+    MVPVIEW_HAS_LIBRAW=$<BOOL:${MVPVIEW_HAS_LIBRAW}>
+    MVPVIEW_HAS_EXIV2=$<BOOL:${MVPVIEW_HAS_EXIV2}>
+    MVPVIEW_HAS_LCMS2=$<BOOL:${MVPVIEW_HAS_LCMS2}>
+    MVPVIEW_LIBRAW_VERSION="${LibRaw_VERSION}"
+    MVPVIEW_JXL_VERSION="${JpegXL_VERSION}"
+    MVPVIEW_OPENEXR_VERSION="${OpenEXR_VERSION}"
+    MVPVIEW_EXIV2_VERSION="${exiv2_VERSION}"
+    MVPVIEW_LCMS2_VERSION="${LCMS2_VERSION}"
+    MVPVIEW_CODEC_PLUGIN_DIR="${MVPVIEW_CODEC_PLUGIN_DIR}"
+)
+add_dependencies(mvpview_io
+    lumen_codec_libraw
+    lumen_codec_jxl_exr
+    lumen_metadata_exiv2
+    lumen_color_lcms2
+)
 if(APPLE)
     # Apple Clang can search /usr/local/include before imported system includes.
     # Resolve quoted png.h includes from the libpng installation CMake selected.
@@ -113,14 +193,10 @@ if(TARGET libjpeg-turbo::turbojpeg)
     target_compile_definitions(mvpview_io PRIVATE MVPVIEW_JPEG_STRIPES=1
         MVPVIEW_TURBOJPEG_VERSION="${libjpeg-turbo_VERSION}")
 endif()
-# Optional third-party implementations are separate static adapters. Their library headers and
-# compile options do not leak into the generic IO sources or UI target.
+# Heavy codec and metadata adapters (LibRaw, OpenEXR/libjxl, Exiv2, LittleCMS2) are
+# loaded lazily via QLibrary on first format hit so cold startup avoids linking them.
 target_link_libraries(mvpview_io
     PUBLIC mvpview_core mvpview_diagnostics Qt6::Core Qt6::Gui
-    PRIVATE
-        mvpview_io_libraw_adapter
-        mvpview_io_exiv2_adapter
-        mvpview_io_lcms2_adapter
 )
 # The accelerated indexed-PNG path is optional. libpng handles all other builds.
 find_package(libdeflate CONFIG QUIET)

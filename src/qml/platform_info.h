@@ -3,6 +3,8 @@
 #include "core/platform_path.h"
 
 #include <QDir>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -33,6 +35,8 @@ class PlatformInfo final : public QObject {
     Q_PROPERTY(int listRowHeight READ listRowHeight CONSTANT)
     Q_PROPERTY(QString modifierKeyLabel READ modifierKeyLabel CONSTANT)
     Q_PROPERTY(QVariantList redoSequences READ redoSequences CONSTANT)
+    Q_PROPERTY(QString uiFontFamily READ uiFontFamily CONSTANT)
+    Q_PROPERTY(QString fixedFontFamily READ fixedFontFamily CONSTANT)
 
   public:
     [[nodiscard]] bool isMacOS() const {
@@ -77,6 +81,18 @@ class PlatformInfo final : public QObject {
         return isMacOS()
             ? QVariantList{QStringLiteral("Ctrl+Shift+Z")}
             : QVariantList{QStringLiteral("Ctrl+Y"), QStringLiteral("Ctrl+Shift+Z")};
+    }
+
+    [[nodiscard]] QString uiFontFamily() const {
+        static const QString family = QGuiApplication::font().family();
+        return family;
+    }
+
+    [[nodiscard]] QString fixedFontFamily() const {
+        // Lazily resolved on first access instead of forcing QFontDatabase
+        // enumeration before the main window renders.
+        static const QString family = QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+        return family;
     }
 
     Q_INVOKABLE QString shortcut(const QString& macLabel, const QString& otherLabel) const {

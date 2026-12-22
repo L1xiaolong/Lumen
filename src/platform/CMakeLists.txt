@@ -13,8 +13,12 @@ qt_add_library(mvpview_platform STATIC
 
 if(APPLE)
     enable_language(OBJCXX)
+    target_sources(mvpview_platform PRIVATE
+        macos_launch_probe.h
+        macos_launch_probe.mm
+    )
     set_source_files_properties(full_screen_presentation_controller.cpp PROPERTIES LANGUAGE OBJCXX)
-    set_source_files_properties(image_export_picker.cpp native_file_dialog.cpp PROPERTIES
+    set_source_files_properties(image_export_picker.cpp native_file_dialog.cpp macos_launch_probe.mm PROPERTIES
         LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(mvpview_platform PRIVATE "-framework AppKit" "-framework UniformTypeIdentifiers")
 endif()

@@ -1,6 +1,7 @@
 #include "browser/thumbnail_model.h"
 
 #include "core/format_utils.h"
+#include "io/directory_snapshot_store.h"
 #include "io/image_loader.h"
 #include "io/panorama_source.h"
 #include "io/raw_preset_store.h"
@@ -284,9 +285,10 @@ QMimeData* ThumbnailModel::mimeData(const QModelIndexList& indexes) const {
 
 Qt::DropActions ThumbnailModel::supportedDragActions() const { return Qt::CopyAction; }
 
-void ThumbnailModel::setFiles(QVector<ImageFileRecord> files) {
+void ThumbnailModel::setFiles(QVector<ImageFileRecord> files, bool preSortedByDefaultName) {
     beginResetModel();
     files_ = std::move(files);
+    preSortedByDefaultName_ = preSortedByDefaultName;
     dimensions_.clear();
     bitDepths_.clear();
     rawParametersRequired_.clear();
@@ -294,8 +296,13 @@ void ThumbnailModel::setFiles(QVector<ImageFileRecord> files) {
     endResetModel();
 }
 
+void ThumbnailModel::ensureSortKeys() {
+    DirectorySnapshotStore::ensureSortKeys(files_);
+}
+
 void ThumbnailModel::appendFiles(const QVector<ImageFileRecord>& files) {
     if (files.isEmpty()) return;
+    preSortedByDefaultName_ = false;
     const int first = static_cast<int>(files_.size());
     const int last = first + static_cast<int>(files.size()) - 1;
     beginInsertRows({}, first, last);
@@ -365,6 +372,7 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
         }
         beginResetModel();
         files_ = files;
+        preSortedByDefaultName_ = false;
         dimensions_ = std::move(retainedDimensions);
         bitDepths_ = std::move(retainedBitDepths);
         rawParametersRequired_ = std::move(retainedParameterHints);
@@ -393,6 +401,7 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
         const bool contentChanged =
             existing.fileSize != incoming.fileSize || existing.modifiedAt != incoming.modifiedAt;
         if (existing.fileName != incoming.fileName || contentChanged) {
+            if (existing.fileName != incoming.fileName) preSortedByDefaultName_ = false;
             existing = incoming;
             if (contentChanged) {
                 dimensions_.remove(incoming.path);
@@ -401,6 +410,10 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
             }
             const QModelIndex changed = index(row);
             emit dataChanged(changed, changed);
+        } else {
+            // Inherit collator keys computed by the background reconcile scan for free.
+            if (!existing.nameSortKey && incoming.nameSortKey) existing.nameSortKey = incoming.nameSortKey;
+            if (!existing.typeSortKey && incoming.typeSortKey) existing.typeSortKey = incoming.typeSortKey;
         }
     }
 

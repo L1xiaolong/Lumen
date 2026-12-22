@@ -12,8 +12,10 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QReadLocker>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QWriteLocker>
 
@@ -23,7 +25,9 @@ namespace mvpview {
 namespace {
 
 constexpr quint32 kMagic = 0x4D56534E; // "MVSN"
-constexpr quint32 kVersion = 1;
+// Version 2 guarantees entries are persisted in canonical default Name-ascending order
+// (folders first) so load() can skip eager QCollator::sortKey() computation on startup.
+constexpr quint32 kVersion = 2;
 constexpr int kMaximumSnapshots = 12;
 
 QString defaultRootDirectory() {
@@ -43,21 +47,61 @@ QCollator scannerCollator() {
     return collator;
 }
 
-// Mirrors the sort keys the DirectoryScanner prepares so the proxy model sorts restored
-// records with the cached collator keys instead of per-comparison string collation.
+bool defaultNameLessThan(const ImageFileRecord& left, const ImageFileRecord& right,
+                         const QCollator& collator) {
+    if (left.isDirectory != right.isDirectory) return left.isDirectory;
+    if (left.nameSortKey && right.nameSortKey) {
+        return left.nameSortKey->compare(*right.nameSortKey) < 0;
+    }
+    return collator.compare(left.fileName, right.fileName) < 0;
+}
+
 void prepareSortKeys(ImageFileRecord& record, QCollator& collator,
                      QHash<QString, QCollatorSortKey>& typeKeys) {
-    record.nameSortKey = collator.sortKey(record.fileName);
-    auto type = typeKeys.constFind(record.fileType);
-    if (type == typeKeys.cend()) {
-        typeKeys.insert(record.fileType, collator.sortKey(record.fileType));
-        type = typeKeys.constFind(record.fileType);
+    if (!record.nameSortKey) {
+        record.nameSortKey = collator.sortKey(record.fileName);
     }
-    record.fileType = type.key();
-    record.typeSortKey = type.value();
+    if (!record.typeSortKey) {
+        auto type = typeKeys.constFind(record.fileType);
+        if (type == typeKeys.cend()) {
+            typeKeys.insert(record.fileType, collator.sortKey(record.fileType));
+            type = typeKeys.constFind(record.fileType);
+        }
+        record.fileType = type.key();
+        record.typeSortKey = type.value();
+    }
+}
+
+const QSet<QString>& supportedSuffixSet() {
+    static const QSet<QString> suffixes = [] {
+        QSet<QString> set;
+        const QStringList list = supportedImageSuffixes();
+        set.reserve(list.size());
+        for (const QString& suffix : list) set.insert(suffix.toLower());
+        return set;
+    }();
+    return suffixes;
+}
+
+bool hasSupportedSnapshotSuffix(const QString& fileName) {
+    const qsizetype dot = fileName.lastIndexOf(QLatin1Char('.'));
+    if (dot < 0 || dot + 1 >= fileName.size()) return false;
+    return supportedSuffixSet().contains(fileName.mid(dot + 1).toLower());
 }
 
 } // namespace
+
+void DirectorySnapshotStore::ensureSortKeys(QVector<ImageFileRecord>& files) {
+    const bool anyMissing = std::any_of(files.cbegin(), files.cend(), [](const ImageFileRecord& record) {
+        return !record.nameSortKey.has_value() || !record.typeSortKey.has_value();
+    });
+    if (!anyMissing) return;
+    QCollator collator = scannerCollator();
+    QHash<QString, QCollatorSortKey> typeKeys;
+    for (ImageFileRecord& record : files) {
+        prepareSortKeys(record, collator, typeKeys);
+    }
+}
 
 DirectorySnapshotStore::DirectorySnapshotStore(QString rootDirectory)
     : rootDirectory_(rootDirectory.isEmpty() ? defaultRootDirectory()
@@ -93,11 +137,11 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
     }
     const QDir base(directory);
     if (!PlatformPath::samePath(storedDirectory, directory)) return std::nullopt;
+    QString prefix = base.absolutePath();
+    if (!prefix.endsWith(QLatin1Char('/'))) prefix.append(QLatin1Char('/'));
     QVector<ImageFileRecord> records;
     records.reserve(count);
-    QCollator collator = scannerCollator();
-    QHash<QString, QCollatorSortKey> typeKeys;
-    const auto supportedSuffixes = supportedImageSuffixes();
+    QSet<QString> internedTypes;
     for (qint32 index = 0; index < count; ++index) {
         QString fileName;
         qint64 fileSize = 0;
@@ -112,17 +156,18 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
             fileName.contains(QLatin1Char('\\'))) {
             return std::nullopt;
         }
-        if (!isDirectory && !supportedSuffixes.contains(QFileInfo(fileName).suffix(), Qt::CaseInsensitive)) {
+        if (!isDirectory && !hasSupportedSnapshotSuffix(fileName)) {
             continue;
         }
         ImageFileRecord record;
-        record.path = base.absoluteFilePath(fileName);
-        record.fileName = fileName;
+        record.path = prefix + fileName;
+        record.fileName = std::move(fileName);
         record.fileSize = fileSize;
         record.modifiedAt = QDateTime::fromMSecsSinceEpoch(modifiedMs);
         record.isDirectory = isDirectory;
-        record.fileType = fileType;
-        prepareSortKeys(record, collator, typeKeys);
+        auto it = internedTypes.constFind(fileType);
+        if (it == internedTypes.cend()) it = internedTypes.insert(fileType);
+        record.fileType = *it;
         records.push_back(std::move(record));
     }
     // Guard against truncated files that still decode within the declared count.
@@ -136,6 +181,16 @@ void DirectorySnapshotStore::saveAsync(const QString& directory,
     const QString target = pathForDirectory(directory);
     const QString storedDirectory = PlatformPath::normalizePath(directory);
     writePool_.start([this, target, storedDirectory, files] {
+        // Persist in canonical default Name-ascending order (folders first) so load() can
+        // stream entries directly to the model without recomputing QCollator sort keys.
+        QVector<ImageFileRecord> ordered = files;
+        const QCollator collator = scannerCollator();
+        const auto less = [&collator](const ImageFileRecord& a, const ImageFileRecord& b) {
+            return defaultNameLessThan(a, b, collator);
+        };
+        if (!std::is_sorted(ordered.cbegin(), ordered.cend(), less)) {
+            std::sort(ordered.begin(), ordered.end(), less);
+        }
         const QWriteLocker lock(&ioLock_);
         QDir().mkpath(rootDirectory_);
         QSaveFile output(target);
@@ -146,8 +201,8 @@ void DirectorySnapshotStore::saveAsync(const QString& directory,
             QDataStream stream(&output);
             stream.setVersion(QDataStream::Qt_6_5);
             stream << kMagic << kVersion << storedDirectory
-                   << QDateTime::currentMSecsSinceEpoch() << static_cast<qint32>(files.size());
-            for (const ImageFileRecord& file : files) {
+                   << QDateTime::currentMSecsSinceEpoch() << static_cast<qint32>(ordered.size());
+            for (const ImageFileRecord& file : std::as_const(ordered)) {
                 stream << file.fileName << file.fileSize
                        << file.modifiedAt.toMSecsSinceEpoch() << file.isDirectory
                        << (file.isDirectory ? QStringLiteral("folder") : file.fileType);

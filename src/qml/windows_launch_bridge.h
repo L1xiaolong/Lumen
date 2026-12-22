@@ -15,9 +15,11 @@ public:
     enum class Result { Primary, Forwarded, Unavailable, Unconfirmed };
 
     explicit WindowsLaunchBridge(QObject* parent = nullptr);
+    ~WindowsLaunchBridge() override;
     static qint64 processStartMs();
     static QString singleShellImage();
     static Result tryForward(int& argc, char** argv, const QString& path);
+    static void releaseEarlyClaim();
     Result start(const LaunchIntent& intent, bool clientOnly = false);
     void setAccepting(bool accepting) { accepting_ = accepting; }
 

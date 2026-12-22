@@ -264,6 +264,9 @@ ditto "$built_app" "$staged_app"
 # clean relocatable bundle qt.conf without local build paths.
 rm -f "$staged_app/Contents/Resources/qt.conf"
 strip -x "$staged_app/Contents/MacOS/Lumen"
+for codec_plugin in "$staged_app"/Contents/PlugIns/codecs/*.dylib; do
+    [[ -f "$codec_plugin" ]] && strip -x "$codec_plugin"
+done
 if [[ -z "$sparkle_framework" && -d "$staged_app/Contents/Frameworks/Sparkle.framework" ]]; then
     # An incremental development build may still contain a previously embedded framework.
     rm -rf "$staged_app/Contents/Frameworks/Sparkle.framework"
@@ -524,6 +527,17 @@ while IFS= read -r existing_rpath; do
             ;;
     esac
 done < <(otool -l "$app_binary" | awk '/LC_RPATH/ { getline; getline; print $2 }')
+
+for codec_plugin in "$staged_app"/Contents/PlugIns/codecs/*.dylib; do
+    [[ -f "$codec_plugin" ]] || continue
+    while IFS= read -r plugin_rpath; do
+        case "$plugin_rpath" in
+            /opt/homebrew/*|/usr/local/*)
+                install_name_tool -delete_rpath "$plugin_rpath" "$codec_plugin"
+                ;;
+        esac
+    done < <(otool -l "$codec_plugin" | awk '/LC_RPATH/ { getline; getline; print $2 }')
+done
 
 # Read the rpaths once: piping into `grep -q` would close the pipe early and
 # trip pipefail, which previously made this check look negative and then

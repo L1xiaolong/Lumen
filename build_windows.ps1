@@ -283,6 +283,36 @@ function Publish-WindowsPackage {
     Get-ChildItem -LiteralPath (Split-Path -Parent $Executable) -Filter "*.dll" -File |
         Where-Object { $_.Name -notmatch '^(lib)?(heif|de265|dav1d)([.-].+)?\.dll$' } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $stageDir }
+    $codecsSource = Join-Path (Split-Path -Parent $Executable) "codecs"
+    if (Test-Path -LiteralPath $codecsSource) {
+        $codecsTarget = Join-Path $stageDir "codecs"
+        New-Item -ItemType Directory -Force -Path $codecsTarget | Out-Null
+        Get-ChildItem -LiteralPath $codecsSource -Filter "lumen_*.dll" -File |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $codecsTarget -Force }
+    }
+    # vcpkg's app-local deployment places runtime DLLs for the lazy codec plugins next to their
+    # build output under src/io/codecs (multi-config or single-config). Stage those transitive
+    # codec dependencies beside Lumen.exe so LoadLibrary resolves them on first plugin load.
+    $exeDir = Split-Path -Parent $Executable
+    $ioCodecsCandidates = @(
+        (Join-Path (Split-Path -Parent $exeDir) "io\codecs"),
+        (Join-Path (Split-Path -Parent (Split-Path -Parent $exeDir)) "io\codecs\$(Split-Path -Leaf $exeDir)")
+    )
+    foreach ($ioCodecsDir in $ioCodecsCandidates) {
+        if (-not (Test-Path -LiteralPath $ioCodecsDir)) { continue }
+        Get-ChildItem -LiteralPath $ioCodecsDir -Filter "*.dll" -File |
+            Where-Object {
+                $_.Name -notmatch '^lumen_' -and
+                $_.Name -notmatch '^(lib)?(heif|de265|dav1d)([.-].+)?\.dll$' -and
+                $_.Name -notmatch '^Qt6'
+            } |
+            ForEach-Object {
+                $dest = Join-Path $stageDir $_.Name
+                if (-not (Test-Path -LiteralPath $dest)) {
+                    Copy-Item -LiteralPath $_.FullName -Destination $dest
+                }
+            }
+    }
     $crashHelper = Join-Path (Split-Path -Parent $Executable) "mvpview_crash_handler.exe"
     if (-not (Test-Path -LiteralPath $crashHelper)) { throw "Crash helper is missing: $crashHelper" }
     Copy-Item -LiteralPath $crashHelper -Destination (Split-Path -Parent $targetExe)

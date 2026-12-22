@@ -11,6 +11,7 @@ Rectangle {
     color: Theme.shellSurface
     property var controller: null
     property var workspaceController: controller
+    property var services: null
     property var propertiesController: null
     property var rawController: null
     property var settingsController: null
@@ -22,9 +23,10 @@ Rectangle {
                                   settingsController.smoothDisplay === undefined)
                                  ? true : settingsController.smoothDisplay
     property string inspectorMode: ""
-    // Stays false until the first inspector request; the panels are created by their loaders
-    // at that point and then kept alive, exactly like they were permanent children before.
-    property bool inspectorUsed: false
+    // Each inspector panel is created on its own first use and kept alive afterwards,
+    // so opening Properties does not instantiate RawParametersPanel or its controller.
+    property bool propertiesUsed: false
+    property bool rawParametersUsed: false
     readonly property bool propertiesVisible: inspectorMode === "properties"
     readonly property bool rawParametersVisible: inspectorMode === "raw"
     readonly property bool inspectorVisible: inspectorMode.length > 0
@@ -43,14 +45,14 @@ Rectangle {
         if (panel) panel.finishEditing()
     }
     function showProperties() {
-        inspectorUsed = true
+        propertiesUsed = true
         finishRawParameterEditing()
         inspectorMode = "properties"
         const panel = propertiesPanelLoader.item
         if (panel) panel.synchronize()
     }
     function showRawParameters() {
-        inspectorUsed = true
+        rawParametersUsed = true
         inspectorMode = "raw"
         const panel = rawParametersPanelLoader.item
         if (panel) panel.synchronize()
@@ -65,6 +67,74 @@ Rectangle {
     property bool navigatorVisible: true
     property real navigatorWidth: Theme.sidebarWidth
     property int displayMode: controller ? controller.displayMode : 0
+    readonly property bool galleryActive:
+        root.displayMode === 2 && root.workspaceController.paneCount === 1 &&
+        !!root.controller && root.controller.currentDirectory.length > 0
+    readonly property var galleryView: galleryLoader.item
+    readonly property var galleryItemContextMenu: itemContextMenuLoader.item
+    readonly property var workspaceMenu: workspaceContextMenuLoader.item
+    readonly property bool galleryPreviewAvailable:
+        Boolean(root.galleryActive && root.galleryView &&
+                root.galleryView.currentPreviewPath.length > 0)
+    property string galleryContextPath: ""
+    property bool galleryContextIsDirectory: false
+    function ensureLoaded(loader) {
+        if (!loader.active) loader.active = true
+        return loader.item
+    }
+    function openSortMenu() {
+        const menu = ensureLoaded(sortMenuLoader)
+        if (menu) menu.popup()
+    }
+    function openImageResize(paneController) {
+        const dlg = ensureLoaded(imageResizeDialogLoader)
+        if (dlg) dlg.openForSelection(paneController)
+    }
+    function openImageExport(paneController) {
+        const dlg = ensureLoaded(imageExportDialogLoader)
+        if (dlg) dlg.openForSelection(paneController)
+    }
+    function openWorkspaceContextMenu(x, y) {
+        const menu = ensureLoaded(workspaceContextMenuLoader)
+        if (menu) menu.popup(x, y)
+    }
+    function openGalleryItemMenu(x, y) {
+        if (!root.controller || root.controller.selectionCount === 0) return
+        const menu = ensureLoaded(itemContextMenuLoader)
+        if (menu) menu.popup(x, y)
+    }
+    function closeGalleryItemMenu() {
+        if (itemContextMenuLoader.item) itemContextMenuLoader.item.close()
+    }
+    function openNewFolder(path) {
+        if (!path) return
+        const dlg = ensureLoaded(newFolderDialogLoader)
+        if (dlg) dlg.openIn(path)
+    }
+    function openRename(folderPath, selectFileBaseName, currentName) {
+        const dlg = ensureLoaded(renameDialogLoader)
+        if (!dlg) return
+        dlg.folderPath = folderPath
+        dlg.selectFileBaseName = selectFileBaseName
+        dlg.openWith(currentName)
+    }
+    function openBatchRename() {
+        const dlg = ensureLoaded(batchRenameLoader)
+        if (dlg) dlg.begin(root.controller)
+    }
+    function openOrganize(move, group) {
+        const dlg = ensureLoaded(organizeDialogLoader)
+        if (dlg) dlg.begin(root.controller, root.controller.selectedPaths, move, group)
+    }
+    function openTrashFolder(path) {
+        const dlg = ensureLoaded(trashDialogLoader)
+        if (!dlg) return
+        dlg.folderPath = path
+        dlg.message = qsTr("Move “%1” and all its contents to the system Trash?").arg(path)
+        dlg.previewPaths = []
+        dlg.previewDetail = ""
+        dlg.showConfirmation()
+    }
     property string iconPrefix: Theme.iconPrefix
     property real titleBarHeight: Theme.toolbarHeight
     property real captionButtonsWidth: 0
@@ -97,15 +167,18 @@ Rectangle {
     property bool externalModalVisible: false
     readonly property bool hasBlockingModal:
         Boolean(rawParametersPanelLoader.item && rawParametersPanelLoader.item.blockingPopupVisible) ||
-        imageResizeDialog.visible ||
-        imageExportDialog.blockingPopupVisible ||
-        organizeDialog.visible || newFolderDialog.visible ||
-        batchRename.visible || inlineRename.visible || renameDialog.visible ||
-        trashDialog.visible ||
+        Boolean(imageResizeDialogLoader.item && imageResizeDialogLoader.item.visible) ||
+        Boolean(imageExportDialogLoader.item && imageExportDialogLoader.item.blockingPopupVisible) ||
+        Boolean(organizeDialogLoader.item && organizeDialogLoader.item.visible) ||
+        Boolean(newFolderDialogLoader.item && newFolderDialogLoader.item.visible) ||
+        Boolean(batchRenameLoader.item && batchRenameLoader.item.visible) ||
+        inlineRename.visible ||
+        Boolean(renameDialogLoader.item && renameDialogLoader.item.visible) ||
+        Boolean(trashDialogLoader.item && trashDialogLoader.item.visible) ||
         transferStatus.conflictPending ||
-        directoryErrorDialog.visible ||
-        directoryAccessDialog.visible ||
-        missingRecentDirectoryDialog.visible ||
+        Boolean(directoryErrorDialogLoader.item && directoryErrorDialogLoader.item.visible) ||
+        Boolean(directoryAccessDialogLoader.item && directoryAccessDialogLoader.item.visible) ||
+        Boolean(missingRecentDirectoryDialogLoader.item && missingRecentDirectoryDialogLoader.item.visible) ||
         folderPicker.visible
     readonly property bool contentInteractionEnabled: root.visible && !externalModalVisible && !hasBlockingModal
     readonly property bool fileShortcutsEnabled: (workspaceController.hasActivePane === undefined ||
@@ -258,7 +331,7 @@ Rectangle {
     }
     Connections {
         target: toolbar.sortControl
-        function onClicked() { sortMenu.popup(); }
+        function onClicked() { root.openSortMenu(); }
     }
     Connections {
         target: toolbar.openFolderControl
@@ -282,40 +355,51 @@ Rectangle {
     }
     Connections {
         target: root.controller
-        function onGalleryPixelProbeChanged() { galleryWorkspace.refreshPixelProbe() }
+        function onGalleryPixelProbeChanged() {
+            if (root.galleryView) root.galleryView.refreshPixelProbe()
+        }
         function onGalleryImageChanged() {
-            if (root.controller.galleryImageReady && galleryProbeArea.containsMouse) {
-                Qt.callLater(function() {
-                    galleryWorkspace.refreshPixelProbe()
-                })
-            } else if (galleryWorkspace.pixelProbeText === qsTr("Loading pixel data…")) {
-                galleryWorkspace.pixelProbeText = ""
-            }
+            if (root.galleryView) root.galleryView.handleGalleryImageChanged()
         }
         function onCurrentDirectoryChanged() {
             // Delegates from the next thumbnail-model reset will select that folder's first image.
             // Clear the retained URL now so the previous folder cannot keep owning the preview.
-            galleryWorkspace.resetPreview()
+            if (root.galleryView) root.galleryView.resetPreview()
         }
         function onSelectionChanged() {
-            if (galleryWorkspace.visible)
-                Qt.callLater(galleryStrip.syncSelectionToCurrent)
+            if (root.galleryView) root.galleryView.scheduleSyncSelection()
         }
     }
-    SortMenu {
-        id: sortMenu
-        controller: root.controller
-        workspaceController: root.workspaceController
+    Loader {
+        id: sortMenuLoader
+        active: false
+        sourceComponent: Component {
+            SortMenu {
+                parent: root
+                controller: root.controller
+                workspaceController: root.workspaceController
+            }
+        }
     }
 
-    ImageResizeDialog {
-        id: imageResizeDialog
-        parent: Overlay.overlay
+    Loader {
+        id: imageResizeDialogLoader
+        active: false
+        sourceComponent: Component {
+            ImageResizeDialog {
+                parent: Overlay.overlay
+            }
+        }
     }
 
-    ImageExportDialog {
-        id: imageExportDialog
-        modalParent: Overlay.overlay
+    Loader {
+        id: imageExportDialogLoader
+        active: false
+        sourceComponent: Component {
+            ImageExportDialog {
+                modalParent: Overlay.overlay
+            }
+        }
     }
 
     component WorkspaceBrowserPane: BrowserPane {
@@ -331,12 +415,12 @@ Rectangle {
         navigatorShortcutText: root.configuredShortcutLabel("toggleNavigator", root.macOS ? "⌥⌘S" : "Ctrl+B")
         compareShortcutText: root.configuredShortcutLabel("compare", "C")
         onSmoothDisplayToggled: function(enabled) { root.setSmoothDisplay(enabled) }
-        onImageResizeRequested: imageResizeDialog.openForSelection(pane.controller)
-        onImageExportRequested: imageExportDialog.openForSelection(pane.controller)
+        onImageResizeRequested: root.openImageResize(pane.controller)
+        onImageExportRequested: root.openImageExport(pane.controller)
         onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
         onOpenFolderRequested: root.controller.chooseDirectory()
         onAddPaneRequested: root.workspaceController.addFileManagerPane()
-        onSortMenuRequested: sortMenu.popup()
+        onSortMenuRequested: root.openSortMenu()
         onInspectorToggleRequested: root.toggleInspectorPanel()
         onAboutRequested: root.aboutRequested()
         onSettingsRequested: function(section) { root.settingsRequested(section) }
@@ -347,19 +431,9 @@ Rectangle {
     FolderNavigator {
         id: navigator
         enabled: !transferStatus.conflictPending
-        onNewFolderRequested: path => newFolderDialog.openIn(path)
-        onRenameFolderRequested: (path, name) => {
-            renameDialog.folderPath = path
-            renameDialog.selectFileBaseName = false
-            renameDialog.openWith(name)
-        }
-        onTrashFolderRequested: path => {
-            trashDialog.folderPath = path
-            trashDialog.message = qsTr("Move “%1” and all its contents to the system Trash?").arg(path)
-            trashDialog.previewPaths = []
-            trashDialog.previewDetail = ""
-            trashDialog.showConfirmation()
-        }
+        onNewFolderRequested: path => root.openNewFolder(path)
+        onRenameFolderRequested: (path, name) => root.openRename(path, false, name)
+        onTrashFolderRequested: path => root.openTrashFolder(path)
         objectName: "folderNavigator"
         controller: root.controller
         workspaceController: root.workspaceController
@@ -465,7 +539,7 @@ Rectangle {
             id: paneWorkspace
             objectName: "paneWorkspace"
             enabled: root.contentInteractionEnabled
-            visible: !galleryWorkspace.visible
+            visible: !root.galleryActive
             anchors.fill: parent
 
             Loader {
@@ -481,13 +555,45 @@ Rectangle {
             }
         }
 
+        // Gallery view: instantiated on demand only when displayMode === 2 in single-pane mode.
+        Loader {
+            id: galleryLoader
+            anchors.fill: parent
+            active: root.galleryActive
+            visible: active
+            sourceComponent: Component {
+                Item {
+                    id: galleryContainer
+                    readonly property real headerHeight: galleryPaneHeader.height
+                    readonly property string currentPreviewPath: galleryWorkspace.currentPreviewPath
+                    readonly property bool stripActiveFocus: galleryStrip.visible && galleryStrip.activeFocus
+                    function refreshPixelProbe() { galleryWorkspace.refreshPixelProbe() }
+                    function handleGalleryImageChanged() {
+                        if (root.controller.galleryImageReady && galleryProbeArea.containsMouse) {
+                            Qt.callLater(function() {
+                                galleryWorkspace.refreshPixelProbe()
+                            })
+                        } else if (galleryWorkspace.pixelProbeText === qsTr("Loading pixel data…")) {
+                            galleryWorkspace.pixelProbeText = ""
+                        }
+                    }
+                    function resetPreview() { galleryWorkspace.resetPreview() }
+                    function scheduleSyncSelection() { Qt.callLater(galleryStrip.syncSelectionToCurrent) }
+                    function fitImage() { galleryWorkspace.fitImage() }
+                    function showActualPixels() { galleryWorkspace.showActualPixels() }
+                    function zoomBy(factor) { galleryWorkspace.zoomBy(factor) }
+                    Component.onCompleted: Qt.callLater(galleryStrip.syncSelectionToCurrent)
+                    Component.onDestruction: {
+                        if (root.controller) root.controller.setGalleryPath("")
+                        root.closeGalleryItemMenu()
+                    }
+
         // Gallery view: full-width dark optical canvas with bottom horizontal filmstrip.
         PaneHeader {
             id: galleryPaneHeader
-            onNewFolderRequested: newFolderDialog.openIn(root.controller.currentDirectory)
+            onNewFolderRequested: root.openNewFolder(root.controller.currentDirectory)
             searchReturnTarget: galleryStrip
             enabled: root.contentInteractionEnabled
-            visible: galleryWorkspace.visible
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -508,7 +614,7 @@ Rectangle {
             onToggleSidebarRequested: root.navigatorVisible = !root.navigatorVisible
             onOpenFolderRequested: root.controller.chooseDirectory()
             onAddPaneRequested: root.workspaceController.addFileManagerPane()
-            onSortMenuRequested: sortMenu.popup()
+            onSortMenuRequested: root.openSortMenu()
             onInspectorToggleRequested: root.toggleInspectorPanel()
             onAboutRequested: root.aboutRequested()
             onSettingsRequested: function(section) { root.settingsRequested(section) }
@@ -523,8 +629,6 @@ Rectangle {
             property string currentPreviewPath: ""
             property string currentPreviewName: ""
             property string currentPreviewTechnicalLabel: ""
-            property string contextPath: ""
-            property bool contextIsDirectory: false
             property string pixelProbeText: ""
             property bool actualPixels: false
             property real manualZoom: 1.0
@@ -616,31 +720,20 @@ Rectangle {
                 if (visible) root.controller.setGalleryPath(path);
             }
             function resetPreview() {
-                itemContextMenu.close()
+                root.closeGalleryItemMenu()
                 currentPreviewPath = "";
                 currentPreviewUrl = "";
                 currentPreviewName = "";
                 currentPreviewTechnicalLabel = "";
-                contextPath = "";
-                contextIsDirectory = false;
+                root.galleryContextPath = "";
+                root.galleryContextIsDirectory = false;
                 pixelProbeText = "";
                 actualPixels = false;
                 manualZoom = 1.0;
                 root.controller.setGalleryPath("");
             }
             function showImageMenu(x, y) {
-                if (root.controller.selectionCount === 0)
-                    return;
-                itemContextMenu.popup(x, y)
-            }
-            visible: root.displayMode === 2 && root.workspaceController.paneCount === 1 &&
-                     !!root.controller && root.controller.currentDirectory.length > 0
-            onVisibleChanged: {
-                root.controller.setGalleryPath(visible ? currentPreviewPath : "")
-                if (visible)
-                    Qt.callLater(galleryStrip.syncSelectionToCurrent)
-                else
-                    itemContextMenu.close()
+                root.openGalleryItemMenu(x, y)
             }
             anchors.left: parent.left
             anchors.right: parent.right
@@ -912,13 +1005,13 @@ Rectangle {
                             if (mouse.button === Qt.RightButton && galleryWorkspace.currentPreviewPath.length > 0) {
                                 if (root.controller.selectedPaths.indexOf(galleryWorkspace.currentPreviewPath) < 0)
                                     root.controller.selectPath(galleryWorkspace.currentPreviewPath);
-                                galleryWorkspace.contextPath = galleryWorkspace.currentPreviewPath;
-                                galleryWorkspace.contextIsDirectory = false;
+                                root.galleryContextPath = galleryWorkspace.currentPreviewPath;
+                                root.galleryContextIsDirectory = false;
                                 const point = mapToItem(root, mouse.x, mouse.y);
                                 galleryWorkspace.showImageMenu(point.x, point.y);
                             } else if (mouse.button === Qt.RightButton) {
                                 const blankPoint = mapToItem(root, mouse.x, mouse.y);
-                                workspaceContextMenu.popup(blankPoint.x, blankPoint.y);
+                                root.openWorkspaceContextMenu(blankPoint.x, blankPoint.y);
                             } else if (galleryWorkspace.currentPreviewPath.length > 0) {
                                 galleryStrip.keyboardNavigating = false;
                                 galleryStrip.forceActiveFocus(Qt.MouseFocusReason);
@@ -1464,8 +1557,8 @@ Rectangle {
                                     if (mouse.button === Qt.RightButton) {
                                         if (!galleryDelegate.isSelected)
                                             root.controller.selectPath(galleryDelegate.path);
-                                        galleryWorkspace.contextPath = galleryDelegate.path;
-                                        galleryWorkspace.contextIsDirectory = galleryDelegate.isDirectory;
+                                        root.galleryContextPath = galleryDelegate.path;
+                                        root.galleryContextIsDirectory = galleryDelegate.isDirectory;
                                         const point = mapToItem(root, mouse.x, mouse.y);
                                         galleryWorkspace.showImageMenu(point.x, point.y);
                                         return;
@@ -1479,8 +1572,8 @@ Rectangle {
                             DragHandler {
                                 id: galleryDragHandler
                                 enabled: root.contentInteractionEnabled &&
-                                         !itemContextMenu.visible &&
-                                         !workspaceContextMenu.visible
+                                         !(root.galleryItemContextMenu && root.galleryItemContextMenu.visible) &&
+                                         !(root.workspaceMenu && root.workspaceMenu.visible)
                                 acceptedButtons: Qt.LeftButton
                                 target: null
                                 onActiveChanged: {
@@ -1519,7 +1612,7 @@ Rectangle {
                             if (!galleryStrip.isBlankAt(mouse.x, mouse.y)) return;
                             if (mouse.button === Qt.RightButton) {
                                 const point = mapToItem(root, mouse.x, mouse.y);
-                                workspaceContextMenu.popup(point.x, point.y);
+                                root.openWorkspaceContextMenu(point.x, point.y);
                                 return;
                             }
                             root.workspaceController.clearSelection();
@@ -1529,17 +1622,25 @@ Rectangle {
                 }
             }
         }
+                }
+            }
+        }
 
-        // Floating Compare Staging Dock
-        CompareStagingDock {
-            id: compareStagingDock
+        // Floating Compare Staging Dock: created only while there is a selection outside Gallery mode.
+        Loader {
+            id: compareStagingDockLoader
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 14
-            visible: !galleryWorkspace.visible && root.workspaceController.workspaceSelectionCount > 0
-            workspaceController: root.workspaceController
-            compareShortcutText: root.configuredShortcutLabel("compare", "C")
-            iconPrefix: root.iconPrefix
+            active: !root.galleryActive && root.workspaceController.workspaceSelectionCount > 0
+            visible: active
+            sourceComponent: Component {
+                CompareStagingDock {
+                    workspaceController: root.workspaceController
+                    compareShortcutText: root.configuredShortcutLabel("compare", "C")
+                    iconPrefix: root.iconPrefix
+                }
+            }
         }
     }
 
@@ -1552,7 +1653,7 @@ Rectangle {
             paneIndex: 0
             iconPrefix: root.iconPrefix
             contentInteractionEnabled: root.contentInteractionEnabled
-            onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+            onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
         }
     }
 
@@ -1598,7 +1699,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: rightPane
@@ -1611,7 +1712,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (twoSplit.width - 5) / 2
-                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
             }
         }
     }
@@ -1659,7 +1760,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneB
@@ -1672,7 +1773,7 @@ Rectangle {
                 SplitView.fillWidth: false
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
             }
             WorkspaceBrowserPane {
                 id: paneC
@@ -1685,7 +1786,7 @@ Rectangle {
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 190
                 SplitView.preferredWidth: (threeSplit.width - 10) / 3
-                onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
             }
         }
     }
@@ -1779,7 +1880,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                    onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: topRight
@@ -1792,7 +1893,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (topRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                    onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
                 }
             }
             SplitView {
@@ -1843,7 +1944,7 @@ Rectangle {
                     SplitView.fillWidth: false
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                    onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
                 }
                 WorkspaceBrowserPane {
                     id: bottomRight
@@ -1856,7 +1957,7 @@ Rectangle {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 190
                     SplitView.preferredWidth: (bottomRow.width - 5) / 2
-                    onNewFolderRequested: newFolderDialog.openIn(controller.currentDirectory)
+                    onNewFolderRequested: root.openNewFolder(controller.currentDirectory)
                 }
             }
         }
@@ -1866,10 +1967,10 @@ Rectangle {
     // including the large gallery preview. Internal thumbnail drags are intentionally ignored.
     DropArea {
         id: workspaceDropArea
-        enabled: root.contentInteractionEnabled && root.displayMode === 2 && root.workspaceController.paneCount === 1
+        enabled: root.contentInteractionEnabled && root.galleryActive
         property bool externalDragActive: false
         anchors.fill: workspaceCard
-        anchors.topMargin: galleryPaneHeader.height
+        anchors.topMargin: root.galleryView ? root.galleryView.headerHeight : 0
         z: 80
         onEntered: function (drag) {
             externalDragActive = drag.source === null && drag.hasUrls && !root.controller.isInternalFileDrag(drag.urls);
@@ -2014,89 +2115,115 @@ Rectangle {
         }
     }
 
-    AppMenu {
-        id: workspaceContextMenu
-        objectName: "workspaceContextMenu"
-        AppMenuItem {
-            text: PlatformInfo.isMacOS ? qsTr("Open in Finder")
-                : (PlatformInfo.isWindows ? qsTr("Open in File Explorer") : qsTr("Open in File Manager"))
-            onTriggered: root.controller.openCurrentDirectoryInFileManager()
-        }
-        AppMenuSeparator {}
-        AppMenuItem {
-            text: qsTr("Refresh")
-            shortcutText: PlatformInfo.shortcut("⌘R", "Ctrl+R")
-            onTriggered: root.controller.refresh()
-        }
-        AppMenuItem {
-            text: qsTr("Select all")
-            shortcutText: PlatformInfo.shortcut("⌘A", "Ctrl+A")
-            onTriggered: root.controller.selectAll()
-        }
-        AppMenuItem {
-            text: qsTr("Paste")
-            shortcutText: PlatformInfo.shortcut("⌘V", "Ctrl+V")
-            enabled: root.controller.canPaste
-            onTriggered: root.controller.pasteItems()
-        }
-        AppMenuItem {
-            visible: PlatformInfo.supportsMoveHere
-            text: qsTranslate("FolderNavigator", "Move here")
-            enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
-            shortcutText: "⌥⌘V"
-            onTriggered: root.controller.pasteItems(true)
-        }
-        AppMenuItem {
-            visible: !!root.controller && root.controller.canUndoOperation
-            text: qsTr("Undo")
-            shortcutText: PlatformInfo.shortcut("⌘Z", "Ctrl+Z")
-            onTriggered: root.controller.undoOperation()
-        }
-        AppMenuItem {
-            visible: !!root.controller && root.controller.canRedoOperation
-            text: qsTranslate("BrowsePage", "Redo")
-            shortcutText: PlatformInfo.shortcut("⇧⌘Z", "Ctrl+Y")
-            onTriggered: root.controller.redoOperation()
-        }
-        AppMenuSeparator {}
-        AppMenuItem {
-            text: qsTr("New folder…")
-            enabled: root.controller.currentDirectory.length > 0
-            shortcutText: PlatformInfo.shortcut("⇧⌘N", "Ctrl+Shift+N")
-            onTriggered: newFolderDialog.openIn(root.controller.currentDirectory)
-        }
-        AppMenuSeparator {}
-        SortMenu {
-            controller: root.controller
-            workspaceController: root.workspaceController
-        }
-        AppMenuSeparator {}
-        AppMenuItem {
-            objectName: "workspaceSmoothDisplayAction"
-            text: root.smoothDisplay ? qsTr("Disable smooth display") : qsTr("Enable smooth display")
-            onTriggered: root.setSmoothDisplay(!root.smoothDisplay)
+    Loader {
+        id: workspaceContextMenuLoader
+        active: false
+        sourceComponent: Component {
+            AppMenu {
+                id: workspaceContextMenu
+                objectName: "workspaceContextMenu"
+                parent: root
+                AppMenuItem {
+                    text: PlatformInfo.isMacOS ? qsTr("Open in Finder")
+                        : (PlatformInfo.isWindows ? qsTr("Open in File Explorer") : qsTr("Open in File Manager"))
+                    onTriggered: root.controller.openCurrentDirectoryInFileManager()
+                }
+                AppMenuSeparator {}
+                AppMenuItem {
+                    text: qsTr("Refresh")
+                    shortcutText: PlatformInfo.shortcut("⌘R", "Ctrl+R")
+                    onTriggered: root.controller.refresh()
+                }
+                AppMenuItem {
+                    text: qsTr("Select all")
+                    shortcutText: PlatformInfo.shortcut("⌘A", "Ctrl+A")
+                    onTriggered: root.controller.selectAll()
+                }
+                AppMenuItem {
+                    text: qsTr("Paste")
+                    shortcutText: PlatformInfo.shortcut("⌘V", "Ctrl+V")
+                    enabled: root.controller.canPaste
+                    onTriggered: root.controller.pasteItems()
+                }
+                AppMenuItem {
+                    visible: PlatformInfo.supportsMoveHere
+                    text: qsTranslate("FolderNavigator", "Move here")
+                    enabled: root.controller.canPaste && root.controller.currentDirectory.length > 0
+                    shortcutText: "⌥⌘V"
+                    onTriggered: root.controller.pasteItems(true)
+                }
+                AppMenuItem {
+                    visible: !!root.controller && root.controller.canUndoOperation
+                    text: qsTr("Undo")
+                    shortcutText: PlatformInfo.shortcut("⌘Z", "Ctrl+Z")
+                    onTriggered: root.controller.undoOperation()
+                }
+                AppMenuItem {
+                    visible: !!root.controller && root.controller.canRedoOperation
+                    text: qsTranslate("BrowsePage", "Redo")
+                    shortcutText: PlatformInfo.shortcut("⇧⌘Z", "Ctrl+Y")
+                    onTriggered: root.controller.redoOperation()
+                }
+                AppMenuSeparator {}
+                AppMenuItem {
+                    text: qsTr("New folder…")
+                    enabled: root.controller.currentDirectory.length > 0
+                    shortcutText: PlatformInfo.shortcut("⇧⌘N", "Ctrl+Shift+N")
+                    onTriggered: root.openNewFolder(root.controller.currentDirectory)
+                }
+                AppMenuSeparator {}
+                SortMenu {
+                    controller: root.controller
+                    workspaceController: root.workspaceController
+                }
+                AppMenuSeparator {}
+                AppMenuItem {
+                    objectName: "workspaceSmoothDisplayAction"
+                    text: root.smoothDisplay ? qsTr("Disable smooth display") : qsTr("Enable smooth display")
+                    onTriggered: root.setSmoothDisplay(!root.smoothDisplay)
+                }
+            }
         }
     }
 
     // Shared item context menu for the gallery view. Its flavor follows the item
     // under the pointer: regular image, RAW/YUV file, or folder.
-    ItemContextMenu {
-        id: itemContextMenu
-        objectName: galleryWorkspace.contextIsDirectory ? "galleryFolderContextMenu"
-                 : itemContextMenu.isRawFile ? "galleryRawFileContextMenu"
-                 : "galleryFileContextMenu"
-        controller: root.controller
-        workspaceController: root.workspaceController
-        itemPath: galleryWorkspace.contextPath
-        isFolder: galleryWorkspace.contextIsDirectory
-        onOpenRequested: root.controller.activatePath(galleryWorkspace.contextPath)
-        onResizeRequested: imageResizeDialog.openForSelection(root.controller)
-        onExportRequested: imageExportDialog.openForSelection(root.controller)
+    Loader {
+        id: itemContextMenuLoader
+        active: false
+        sourceComponent: Component {
+            ItemContextMenu {
+                id: itemContextMenu
+                parent: root
+                objectName: root.galleryContextIsDirectory ? "galleryFolderContextMenu"
+                         : itemContextMenu.isRawFile ? "galleryRawFileContextMenu"
+                         : "galleryFileContextMenu"
+                controller: root.controller
+                workspaceController: root.workspaceController
+                itemPath: root.galleryContextPath
+                isFolder: root.galleryContextIsDirectory
+                onOpenRequested: root.controller.activatePath(root.galleryContextPath)
+                onResizeRequested: root.openImageResize(root.controller)
+                onExportRequested: root.openImageExport(root.controller)
+            }
+        }
     }
 
     InlineRename { id: inlineRename }
-    BatchRenameDialog { id: batchRename }
-    OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
+    Loader {
+        id: batchRenameLoader
+        active: false
+        sourceComponent: Component {
+            BatchRenameDialog { parent: root }
+        }
+    }
+    Loader {
+        id: organizeDialogLoader
+        active: false
+        sourceComponent: Component {
+            OrganizeDialog { parent: root; workspace: root.workspaceController }
+        }
+    }
     TransferStatus { id: transferStatus; workspace: root.workspaceController }
 
     NativeFileDialog {
@@ -2108,89 +2235,121 @@ Rectangle {
         onAccepted: if (targetController) targetController.openDirectoryUrl(selectedFolder)
     }
 
-    AppTextInputDialog {
-        id: newFolderDialog
-        objectName: "newFolderDialog"
-        parent: root
-        dialogTitle: qsTr("New folder")
-        property string directory: ""
-        description: qsTr("Create a folder in %1").arg(directory)
-        function openIn(path) {
-            if (!path) return
-            directory = path
-            openWith(root.controller.suggestedFolderName(path, qsTr("New folder")))
-        }
-        acceptText: qsTr("Create")
-        onSubmitted: function(text) {
-            const error = root.controller.createFolderIn(directory, text)
-            if (!error) navigator.setExpanded(directory, true)
-            complete(error)
-        }
-    }
-
-    AppTextInputDialog {
-        id: renameDialog
-        property string folderPath: ""
-        objectName: "renameDialog"
-        parent: root
-        dialogTitle: qsTr("Rename item")
-        description: folderPath || qsTr("Enter a new name for the selected item")
-        acceptText: qsTr("Rename")
-        onSubmitted: function(text) {
-            complete(folderPath ? root.controller.renameFolder(folderPath, text) : root.controller.renameSelectedTo(text))
+    Loader {
+        id: newFolderDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppTextInputDialog {
+                id: newFolderDialog
+                objectName: "newFolderDialog"
+                parent: root
+                dialogTitle: qsTr("New folder")
+                property string directory: ""
+                description: qsTr("Create a folder in %1").arg(directory)
+                function openIn(path) {
+                    if (!path) return
+                    directory = path
+                    openWith(root.controller.suggestedFolderName(path, qsTr("New folder")))
+                }
+                acceptText: qsTr("Create")
+                onSubmitted: function(text) {
+                    const error = root.controller.createFolderIn(directory, text)
+                    if (!error) navigator.setExpanded(directory, true)
+                    complete(error)
+                }
+            }
         }
     }
 
-    AppConfirmDialog {
-        id: directoryErrorDialog
-        objectName: "directoryErrorDialog"
-        parent: root
-    }
-
-    AppConfirmDialog {
-        id: directoryAccessDialog
-        objectName: "directoryAccessDialog"
-        parent: root
-        property string path: ""
-        dialogTitle: qsTr("Folder access denied")
-        message: qsTr("macOS denied access to %1. Choose this folder again to grant access. You can also enable access for Lumen in System Settings → Privacy & Security → Files & Folders.").arg(path)
-        confirmText: qsTr("Choose Folder…")
-        onConfirmed: {
-            close()
-            root.controller.chooseDirectory(path)
+    Loader {
+        id: renameDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppTextInputDialog {
+                id: renameDialog
+                property string folderPath: ""
+                objectName: "renameDialog"
+                parent: root
+                dialogTitle: qsTr("Rename item")
+                description: folderPath || qsTr("Enter a new name for the selected item")
+                acceptText: qsTr("Rename")
+                onSubmitted: function(text) {
+                    complete(folderPath ? root.controller.renameFolder(folderPath, text) : root.controller.renameSelectedTo(text))
+                }
+            }
         }
     }
 
-    AppConfirmDialog {
-        id: missingRecentDirectoryDialog
-        objectName: "missingRecentDirectoryDialog"
-        parent: root
-        property string path: ""
-        dialogTitle: qsTr("Folder no longer exists")
-        message: path
-        confirmText: qsTr("OK")
-        showCancelButton: false
-        onConfirmed: {
-            root.controller.removeRecentDirectory(path)
-            close()
+    Loader {
+        id: directoryErrorDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppConfirmDialog {
+                objectName: "directoryErrorDialog"
+                parent: root
+            }
         }
     }
 
-    AppConfirmDialog {
-        id: trashDialog
-        property string folderPath: ""
-        objectName: "trashConfirmationDialog"
-        parent: root
-        dialogTitle: qsTr("Move to Trash?")
-        iconName: "trash"
-        allowSkip: !folderPath && !!root.settingsController
-        confirmText: qsTranslate("ItemContextMenu", "Move to Trash")
-        destructive: true
-        onConfirmed: {
-            const error = folderPath ? root.controller.trashFolder(folderPath) : root.controller.moveSelectedToTrashConfirmed()
-            if (!folderPath && !error && skipNextTime && root.settingsController)
-                root.settingsController.confirmTrash = false
-            complete(error)
+    Loader {
+        id: directoryAccessDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppConfirmDialog {
+                objectName: "directoryAccessDialog"
+                parent: root
+                property string path: ""
+                dialogTitle: qsTr("Folder access denied")
+                message: qsTr("macOS denied access to %1. Choose this folder again to grant access. You can also enable access for Lumen in System Settings → Privacy & Security → Files & Folders.").arg(path)
+                confirmText: qsTr("Choose Folder…")
+                onConfirmed: {
+                    close()
+                    root.controller.chooseDirectory(path)
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: missingRecentDirectoryDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppConfirmDialog {
+                objectName: "missingRecentDirectoryDialog"
+                parent: root
+                property string path: ""
+                dialogTitle: qsTr("Folder no longer exists")
+                message: path
+                confirmText: qsTr("OK")
+                showCancelButton: false
+                onConfirmed: {
+                    root.controller.removeRecentDirectory(path)
+                    close()
+                }
+            }
+        }
+    }
+
+    Loader {
+        id: trashDialogLoader
+        active: false
+        sourceComponent: Component {
+            AppConfirmDialog {
+                property string folderPath: ""
+                objectName: "trashConfirmationDialog"
+                parent: root
+                dialogTitle: qsTr("Move to Trash?")
+                iconName: "trash"
+                allowSkip: !folderPath && !!root.settingsController
+                confirmText: qsTranslate("ItemContextMenu", "Move to Trash")
+                destructive: true
+                onConfirmed: {
+                    const error = folderPath ? root.controller.trashFolder(folderPath) : root.controller.moveSelectedToTrashConfirmed()
+                    if (!folderPath && !error && skipNextTime && root.settingsController)
+                        root.settingsController.confirmTrash = false
+                    complete(error)
+                }
+            }
         }
     }
 
@@ -2312,14 +2471,14 @@ Rectangle {
             }
         }
 
-        // Both inspectors are created on first use and stay alive afterwards.
+        // Each inspector is created independently on first use and stays alive afterwards.
         Loader {
             id: propertiesPanelLoader
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: inspectorModeBar.bottom
             anchors.bottom: parent.bottom
-            active: root.inspectorUsed
+            active: root.propertiesUsed
             sourceComponent: Component {
                 ImagePropertiesPanel {
                     anchors.fill: parent
@@ -2328,7 +2487,7 @@ Rectangle {
                     inspectionActive: visible && root.visible
                     browseController: root.controller
                     hasActivePane: root.workspaceController.hasActivePane === undefined || root.workspaceController.hasActivePane
-                    controller: root.propertiesController
+                    controller: root.propertiesController || (root.services ? root.services.imagePropertiesController : null)
                     iconPrefix: root.iconPrefix
                     enabled: !root.externalModalVisible
                     onCloseRequested: root.closeInspector()
@@ -2341,7 +2500,7 @@ Rectangle {
             anchors.right: parent.right
             anchors.top: inspectorModeBar.bottom
             anchors.bottom: parent.bottom
-            active: root.inspectorUsed
+            active: root.rawParametersUsed
             sourceComponent: Component {
                 RawParametersPanel {
                     anchors.fill: parent
@@ -2350,7 +2509,7 @@ Rectangle {
                     inspectionActive: visible && root.visible
                     browseController: root.controller
                     hasActivePane: root.workspaceController.hasActivePane === undefined || root.workspaceController.hasActivePane
-                    controller: root.rawController
+                    controller: root.rawController || (root.services ? root.services.rawParametersController : null)
                     modalParent: root
                     iconPrefix: root.iconPrefix
                     enabled: !root.externalModalVisible
@@ -2407,42 +2566,46 @@ Rectangle {
         }
 
         function onOrganizeRequested(move, group) {
-            organizeDialog.begin(root.controller, root.controller.selectedPaths, move, group)
+            root.openOrganize(move, group)
         }
         function onClipboardMessage(message) {
             statusRail.undoMessage = message
             statusRail.undoFailed = false
             undoStatusTimer.restart()
         }
-        function onBatchRenameRequested() { batchRename.begin(root.controller) }
+        function onBatchRenameRequested() { root.openBatchRename() }
         function onRenameRequested(currentName, isFile) {
             const target = root.renameLabel(root, root.controller.selectedPaths[0])
             if (target) {
                 inlineRename.begin(root.controller, target, currentName, isFile)
                 return
             }
-            renameDialog.folderPath = ""
-            renameDialog.selectFileBaseName = isFile
-            renameDialog.openWith(currentName)
+            root.openRename("", isFile, currentName)
         }
 
         function onTrashConfirmationRequested(itemCount) {
-            trashDialog.folderPath = ""
             if (root.settingsController && !root.settingsController.confirmTrash) {
                 const error = root.controller.moveSelectedToTrashConfirmed()
                 if (error.length > 0) {
-                    trashDialog.showConfirmation()
-                    trashDialog.complete(error)
+                    const dlg = root.ensureLoaded(trashDialogLoader)
+                    if (dlg) {
+                        dlg.folderPath = ""
+                        dlg.showConfirmation()
+                        dlg.complete(error)
+                    }
                 }
                 return
             }
-            trashDialog.message = itemCount === 1
+            const dlg = root.ensureLoaded(trashDialogLoader)
+            if (!dlg) return
+            dlg.folderPath = ""
+            dlg.message = itemCount === 1
                     ? qsTr("The selected item will be moved to the system Trash.")
                     : qsTr("%1 selected items will be moved to the system Trash.").arg(itemCount)
-            trashDialog.previewPaths = root.controller.selectedImagePaths()
-            const size = trashDialog.previewPaths.length === 1 ? root.controller.selectedImageSize : null
-            trashDialog.previewDetail = size && size.width > 0 ? size.width + " × " + size.height + " px" : ""
-            trashDialog.showConfirmation()
+            dlg.previewPaths = root.controller.selectedImagePaths()
+            const size = dlg.previewPaths.length === 1 ? root.controller.selectedImageSize : null
+            dlg.previewDetail = size && size.width > 0 ? size.width + " × " + size.height + " px" : ""
+            dlg.showConfirmation()
         }
 
         function onPropertiesRequested(path) {
@@ -2469,50 +2632,51 @@ Rectangle {
         }
 
         function onDirectoryOpenFailed(path, message) {
-            directoryErrorDialog.showConfirmation()
-            directoryErrorDialog.complete(message)
+            const dlg = root.ensureLoaded(directoryErrorDialogLoader)
+            if (!dlg) return
+            dlg.showConfirmation()
+            dlg.complete(message)
         }
 
         function onDirectoryAccessDenied(path) {
-            directoryAccessDialog.path = path
-            directoryAccessDialog.showConfirmation()
+            const dlg = root.ensureLoaded(directoryAccessDialogLoader)
+            if (!dlg) return
+            dlg.path = path
+            dlg.showConfirmation()
         }
 
         function onRecentDirectoryMissing(path) {
-            missingRecentDirectoryDialog.path = path
-            missingRecentDirectoryDialog.showConfirmation()
+            const dlg = root.ensureLoaded(missingRecentDirectoryDialogLoader)
+            if (!dlg) return
+            dlg.path = path
+            dlg.showConfirmation()
         }
     }
 
     Shortcut {
         sequence: "F"
-        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
-                 galleryWorkspace.currentPreviewPath.length > 0
-        onActivated: galleryWorkspace.fitImage()
+        enabled: root.fileShortcutsEnabled && root.galleryPreviewAvailable
+        onActivated: if (root.galleryView) root.galleryView.fitImage()
     }
     Shortcut {
         sequence: "1"
-        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
-                 galleryWorkspace.currentPreviewPath.length > 0
-        onActivated: galleryWorkspace.showActualPixels()
+        enabled: root.fileShortcutsEnabled && root.galleryPreviewAvailable
+        onActivated: if (root.galleryView) root.galleryView.showActualPixels()
     }
     Shortcut {
         sequences: ["+", "="]
-        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
-                 galleryWorkspace.currentPreviewPath.length > 0
-        onActivated: galleryWorkspace.zoomBy(1.25)
+        enabled: root.fileShortcutsEnabled && root.galleryPreviewAvailable
+        onActivated: if (root.galleryView) root.galleryView.zoomBy(1.25)
     }
     Shortcut {
         sequence: "-"
-        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
-                 galleryWorkspace.currentPreviewPath.length > 0
-        onActivated: galleryWorkspace.zoomBy(1.0 / 1.25)
+        enabled: root.fileShortcutsEnabled && root.galleryPreviewAvailable
+        onActivated: if (root.galleryView) root.galleryView.zoomBy(1.0 / 1.25)
     }
     Shortcut {
         sequence: "0"
-        enabled: root.fileShortcutsEnabled && galleryWorkspace.visible &&
-                 galleryWorkspace.currentPreviewPath.length > 0
-        onActivated: galleryWorkspace.fitImage()
+        enabled: root.fileShortcutsEnabled && root.galleryPreviewAvailable
+        onActivated: if (root.galleryView) root.galleryView.fitImage()
     }
     Shortcut {
         sequence: root.openFolderShortcut
@@ -2605,7 +2769,7 @@ Rectangle {
     Shortcut {
         sequence: root.configuredShortcut("newFolder", "Ctrl+Shift+N")
         enabled: root.fileShortcutsEnabled && root.controller.currentDirectory.length > 0
-        onActivated: newFolderDialog.openIn(root.controller.currentDirectory)
+        onActivated: root.openNewFolder(root.controller.currentDirectory)
     }
     Shortcut {
         sequences: FileShortcuts.bindings.back
@@ -2635,7 +2799,7 @@ Rectangle {
     Shortcut {
         sequences: FileShortcuts.bindings.open
         enabled: root.fileShortcutsEnabled && (root.macOS ? root.controller.selectionCount > 0
-                 : root.controller.selectionCount === 1 && !(galleryStrip.visible && galleryStrip.activeFocus))
+                 : root.controller.selectionCount === 1 && !(root.galleryView && root.galleryView.stripActiveFocus))
         onActivated: root.controller.activatePath(root.controller.selectedPaths[0])
     }
     Shortcut {

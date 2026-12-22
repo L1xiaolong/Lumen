@@ -66,9 +66,10 @@ ApplicationWindow {
         (typeof diagnosticsController !== "undefined" &&
          diagnosticsController.previousExit.length > 0) ||
         appSettings.automaticUpdateAvailable
-    readonly property bool modalVisible: updateDialog.visible ||
-        (settingsCard && settingsCard.visible) ||
-        (aboutDialog && aboutDialog.visible)
+    readonly property bool modalVisible:
+        Boolean(updateDialogLoader.item && updateDialogLoader.item.visible) ||
+        Boolean(settingsCard && settingsCard.visible) ||
+        Boolean(aboutDialog && aboutDialog.visible)
     readonly property bool pageModalVisible:
         Boolean(browsePage && browsePage.visible && browsePage.hasBlockingModal) ||
         Boolean(fullScreenPage && fullScreenPage.visible && fullScreenPage.hasBlockingModal) ||
@@ -97,9 +98,13 @@ ApplicationWindow {
         aboutLoader.active = true
         if (aboutDialog) aboutDialog.open()
     }
+    function openUpdateDialog() {
+        updateDialogLoader.active = true
+        if (updateDialogLoader.item) updateDialogLoader.item.open()
+    }
     function checkForUpdatesFromMenu() {
         if (["available", "downloaded", "ready"].indexOf(appSettings.updateState) >= 0) {
-            updateDialog.open()
+            window.openUpdateDialog()
         } else {
             appSettings.checkForUpdates(true)
             openSettings(0)
@@ -165,7 +170,7 @@ ApplicationWindow {
         }
         fullScreenPage.forceActiveFocus()
         if (!fullScreenPage.imageLoading &&
-                (fullScreenPage.imageError.length > 0 || fullScreenController.rawParametersRequired))
+                (fullScreenPage.imageError.length > 0 || workspaceServices.fullScreenRawParametersRequired()))
             fullScreenTransitioning = false
     }
 
@@ -182,7 +187,7 @@ ApplicationWindow {
             // its canvas was destroyed. Set the screen on a new window before adding the canvas.
             imageViewer = imageViewerComponent.createObject(window, { screen: screenAtWindowCenter() })
             if (imageViewer)
-                fullScreenPresentation.prepare(imageViewer)
+                workspaceServices.fullScreenPresentation.prepare(imageViewer)
         }
         fullScreenUsesWindow = imageViewer !== null
         fullScreenTransitioning = true
@@ -194,8 +199,7 @@ ApplicationWindow {
     function closeCompare() {
         if (!showingCompare)
             return
-        compareController.setHoldCandidate(false)
-        compareController.closeSession()
+        workspaceServices.closeCompareSession()
         showingCompare = false
         Qt.callLater(function() { if (browsePage) browsePage.forceActiveFocus() })
     }
@@ -204,7 +208,7 @@ ApplicationWindow {
         if (!showingFullScreen && !fullScreenTransitioning)
             return
 
-        const lastViewedPath = fullScreenController.currentPath
+        const lastViewedPath = workspaceServices.currentFullScreenPath()
         const sourcePane = fullScreenSourcePane
         const viewer = imageViewer
         if (viewer)
@@ -215,7 +219,7 @@ ApplicationWindow {
         pendingFullScreenPaths = []
         if (settingsCard && settingsCard.visible)
             settingsCard.close()
-        fullScreenController.closeSession()
+        workspaceServices.closeFullScreenSession()
         if (viewer) {
             // The viewer presentation kept the browser window hidden so it could not
             // render while covered. Restore it before handing activation back, and keep
@@ -240,8 +244,8 @@ ApplicationWindow {
         if (applicationExitPending)
             return
         applicationExitPending = true
-        compareController.closeSession()
-        fullScreenController.closeSession()
+        workspaceServices.closeCompareSession()
+        workspaceServices.closeFullScreenSession()
         pendingFullScreenPaths = []
         fullScreenTransitioning = false
         if (imageViewer)
@@ -268,9 +272,9 @@ ApplicationWindow {
 
         close.accepted = true
         if (!forceApplicationClose && !applicationExitPending &&
-                typeof standaloneViewer !== "undefined" && standaloneViewer.active) {
-            compareController.closeSession()
-            fullScreenController.closeSession()
+                typeof standaloneViewer !== "undefined" && standaloneViewer && standaloneViewer.active) {
+            workspaceServices.closeCompareSession()
+            workspaceServices.closeFullScreenSession()
             pendingFullScreenPaths = []
             fullScreenTransitioning = false
             if (imageViewer)
@@ -317,7 +321,7 @@ ApplicationWindow {
             visible: false
             onVisibleChanged: {
                 if (window.imageViewer === viewer)
-                    fullScreenPresentation.setActive(visible)
+                    workspaceServices.fullScreenPresentation.setActive(visible)
             }
             onClosing: function(close) {
                 if (window.forceApplicationClose || window.applicationExitPending)
@@ -333,7 +337,7 @@ ApplicationWindow {
 
     Component.onCompleted: {
         if (appSettings.updateState === "error" && appSettings.latestVersion.length > 0)
-            Qt.callLater(updateDialog.open)
+            Qt.callLater(window.openUpdateDialog)
         if (initialFullScreenPaths.length > 0)
             Qt.callLater(function() { window.openFullScreen(initialFullScreenPaths, 0, null) })
         else if (initialComparePaths.length >= 2)
@@ -369,8 +373,7 @@ ApplicationWindow {
                 controller: browseController.activePane
                 enabled: !window.fullScreenUsesWindow
                 workspaceController: browseController
-                propertiesController: imagePropertiesController
-                rawController: rawParametersController
+                services: workspaceServices
                 settingsController: appSettings
                 visible: (!window.showingCompare || compareLoader.status !== Loader.Ready) && (!window.showingFullScreen || window.fullScreenUsesWindow)
                 externalModalVisible: window.modalVisible
@@ -394,16 +397,22 @@ ApplicationWindow {
         property: "captionButtonsEnabled"
         value: !window.showingFullScreen && !window.modalVisible
     }
-    WindowCaptionButtons {
-        objectName: "windowCaptionButtons"
+    Loader {
+        id: captionButtonsLoader
         anchors.top: parent.top
         anchors.right: parent.right
         z: 200
-        controller: windowChrome
-        enabled: !window.fullScreenUsesWindow && !window.modalVisible
-        maximized: window.visibility === Window.Maximized
-        forceDark: window.showingCompare
-        visible: windowChrome.supported && window.visibility !== Window.FullScreen
+        active: windowChrome.supported
+        visible: active && window.visibility !== Window.FullScreen
+        sourceComponent: Component {
+            WindowCaptionButtons {
+                objectName: "windowCaptionButtons"
+                controller: windowChrome
+                enabled: !window.fullScreenUsesWindow && !window.modalVisible
+                maximized: window.visibility === Window.Maximized
+                forceDark: window.showingCompare
+            }
+        }
     }
     Rectangle {
         anchors.fill: parent
@@ -426,7 +435,7 @@ ApplicationWindow {
     ComparePage {
         titleBarHeight: window.unifiedTitleBarHeight || Theme.toolbarHeight
         captionButtonsWidth: windowChrome.captionButtonsWidth
-        controller: compareController
+        controller: workspaceServices.compareController
         undoController: browseController.activePane
         externalModalVisible: window.modalVisible
         settingsController: appSettings
@@ -445,12 +454,12 @@ ApplicationWindow {
         onLoaded: window.beginFullScreenView()
         sourceComponent: Component {
             FullScreenPage {
-                controller: fullScreenController
+                controller: workspaceServices.fullScreenController
                 workspaceController: browseController
                 undoController: browseController.activePane
-                rawController: fullScreenRawParametersController
+                rawController: workspaceServices.fullScreenRawParametersController
                 externalModalVisible: window.modalVisible
-                propertiesController: fullScreenPropertiesController
+                propertiesController: workspaceServices.fullScreenPropertiesController
                 settingsController: appSettings
                 messageParent: window.presentationWindow.contentItem
                 onCloseRequested: window.closeFullScreen()
@@ -465,10 +474,6 @@ ApplicationWindow {
                 }
             }
         }
-    }
-    Connections {
-        target: fullScreenController
-        function onFilesystemChanged() { browseController.refreshAll() }
     }
 
     // The notices column instantiates only when a notice can actually appear. Its Texts,
@@ -494,19 +499,24 @@ ApplicationWindow {
                 settingsController: appSettings
                 diagnostics: typeof diagnosticsController !== "undefined" ? diagnosticsController : null
                 onDiagnosticsRequested: window.openSettings(3)
-                onUpdatesRequested: updateDialog.open()
+                onUpdatesRequested: window.openUpdateDialog()
             }
         }
     }
 
-    UpdateDialog {
-        id: updateDialog
-        parent: window.presentationOverlay
-        controller: appSettings
+    Loader {
+        id: updateDialogLoader
+        active: false
+        sourceComponent: Component {
+            UpdateDialog {
+                parent: window.presentationOverlay
+                controller: appSettings
+            }
+        }
     }
     Connections {
         target: appSettings
-        function onUpdateDetailsRequested() { updateDialog.open() }
+        function onUpdateDetailsRequested() { window.openUpdateDialog() }
     }
 
     Loader {
@@ -532,7 +542,7 @@ ApplicationWindow {
             SettingsCard {
                 parent: window.presentationOverlay
                 settingsController: appSettings
-                onUpdateDetailsRequested: updateDialog.open()
+                onUpdateDetailsRequested: window.openUpdateDialog()
                 onClosed: {
                     const target = window.settingsReturnFocus
                     window.settingsReturnFocus = null

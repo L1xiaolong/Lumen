@@ -2004,6 +2004,7 @@ void BrowseController::finishImageOperation() {
     imageOperationPaths.clear();
     transformBusy_ = false;
     emit transformBusyChanged();
+    notifyTransformAvailability();
 }
 
 QString BrowseController::startTransform(const QStringList& paths,
@@ -2877,17 +2878,26 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
         thumbnailModel_->setFiles(*preparedFiles);
         emit scanner_->scanFinished(currentDirectory_, *preparedFiles, scanGeneration_);
     } else if (snapshotFiles && !snapshotFiles->isEmpty()) {
-        // Present the persisted listing immediately through the same batched append the live
-        // scan uses, then reconcile it with one real scan once the batches have drained.
+        // Snapshots are persisted in canonical default Name-ascending order (folders first),
+        // so pass them directly to the model without eager QCollator::sortKey() overhead and
+        // reconcile against the live filesystem on the next turn after the first frame paints.
         scanner_->cancel();
         ++scanGeneration_; // Invalidate batches from the previous folder.
         setScanning(false);
+        if (filterModel_->sortMode() == BrowserSortMode::Type) {
+            DirectorySnapshotStore::ensureSortKeys(*snapshotFiles);
+        }
+        thumbnailModel_->setFiles(std::move(*snapshotFiles), /*preSortedByDefaultName=*/true);
+        showingSelectionStatus_ = true;
+        setStatusText(selectionStatusText());
         snapshotReconcilePending_ = true;
-        pendingScanFiles_ = *snapshotFiles;
         scanBatchTimer_->start(0);
         diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
+            QStringLiteral("directory.first_content"),
+            diagnostics::startupContext({{"items", thumbnailModel_->rowCount()}}), true);
+        diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
             QStringLiteral("directory.snapshot_applied"),
-            diagnostics::startupContext({{"items", pendingScanFiles_.size()}}), true);
+            diagnostics::startupContext({{"items", thumbnailModel_->rowCount()}}), true);
     } else {
         scanGeneration_ = scanner_->scanAsync(currentDirectory_);
         setScanning(true);

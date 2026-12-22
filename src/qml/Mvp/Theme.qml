@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import MvpViewQml
 
 QtObject {
     property bool darkMode: typeof appSettings !== "undefined" && appSettings.darkTheme
@@ -143,8 +144,6 @@ QtObject {
     readonly property int motionSlow: 240
     readonly property int fast: motionFast
     readonly property int normal: motionNormal
-    readonly property string uiFont:
-        typeof systemUiFontFamily !== "undefined" ? systemUiFontFamily : ""
-    readonly property string monoFont:
-        typeof systemFixedFontFamily !== "undefined" ? systemFixedFontFamily : ""
+    readonly property string uiFont: PlatformInfo.uiFontFamily
+    readonly property string monoFont: PlatformInfo.fixedFontFamily
 }

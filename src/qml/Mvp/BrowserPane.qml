@@ -97,13 +97,18 @@ Rectangle {
         onCheckForUpdatesRequested: root.checkForUpdatesRequested()
     }
 
-    Item {
-        id: blankState
-        visible: root.controller.currentDirectory.length === 0
+    Loader {
+        id: blankStateLoader
+        active: root.controller.currentDirectory.length === 0
+        visible: active
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: paneHeader.bottom
         anchors.bottom: parent.bottom
+        sourceComponent: Component {
+            Item {
+                id: blankState
+                anchors.fill: parent
 
         readonly property var openPaneDirs: root.workspaceController && root.workspaceController.paneDirectories !== undefined
             ? root.workspaceController.paneDirectories : []
@@ -438,6 +443,8 @@ Rectangle {
                 color: Theme.dropHighlightOverlay
                 border.color: Theme.dropHighlightBorder
                 border.width: 2
+            }
+        }
             }
         }
     }

@@ -13,9 +13,10 @@ namespace mvpview {
 // next launch, regardless of how many entries it contains, while a fresh scan reconciles the
 // snapshot against the real directory (stale entries disappear, new entries appear).
 //
-// The store keeps a bounded set of most-recently-written snapshots. Each file stores only entry
-// names plus size/mtime/type; paths are rebuilt from the directory when loading, and collator
-// sort keys are recomputed so the restored records behave exactly like freshly scanned ones.
+// The store keeps a bounded set of most-recently-written snapshots in canonical default Name
+// ascending order (folders first). Each file stores only entry names plus size/mtime/type;
+// paths are rebuilt from the directory when loading, and collator sort keys are populated
+// lazily only if the user switches away from the default pre-sorted order.
 class DirectorySnapshotStore final {
   public:
     explicit DirectorySnapshotStore(QString rootDirectory = {});
@@ -23,7 +24,13 @@ class DirectorySnapshotStore final {
 
     // Blocking read intended for worker threads. Returns nothing when no usable snapshot
     // exists for the directory (missing, corrupt, foreign directory, or superseded format).
+    // Returned records are guaranteed to be in canonical default Name-ascending order
+    // (folders first) without eager QCollatorSortKey allocation.
     [[nodiscard]] std::optional<QVector<ImageFileRecord>> load(const QString& directory) const;
+
+    // Lazily populates nameSortKey and typeSortKey on records restored from a snapshot
+    // when a non-default sort mode requires collator keys.
+    static void ensureSortKeys(QVector<ImageFileRecord>& files);
 
     // Serializes the listing on the store's own thread and atomically replaces any previous
     // snapshot for the directory. Listings beyond the entry cap are ignored entirely.

@@ -19,6 +19,11 @@
 #include "qml/raw_parameters_controller.h"
 #include "qml/thumbnail_image_provider.h"
 #include "qml/window_chrome_controller.h"
+#include "qml/workspace_services.h"
+
+#ifdef Q_OS_MACOS
+#include "platform/macos_launch_probe.h"
+#endif
 
 #ifdef Q_OS_WIN
 #include "qml/windows_launch_bridge.h"
@@ -336,9 +341,6 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     mvpview::BrowseWorkspaceController* workspaceController = nullptr;
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("diagnosticsController"), &diagnosticsController);
-    engine.rootContext()->setContextProperty(QStringLiteral("systemUiFontFamily"), app.font().family());
-    engine.rootContext()->setContextProperty(QStringLiteral("systemFixedFontFamily"),
-                                             QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
     engine.addImageProvider(QStringLiteral("thumbnail"), new mvpview::ThumbnailImageProvider(&loader));
     engine.addImageProvider(QStringLiteral("icons"), new mvpview::IconImageProvider());
     QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
@@ -357,11 +359,12 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     const auto startStartupServices = [&] {
         if (startupServicesStarted) return;
         startupServicesStarted = true;
-        diagnosticService.startCrashCapture({});
-        mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
-            QStringLiteral("crash_capture.started"),
-            mvpview::diagnostics::startupContext({{"status", diagnosticService.crashStatus()},
-                                                  {"error", diagnosticService.error()}}), true);
+        diagnosticService.startCrashCaptureAsync({}, [&diagnosticService] {
+            mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
+                QStringLiteral("crash_capture.started"),
+                mvpview::diagnostics::startupContext({{"status", diagnosticService.crashStatus()},
+                                                      {"error", diagnosticService.error()}}), true);
+        });
         appSettings.startAutomaticUpdateCheck();
     };
     bool firstFrameSeen = false;
@@ -416,51 +419,23 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     };
 
-    mvpview::StandaloneViewer viewer(engine, &loader, appSettings);
-    engine.rootContext()->setContextProperty(QStringLiteral("standaloneViewer"), &viewer);
-    QObject::connect(&viewer, &mvpview::StandaloneViewer::windowPreparing, &app, trackWindow);
+    std::unique_ptr<mvpview::StandaloneViewer> viewer;
+    engine.rootContext()->setContextProperty(QStringLiteral("standaloneViewer"),
+                                             QVariant::fromValue<QObject*>(nullptr));
 #ifdef Q_OS_WIN
     QTimer previewPoll;
     QString previewPath;
     const auto watchPreview = [&](const QString& path) {
         if (!launch.preview.running()) return;
         previewPath = path;
-        if (viewer.window()) launch.preview.attach(viewer.window());
+        if (viewer && viewer->window()) launch.preview.attach(viewer->window());
         previewPoll.start(16);
     };
-    QObject::connect(&previewPoll, &QTimer::timeout, &viewer, [&] {
-        if (viewer.currentPath() != previewPath) launch.preview.finish();
+    QObject::connect(&previewPoll, &QTimer::timeout, &app, [&] {
+        if (!viewer || viewer->currentPath() != previewPath) launch.preview.finish();
         if (!launch.preview.running()) previewPoll.stop();
-        else if (launch.preview.dismissed()) viewer.close();
+        else if (launch.preview.dismissed() && viewer) viewer->close();
     });
-    {
-        QObject::connect(&viewer, &mvpview::StandaloneViewer::windowPreparing, &app, [&](QQuickWindow* window) {
-            QObject::connect(window, &QWindow::visibleChanged, window, [&, window](bool visible) {
-                if (visible) launch.preview.attach(window);
-                else launch.preview.finish();
-            });
-        });
-        QObject::connect(&viewer, &mvpview::StandaloneViewer::sessionImageDrawn, &app, [&] {
-            if (launch.preview.running()) viewer.queueInitialNavigation(launch.preview.takeNavigation());
-            launch.preview.finish();
-        });
-        QObject::connect(&viewer, &mvpview::StandaloneViewer::closed, &app, [&] {
-            launch.preview.finish();
-        });
-        QObject::connect(&viewer, &mvpview::StandaloneViewer::startupPreviewCancelled, &app, [&] {
-            launch.preview.finish();
-        });
-    }
-#endif
-    QObject::connect(&viewer, &mvpview::StandaloneViewer::firstImageDrawn, &app,
-                     startStartupServices, Qt::QueuedConnection);
-#ifdef MVPVIEW_ENABLE_UI_TESTS
-    if (viewerStandbyProfile) {
-        QObject::connect(&viewer, &mvpview::StandaloneViewer::sessionImageDrawn, &viewer, [&] {
-            // Give the automatic full-resolution upgrade a chance to run before closing.
-            QTimer::singleShot(650, &viewer, &mvpview::StandaloneViewer::close);
-        });
-    }
 #endif
     const auto createWorkspace = [&](const QString& directory) -> bool {
         if (workspaceWindow) return true;
@@ -470,39 +445,18 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         workspaceController = &browseController;
         while (browseController.paneCount() < initialFileManagerCount)
             browseController.addFileManagerPane();
-        auto& compareController = *new mvpview::CompareController(&loader, &workspaceObjects);
-        auto& imagePropertiesController = *new mvpview::ImagePropertiesController(&loader, &workspaceObjects);
-        auto& fullScreenPropertiesController = *new mvpview::ImagePropertiesController(&loader, &workspaceObjects);
-        auto& fullScreenController = *new mvpview::FullScreenController(&loader, &workspaceObjects);
-        auto& fullScreenPresentation = *new mvpview::FullScreenPresentationController;
-        fullScreenPresentation.setParent(&workspaceObjects);
-        auto& rawParametersController = *new mvpview::RawParametersController(&loader, &workspaceObjects);
-        auto& fullScreenRawParametersController = *new mvpview::RawParametersController(&loader, &workspaceObjects);
-        QObject::connect(&appSettings, &mvpview::AppSettings::colorDisplayChanged, &fullScreenController,
-                         &mvpview::FullScreenController::reload);
-        QObject::connect(&appSettings, &mvpview::AppSettings::colorDisplayChanged, &compareController,
-                         &mvpview::CompareController::reload);
         auto& windowChrome = *new mvpview::WindowChromeController(&workspaceObjects);
         engine.rootContext()->setContextProperty(QStringLiteral("windowChrome"), &windowChrome);
         QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
-                         &imagePropertiesController, &mvpview::ImagePropertiesController::retranslate);
-        QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
-                         &fullScreenPropertiesController, &mvpview::ImagePropertiesController::retranslate);
-        QObject::connect(&appSettings, &mvpview::AppSettings::languageChanged,
                          &browseController, &mvpview::BrowseWorkspaceController::retranslate);
-        engine.rootContext()->setContextProperty(QStringLiteral("fullScreenPropertiesController"), &fullScreenPropertiesController);
+        auto& workspaceServices = *new mvpview::WorkspaceServices(
+            &loader, &appSettings, &browseController,
+            [&trackWindow](QWindow* window) {
+                if (auto* quickWindow = qobject_cast<QQuickWindow*>(window)) trackWindow(quickWindow);
+            },
+            &workspaceObjects);
         engine.rootContext()->setContextProperty(QStringLiteral("browseController"), &browseController);
-        engine.rootContext()->setContextProperty(QStringLiteral("compareController"), &compareController);
-        engine.rootContext()->setContextProperty(QStringLiteral("imagePropertiesController"),
-                                                 &imagePropertiesController);
-        engine.rootContext()->setContextProperty(QStringLiteral("fullScreenController"),
-                                                 &fullScreenController);
-        engine.rootContext()->setContextProperty(QStringLiteral("fullScreenPresentation"),
-                                                 &fullScreenPresentation);
-        engine.rootContext()->setContextProperty(QStringLiteral("rawParametersController"),
-                                                 &rawParametersController);
-        engine.rootContext()->setContextProperty(QStringLiteral("fullScreenRawParametersController"),
-                                                 &fullScreenRawParametersController);
+        engine.rootContext()->setContextProperty(QStringLiteral("workspaceServices"), &workspaceServices);
         engine.rootContext()->setContextProperty(QStringLiteral("initialComparePaths"), initialComparePaths);
         engine.rootContext()->setContextProperty(QStringLiteral("initialFullScreenPaths"), initialFullScreenPaths);
         engine.rootContext()->setContextProperty(QStringLiteral("showSettingsOnStartup"), showSettings);
@@ -529,10 +483,6 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             mvpview::diagnostics::startupContext(), true);
         workspaceWindow = mainWindow;
         trackWindow(mainWindow);
-        QObject::connect(&fullScreenPresentation, &mvpview::FullScreenPresentationController::windowPrepared,
-                         mainWindow, [&trackWindow](QWindow* window) {
-            if (auto* quickWindow = qobject_cast<QQuickWindow*>(window)) trackWindow(quickWindow);
-        });
         mainWindow->create();
         windowChrome.attach(mainWindow);
         const auto synchronizeChromeVisibility = [mainWindow, &windowChrome] {
@@ -582,7 +532,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
                         }
                     }
 #ifdef Q_OS_WIN
-                    if (app.explicitQuitRequested || !viewer.isActive()) {
+                    if (app.explicitQuitRequested || !viewer || !viewer->isActive()) {
                         QCoreApplication::quit();
                         return;
                     }
@@ -606,11 +556,15 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         }
 
         if (!selectedPath.isEmpty()) {
-            QTimer::singleShot(700, &browseController,
-                               [&browseController, selectedPath] {
-                                   if (auto* pane = browseController.activeBrowsePane())
-                                       pane->selectPath(selectedPath);
-                               });
+            if (auto* pane = browseController.activeBrowsePane()) {
+                auto selectConnection = std::make_shared<QMetaObject::Connection>();
+                *selectConnection = QObject::connect(
+                    pane, &mvpview::BrowseController::contentSettled, pane,
+                    [pane, selectedPath, selectConnection] {
+                        QObject::disconnect(*selectConnection);
+                        pane->selectPath(selectedPath);
+                    });
+            }
         }
 
 #ifdef MVPVIEW_ENABLE_UI_TESTS
@@ -659,19 +613,6 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         workspaceWindow->requestActivate();
         return true;
     };
-    QObject::connect(&viewer, &mvpview::StandaloneViewer::workspaceRequested, &app, [&](const QString& path) {
-        // Release app-level macOS Dock/menu bar hiding before showing the normal workspace window.
-        viewer.setPresentationActive(false);
-        // Pass the folder at construction so deferred restore cannot race the explicit selection.
-        if (showWorkspace(QFileInfo(path).absolutePath(), path, {})) viewer.close();
-        else if (viewer.window() && viewer.window()->isVisible()) viewer.setPresentationActive(true);
-    });
-    QObject::connect(&viewer, &mvpview::StandaloneViewer::compareRequested, &app, [&](const QStringList& paths) {
-        viewer.setPresentationActive(false);
-        if (showWorkspace(QFileInfo(paths.first()).absolutePath(), {}, paths)) viewer.close();
-        else if (viewer.window() && viewer.window()->isVisible()) viewer.setPresentationActive(true);
-    });
-
     QTimer waitForSystemOpen;
     waitForSystemOpen.setSingleShot(true);
     // Open the first system file immediately. Keep a short grouping window for
@@ -687,7 +628,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             (workspaceWindow->isVisible() || workspaceWindow->property("showingFullScreen").toBool());
     };
     const auto checkLastViewerClosed = [&] {
-        if (quitting || workspaceIsActive() || viewer.isActive() || waitForSystemOpen.isActive()) return;
+        if (quitting || workspaceIsActive() || (viewer && viewer->isActive()) || waitForSystemOpen.isActive()) return;
         bool canReceiveOpen = false;
 #ifdef Q_OS_MACOS
         canReceiveOpen = bool(app.fileOpened);
@@ -700,17 +641,78 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         if (app.explicitQuitRequested || !canReceiveOpen || !appSettings.keepViewerRunning()) {
             app.quit();
         } else if (!loader.viewerStandby()) {
-            viewer.releaseForStandby();
+            if (viewer) viewer->releaseForStandby();
             loader.setViewerStandby(true);
             traceStartup("viewer.standby");
         }
+    };
+    const auto ensureViewer = [&]() -> mvpview::StandaloneViewer& {
+        if (!viewer) {
+            viewer = std::make_unique<mvpview::StandaloneViewer>(engine, &loader, appSettings);
+            auto* viewerPtr = viewer.get();
+            engine.rootContext()->setContextProperty(QStringLiteral("standaloneViewer"), viewerPtr);
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, &app, trackWindow);
+#ifdef Q_OS_WIN
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, &app, [&](QQuickWindow* window) {
+                QObject::connect(window, &QWindow::visibleChanged, window, [&, window](bool visible) {
+                    if (visible) launch.preview.attach(window);
+                    else launch.preview.finish();
+                });
+            });
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::sessionImageDrawn, &app, [&] {
+                if (launch.preview.running() && viewer)
+                    viewer->queueInitialNavigation(launch.preview.takeNavigation());
+                launch.preview.finish();
+            });
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, &app, [&] {
+                launch.preview.finish();
+            });
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::startupPreviewCancelled, &app, [&] {
+                launch.preview.finish();
+            });
+#endif
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::firstImageDrawn, &app,
+                             startStartupServices, Qt::QueuedConnection);
+#ifdef MVPVIEW_ENABLE_UI_TESTS
+            if (viewerStandbyProfile) {
+                QObject::connect(viewerPtr, &mvpview::StandaloneViewer::sessionImageDrawn, viewerPtr, [viewerPtr] {
+                    // Give the automatic full-resolution upgrade a chance to run before closing.
+                    QTimer::singleShot(650, viewerPtr, &mvpview::StandaloneViewer::close);
+                });
+            }
+#endif
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::workspaceRequested, &app, [&](const QString& path) {
+                // Release app-level macOS Dock/menu bar hiding before showing the normal workspace window.
+                if (viewer) viewer->setPresentationActive(false);
+                // Pass the folder at construction so deferred restore cannot race the explicit selection.
+                if (showWorkspace(QFileInfo(path).absolutePath(), path, {})) {
+                    if (viewer) viewer->close();
+                } else if (viewer && viewer->window() && viewer->window()->isVisible()) {
+                    viewer->setPresentationActive(true);
+                }
+            });
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::compareRequested, &app, [&](const QStringList& paths) {
+                if (viewer) viewer->setPresentationActive(false);
+                if (showWorkspace(QFileInfo(paths.first()).absolutePath(), {}, paths)) {
+                    if (viewer) viewer->close();
+                } else if (viewer && viewer->window() && viewer->window()->isVisible()) {
+                    viewer->setPresentationActive(true);
+                }
+            });
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, &app, [&] {
+                systemSelectionTimer.stop();
+                systemSelection.clear();
+                if (!quitting) QTimer::singleShot(0, &app, checkLastViewerClosed);
+            });
+        }
+        return *viewer;
     };
     const auto dispatch = [&](const mvpview::LaunchIntent& intent) {
         if (quitting) return false;
 #ifdef Q_OS_WIN
         const bool forwarded = intent.requestedAtMs > 0 &&
             intent.requestedAtMs != startup.requestedAtMs;
-        if (viewer.isActive() || forwarded) launch.preview.finish();
+        if ((viewer && viewer->isActive()) || forwarded) launch.preview.finish();
         if (forwarded && intent.mode == mvpview::LaunchMode::Viewer && intent.paths.size() == 1)
             launch.preview.start(intent.paths.constFirst());
 #endif
@@ -718,7 +720,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         if (waking) loader.setViewerStandby(false);
         bool opened;
         if (intent.mode == mvpview::LaunchMode::Viewer)
-            opened = viewer.open(intent.paths, intent.firstFile);
+            opened = ensureViewer().open(intent.paths, intent.firstFile);
         else if (intent.mode == mvpview::LaunchMode::Compare)
             opened = showWorkspace({}, {}, intent.paths);
         else
@@ -731,11 +733,6 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
         if (waking && !opened) checkLastViewerClosed();
         return opened;
     };
-    QObject::connect(&viewer, &mvpview::StandaloneViewer::closed, &app, [&] {
-        systemSelectionTimer.stop();
-        systemSelection.clear();
-        if (!quitting) QTimer::singleShot(0, &app, checkLastViewerClosed);
-    });
     QObject::connect(&appSettings, &mvpview::AppSettings::keepViewerRunningChanged, &app, [&] {
         if (loader.viewerStandby()) checkLastViewerClosed();
     });
@@ -762,12 +759,18 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
             ? intent.requestedAtMs : QDateTime::currentMSecsSinceEpoch();
         if (intent.mode == mvpview::LaunchMode::Viewer && systemSelectionTimer.isActive() &&
             qAbs(requestedAt - selectionStartedAt) <= systemSelectionTimer.interval() &&
-            viewer.isActive() && systemSelection.contains(viewer.currentPath())) {
-            viewer.extendSystemSelection(systemSelection, intent.paths);
+            viewer && viewer->isActive() && systemSelection.contains(viewer->currentPath())) {
+            viewer->extendSystemSelection(systemSelection, intent.paths);
             return true;
         }
-        if (!dispatch(intent)) return false;
+        // Stop the startup workspace fallback timer BEFORE dispatch(intent), because
+        // dispatch() may pump a nested event loop while awaiting async QML preloading.
+        const bool wasWaitingForSystemOpen = waitForSystemOpen.isActive();
         waitForSystemOpen.stop();
+        if (!dispatch(intent)) {
+            if (wasWaitingForSystemOpen && !workspaceWindow) waitForSystemOpen.start(120);
+            return false;
+        }
         systemSelectionTimer.stop();
         if (intent.mode == mvpview::LaunchMode::Viewer) {
             systemSelection = intent.paths;
@@ -806,27 +809,35 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     });
 #endif
 
-    QTimer updateInstallTimer;
-    updateInstallTimer.setInterval(150);
-    QObject::connect(&appSettings, &mvpview::AppSettings::updateStateChanged, &updateInstallTimer, [&] {
+    bool updateInstallScheduled = false;
+    const auto tryInstallPreparedUpdate = [&] {
+        if (appSettings.updateState() != QStringLiteral("ready")) return;
+        if (mvpview::BrowseController::hasPendingFileOperations()) return;
+        if (updateInstallScheduled) return;
+        updateInstallScheduled = true;
+        QMetaObject::invokeMethod(&app, [&] {
+            updateInstallScheduled = false;
+            if (appSettings.updateState() != QStringLiteral("ready") ||
+                mvpview::BrowseController::hasPendingFileOperations()) {
+                return;
+            }
+            if (workspaceWindow) {
+                const auto* pane = workspaceController->activeBrowsePane();
+                if (pane && !pane->currentDirectory().isEmpty())
+                    QSettings().setValue(QStringLiteral("browser/lastDirectory"), pane->currentDirectory());
+                workspaceWindow->setProperty("forceApplicationClose", true);
+            }
+            appSettings.installPreparedUpdate();
+        }, Qt::QueuedConnection);
+    };
+    QObject::connect(&appSettings, &mvpview::AppSettings::updateStateChanged, &app, [&] {
         if (appSettings.updateState() == QStringLiteral("ready")) {
-            if (!updateInstallTimer.isActive()) updateInstallTimer.start();
-        } else {
-            updateInstallTimer.stop();
+            tryInstallPreparedUpdate();
         }
         if (workspaceWindow && appSettings.updateState() == QStringLiteral("error"))
             workspaceWindow->setProperty("forceApplicationClose", false);
     });
-    QObject::connect(&updateInstallTimer, &QTimer::timeout, &app, [&] {
-        if (mvpview::BrowseController::hasPendingFileOperations()) return;
-        if (workspaceWindow) {
-            const auto* pane = workspaceController->activeBrowsePane();
-            if (pane && !pane->currentDirectory().isEmpty())
-                QSettings().setValue(QStringLiteral("browser/lastDirectory"), pane->currentDirectory());
-            workspaceWindow->setProperty("forceApplicationClose", true);
-        }
-        appSettings.installPreparedUpdate();
-    });
+    mvpview::BrowseController::addGlobalHistoryObserver(&app, tryInstallPreparedUpdate);
     QObject::connect(&appSettings, &mvpview::AppSettings::quitForUpdateRequested, &app, [&] {
         if (workspaceWindow) QMetaObject::invokeMethod(workspaceWindow, "beginApplicationExit");
         else app.quit();
@@ -848,32 +859,50 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
     });
 
     bool waitForFinder = false;
+    bool syntheticFileOpenTest = false;
 #ifdef Q_OS_MACOS
     waitForFinder = !legacyLaunch && screenshotPath.isEmpty() && positionalArguments.isEmpty();
 #endif
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     if (viewerTestMode == QStringLiteral("file-open") || viewerTestMode == QStringLiteral("native-open") ||
-        viewerStandbyProfile)
+        viewerStandbyProfile) {
         waitForFinder = true;
+        syntheticFileOpenTest = true;
+    }
 #endif
 #ifdef Q_OS_WIN
     if (mergeStartupFiles) {
         if (launch.preview.dismissed()) return 0;
         if (!openSystemIntent(startup)) return 1;
-        if (launch.preview.dismissed()) viewer.close();
+        if (launch.preview.dismissed() && viewer) viewer->close();
     } else
 #endif
     if (waitForFinder) {
-#ifdef Q_OS_MACOS
-        // Load the component on Qt's QML loader thread while AppKit delivers its launch event.
-        viewer.preloadWindow();
-#endif
         QObject::connect(&waitForSystemOpen, &QTimer::timeout, &app, [&] {
             if (!createWorkspace(initialDirectory)) app.exit(1);
         });
+#ifdef Q_OS_MACOS
+        const bool openingDocs = mvpview::macosCurrentAppleEventOpensDocuments() || !app.pendingFiles.isEmpty();
+        if (openingDocs || syntheticFileOpenTest) {
+            // Load the viewer component on Qt's QML loader thread while AppKit delivers its file event.
+            ensureViewer().preloadWindow();
+            waitForSystemOpen.start(120);
+        } else {
+            // Normal Dock / Spotlight launch: open workspace right after AppKit finishes
+            // initial AppleEvent delivery (0-3 ms) instead of blocking on a fixed 120 ms timer.
+            waitForSystemOpen.start(120);
+            mvpview::notifyWhenMacosLaunchEventsDelivered([&] {
+                if (!waitForSystemOpen.isActive()) return;
+                waitForSystemOpen.stop();
+                if (!createWorkspace(initialDirectory)) app.exit(1);
+            });
+        }
+#else
+        Q_UNUSED(syntheticFileOpenTest);
         waitForSystemOpen.start(120);
+#endif
     } else if (startup.mode == mvpview::LaunchMode::Viewer) {
-        if (!viewer.open(startup.paths, startup.firstFile)) return 1;
+        if (!ensureViewer().open(startup.paths, startup.firstFile)) return 1;
     } else if (!createWorkspace(initialDirectory)) {
         return 1;
     }
@@ -884,7 +913,7 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
 
     if (!screenshotPath.isEmpty()) {
         QTimer::singleShot(screenshotDelay, &app, [&] {
-            auto* window = viewer.window();
+            auto* window = viewer ? viewer->window() : nullptr;
             if (workspaceWindow) {
                 auto* presentation = workspaceWindow->property("presentationWindow").value<QQuickWindow*>();
                 window = presentation && presentation->isVisible() ? presentation : workspaceWindow.data();
@@ -896,9 +925,10 @@ static int runApplication(int argc, char* argv[], mvpview::diagnostics::Service&
 #ifdef MVPVIEW_ENABLE_UI_TESTS
     if (!viewerFixtures.isEmpty()) {
         QTimer::singleShot(0, &app, [&] {
+            auto& activeViewer = ensureViewer();
             const int result = viewerTestMode == QStringLiteral("standby")
-                ? mvpview::testStandaloneViewerStandby(viewer, loader, appSettings, viewerFixtures)
-                : mvpview::testStandaloneViewer(viewer, viewerFixtures, viewerTestMode);
+                ? mvpview::testStandaloneViewerStandby(activeViewer, loader, appSettings, viewerFixtures)
+                : mvpview::testStandaloneViewer(activeViewer, viewerFixtures, viewerTestMode);
             app.exit(result);
         });
     }

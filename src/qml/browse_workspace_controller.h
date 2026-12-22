@@ -155,7 +155,6 @@ class BrowseWorkspaceController final : public QObject {
     QFileSystemWatcher* projectWatcher_ = nullptr;
     QTimer* projectWatchTimer_ = nullptr;
     QTimer* undoRemoveTimer_ = nullptr;
-    BrowseController* emptyPane_ = nullptr;
     QVector<BrowseController*> panes_;
     QStringList selectedImagePaths_;
     QStringList preferredSelectionOrder_;
@@ -164,6 +163,7 @@ class BrowseWorkspaceController final : public QObject {
     std::optional<QPair<ProjectEntry, int>> lastRemovedProject_;
     QVector<QPair<QPointer<BrowseController>, QString>> lastRemovedPaneDirectories_;
     bool projectProbeRunning_ = false;
+    bool projectWatcherInitialized_ = false;
     QString deferredInitialDirectory_;
     bool deferredInitialDirectoryPending_ = false;
     int activePaneIndex_ = -1;

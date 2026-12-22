@@ -11,6 +11,7 @@
 
 #include <QCursor>
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHash>
@@ -275,6 +276,23 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     };
     if (!needsInitialSurfaceColor) startImage();
 
+    if (!window_) {
+        if (windowComponent_ && windowComponent_->isLoading()) {
+            // Reuse the in-flight asynchronous compilation started by preloadWindow()
+            // instead of discarding it and re-parsing ViewerWindow.qml synchronously.
+            QEventLoop waitLoop;
+            const auto connection = connect(
+                windowComponent_.get(), &QQmlComponent::statusChanged, &waitLoop,
+                [&waitLoop](QQmlComponent::Status status) {
+                    if (status != QQmlComponent::Loading) waitLoop.quit();
+                });
+            QTimer::singleShot(5000, &waitLoop, &QEventLoop::quit);
+            if (windowComponent_->isLoading()) {
+                waitLoop.exec(QEventLoop::ExcludeUserInputEvents);
+            }
+            disconnect(connection);
+        }
+    }
     if (!window_) {
         if (!windowComponent_ || !windowComponent_->isReady())
             windowComponent_ = std::make_unique<QQmlComponent>(&engine_, QUrl(QString(viewerWindowResource)));

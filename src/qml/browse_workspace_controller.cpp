@@ -182,8 +182,6 @@ BrowseWorkspaceController::BrowseWorkspaceController(
 
     loadSavedProjects();
 
-    emptyPane_ = new BrowseController(loader_, {}, true, this);
-    connectPane(emptyPane_);
     panes_.append(createPane(deferInitialDirectory ? QString{} : initialDirectory,
                              deferInitialDirectory));
     if (deferInitialDirectory) {
@@ -194,7 +192,15 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     }
     activePaneIndex_ = 0;
     recomputeSelection();
-    refreshProjectsAvailability();
+    if (!deferInitialDirectory) {
+        QTimer::singleShot(0, this, [this] {
+            if (!projectWatcherInitialized_) {
+                rebuildProjectWatcher();
+                projectWatcherInitialized_ = true;
+            }
+            refreshProjectsAvailability();
+        });
+    }
 }
 
 BrowseWorkspaceController::~BrowseWorkspaceController() {
@@ -225,7 +231,7 @@ QVariantList BrowseWorkspaceController::panes() const {
 
 QObject* BrowseWorkspaceController::activePane() const {
     BrowseController* active = activeBrowsePane();
-    return active ? active : emptyPane_;
+    return active ? active : (panes_.isEmpty() ? nullptr : panes_.constFirst());
 }
 
 BrowseController* BrowseWorkspaceController::activeBrowsePane() const {
@@ -259,7 +265,6 @@ QString BrowseWorkspaceController::statusText() const {
 
 void BrowseWorkspaceController::retranslate() {
     for (BrowseController* pane : panes_) pane->retranslate();
-    emptyPane_->retranslate();
     emit statusTextChanged();
 }
 
@@ -317,7 +322,6 @@ void BrowseWorkspaceController::synchronizeRecentLocations(BrowseController* sou
     if (synchronizingRecentLocations_) return;
     synchronizingRecentLocations_ = true;
     const QStringList recent = source->recentLocations();
-    emptyPane_->setSharedRecentLocations(recent);
     for (BrowseController* pane : panes_)
         if (pane != source) pane->setSharedRecentLocations(recent);
     synchronizingRecentLocations_ = false;
@@ -327,7 +331,6 @@ void BrowseWorkspaceController::synchronizeRecentFolders(BrowseController* sourc
     if (synchronizingRecentFolders_) return;
     synchronizingRecentFolders_ = true;
     const QStringList recent = source->recentFolders();
-    emptyPane_->setSharedRecentFolders(recent);
     for (BrowseController* pane : panes_)
         if (pane != source) pane->setSharedRecentFolders(recent);
     synchronizingRecentFolders_ = false;
@@ -676,9 +679,11 @@ void BrowseWorkspaceController::loadSavedProjects() {
             entry.pinned = map.value(QStringLiteral("pinned"), false).toBool();
             entry.isRemoteOrRemovable = map.value(QStringLiteral("remote"), false).toBool() ||
                                         isNetworkOrRemovablePath(clean);
-            // Remote/NAS starts optimistically hidden until verified mounted if clearly unmounted,
-            // or verified in the immediate startup background check.
-            entry.available = !entry.isRemoteOrRemovable || isProjectDirectoryAccessible(clean, true);
+            // Render immediately from persisted cache with zero synchronous filesystem
+            // probing; refreshProjectsAvailability() verifies availability asynchronously
+            // after the first frame.
+            entry.available = map.value(QStringLiteral("lastAvailable"), !entry.isRemoteOrRemovable).toBool();
+            entry.hasSubfolders = map.value(QStringLiteral("hasSubfolders"), false).toBool();
             projects_.append(entry);
         }
     } else {
@@ -692,12 +697,11 @@ void BrowseWorkspaceController::loadSavedProjects() {
             entry.path = clean;
             entry.pinned = true;
             entry.isRemoteOrRemovable = isNetworkOrRemovablePath(clean);
-            entry.available = !entry.isRemoteOrRemovable || isProjectDirectoryAccessible(clean, true);
+            entry.available = !entry.isRemoteOrRemovable;
             projects_.append(entry);
         }
     }
     sortProjectsByPinned();
-    rebuildProjectWatcher();
 }
 
 void BrowseWorkspaceController::saveProjects() const {
@@ -707,7 +711,9 @@ void BrowseWorkspaceController::saveProjects() const {
         serialized.append(QVariantMap{
             {QStringLiteral("path"), entry.path},
             {QStringLiteral("pinned"), entry.pinned},
-            {QStringLiteral("remote"), entry.isRemoteOrRemovable}
+            {QStringLiteral("remote"), entry.isRemoteOrRemovable},
+            {QStringLiteral("lastAvailable"), entry.available},
+            {QStringLiteral("hasSubfolders"), entry.hasSubfolders}
         });
     }
     QSettings().setValue(projectsKey, serialized);
@@ -1095,17 +1101,22 @@ void BrowseWorkspaceController::refreshProjectsAvailability() {
                     if (!entry.available) {
                         entry.available = true;
                         changed = true;
+                        persistenceChanged = true;
                     }
                     if (entry.hasSubfolders != outcome.hasSubfolders) {
                         entry.hasSubfolders = outcome.hasSubfolders;
                         changed = true;
+                        persistenceChanged = true;
                     }
                 }
             }
 
             if (persistenceChanged) self->saveProjects();
-            if (changed) {
+            if (changed || !self->projectWatcherInitialized_) {
                 self->rebuildProjectWatcher();
+                self->projectWatcherInitialized_ = true;
+            }
+            if (changed) {
                 emit self->projectsChanged();
             }
 
@@ -1128,6 +1139,14 @@ void BrowseWorkspaceController::startDeferredInitialDirectory() {
     const QString initialDirectory = std::exchange(deferredInitialDirectory_, QString{});
     if (!panes_.isEmpty()) {
         panes_.constFirst()->restoreInitialDirectoryAsync(initialDirectory);
+    }
+    if (projects_.isEmpty()) {
+        if (!projectWatcherInitialized_) {
+            rebuildProjectWatcher();
+            projectWatcherInitialized_ = true;
+        }
+    } else {
+        refreshProjectsAvailability();
     }
 }
 

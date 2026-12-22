@@ -21,10 +21,23 @@ RUNTIME_SUFFIXES = {".dll", ".exe", ".dylib", ".so", ".qml", ".js", ".mjs",
 MACHO_MAGIC = {bytes.fromhex(x) for x in
                ("feedface", "cefaedfe", "feedfacf", "cffaedfe", "cafebabe", "bebafeca",
                 "cafebabf", "bfbafeca")}
-# Build-produced artifacts (including pinned static Crashpad); their notices are staged
-# by package_licenses.cmake. Imported runtime files below still require hash provenance.
-APPLICATION_FILES = {"Lumen.exe", "Contents/MacOS/Lumen", "mvpview_crash_handler.exe",
-                     "Contents/Helpers/crashpad_handler"}
+# Build-produced artifacts (including pinned static Crashpad and first-party lazy codec
+# plugins); their notices are staged by package_licenses.cmake. Imported runtime files
+# below still require hash provenance.
+APPLICATION_FILES = {
+    "Lumen.exe",
+    "Contents/MacOS/Lumen",
+    "mvpview_crash_handler.exe",
+    "Contents/Helpers/crashpad_handler",
+    "Contents/PlugIns/codecs/lumen_codec_libraw.dylib",
+    "Contents/PlugIns/codecs/lumen_codec_jxl_exr.dylib",
+    "Contents/PlugIns/codecs/lumen_metadata_exiv2.dylib",
+    "Contents/PlugIns/codecs/lumen_color_lcms2.dylib",
+    "codecs/lumen_codec_libraw.dll",
+    "codecs/lumen_codec_jxl_exr.dll",
+    "codecs/lumen_metadata_exiv2.dll",
+    "codecs/lumen_color_lcms2.dll",
+}
 
 
 def digest(path):
