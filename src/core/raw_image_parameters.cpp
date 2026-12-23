@@ -165,10 +165,20 @@ bool RawImageParameters::hasValidBitLayout() const {
 
 int RawImageParameters::maximumSampleValue() const { return (1 << validBits()) - 1; }
 
+bool RawImageParameters::hasChannelBlackOffsets() const {
+    return std::any_of(channelBlackOffsets.cbegin(), channelBlackOffsets.cend(),
+                       [](int offset) { return offset != 0; });
+}
+
 bool RawImageParameters::hasValidDisplayTransform() const {
     const int maximum = maximumSampleValue();
     const bool validLevels = blackLevel >= 0 && blackLevel < maximum &&
-                             whiteLevel >= 0 && (whiteLevel == 0 || whiteLevel > blackLevel);
+                             whiteLevel >= 0 && (whiteLevel == 0 || whiteLevel > blackLevel) &&
+                             std::all_of(channelBlackOffsets.cbegin(), channelBlackOffsets.cend(),
+                                         [&](int offset) {
+                                             return offset >= 0 && blackLevel + offset < maximum &&
+                                                    (whiteLevel == 0 || whiteLevel > blackLevel + offset);
+                                         });
     const bool validGains =
         std::all_of(whiteBalanceGains.cbegin(), whiteBalanceGains.cend(),
                     [](double gain) { return std::isfinite(gain) && gain > 0.0 && gain <= 64.0; });
@@ -237,6 +247,13 @@ QString RawImageParameters::cacheKey() const {
         result += QLatin1Char('|') + QString::number(coefficient, 'g', 17);
     }
     result += QLatin1Char('|') + QString::number(displayGamma, 'g', 17);
+    if (hasChannelBlackOffsets()) {
+        result += QStringLiteral("|cbl=%1,%2,%3,%4")
+                      .arg(channelBlackOffsets[0])
+                      .arg(channelBlackOffsets[1])
+                      .arg(channelBlackOffsets[2])
+                      .arg(channelBlackOffsets[3]);
+    }
     if (!colorRendering) result += QStringLiteral("|gray");
     return result;
 }

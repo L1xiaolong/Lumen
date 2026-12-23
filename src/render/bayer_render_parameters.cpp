@@ -72,13 +72,16 @@ BayerRenderUniforms makeBayerRenderUniforms(const RawImageParameters& parameters
     static_assert(static_cast<int>(DisplayTransfer::Bt2020) == 2, "Shader contract");
     ubo.displayColorParams[0] = static_cast<float>(displayTransfer(displaySpace));
     ubo.displayColorParams[1] = displaySpace != DisplayColorSpace::Srgb ? 1.0F : 0.0F;
+    for (std::size_t i = 0; i < 4; ++i) {
+        ubo.channelBlackOffsets[i] = static_cast<float>(parameters.channelBlackOffsets[i]);
+    }
     return ubo;
 }
 
-std::array<float, 44> makeBayerRenderUniformData(const RawImageParameters& parameters,
+std::array<float, 48> makeBayerRenderUniformData(const RawImageParameters& parameters,
                                                  BayerRaw16Storage raw16Storage) {
     const BayerRenderUniforms ubo = makeBayerRenderUniforms(parameters, raw16Storage);
-    std::array<float, 44> values{};
+    std::array<float, 48> values{};
     static_assert(sizeof(values) == sizeof(ubo), "Bayer UBO float array size mismatch");
     std::memcpy(values.data(), &ubo, sizeof(ubo));
     return values;

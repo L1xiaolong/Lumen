@@ -97,10 +97,31 @@ const std::array<double, 9>& cachedBayerGamutMatrix(DisplayColorSpace targetSpac
     return matrices[0];
 }
 
-void unpackBayerRowNormalized(const char* rawRow, int width, const RawImageParameters& parameters,
+void unpackBayerRowNormalized(const char* rawRow, int rowY, int width,
+                              const RawImageParameters& parameters,
                               float* dstPadded, int pad, float blackLevel, float invRange,
                               const float* normLut) {
     float* out = dstPadded + pad;
+    const bool perChannelBlack = parameters.hasChannelBlackOffsets();
+    const int blockEdge = std::max(1, bayerSampleBlockSize(parameters.bayerSampling));
+    const int rowParity = (rowY / blockEdge) & 1;
+    const float whiteF = static_cast<float>(parameters.whiteLevel > parameters.blackLevel
+                                                ? parameters.whiteLevel
+                                                : parameters.maximumSampleValue());
+    const float b0 = static_cast<float>(
+        parameters.blackLevel + parameters.channelBlackOffsets[static_cast<std::size_t>(rowParity * 2)]);
+    const float b1 = static_cast<float>(
+        parameters.blackLevel + parameters.channelBlackOffsets[static_cast<std::size_t>(rowParity * 2 + 1)]);
+    const float inv0 = 1.0F / std::max(1.0F, whiteF - b0);
+    const float inv1 = 1.0F / std::max(1.0F, whiteF - b1);
+    const auto normalize = [&](unsigned v, int x) -> float {
+        if (perChannelBlack) {
+            const bool oddCol = ((x / blockEdge) & 1) != 0;
+            return std::clamp((static_cast<float>(v) - (oddCol ? b1 : b0)) * (oddCol ? inv1 : inv0),
+                              0.0F, 1.0F);
+        }
+        return normLut ? normLut[v] : std::clamp((static_cast<float>(v) - blackLevel) * invRange, 0.0F, 1.0F);
+    };
     switch (parameters.format) {
     case RawPixelFormat::MipiRaw10: {
         const auto* p = reinterpret_cast<const uchar*>(rawRow);
@@ -111,16 +132,23 @@ void unpackBayerRowNormalized(const char* rawRow, int width, const RawImageParam
             const unsigned v1 = (unsigned(p[1]) << 2) | ((low >> 2) & 0x03U);
             const unsigned v2 = (unsigned(p[2]) << 2) | ((low >> 4) & 0x03U);
             const unsigned v3 = (unsigned(p[3]) << 2) | ((low >> 6) & 0x03U);
-            out[x + 0] = normLut[v0];
-            out[x + 1] = normLut[v1];
-            out[x + 2] = normLut[v2];
-            out[x + 3] = normLut[v3];
+            if (!perChannelBlack && normLut) {
+                out[x + 0] = normLut[v0];
+                out[x + 1] = normLut[v1];
+                out[x + 2] = normLut[v2];
+                out[x + 3] = normLut[v3];
+            } else {
+                out[x + 0] = normalize(v0, x + 0);
+                out[x + 1] = normalize(v1, x + 1);
+                out[x + 2] = normalize(v2, x + 2);
+                out[x + 3] = normalize(v3, x + 3);
+            }
         }
         for (; x < width; ++x) {
             const int lane = x & 3;
             const auto* g = reinterpret_cast<const uchar*>(rawRow + (x / 4) * 5);
             const unsigned v = (unsigned(g[lane]) << 2) | ((g[4] >> (lane * 2)) & 0x03U);
-            out[x] = normLut[v];
+            out[x] = normalize(v, x);
         }
         break;
     }
@@ -131,12 +159,17 @@ void unpackBayerRowNormalized(const char* rawRow, int width, const RawImageParam
             const uchar low = p[2];
             const unsigned v0 = (unsigned(p[0]) << 4) | (low & 0x0FU);
             const unsigned v1 = (unsigned(p[1]) << 4) | (low >> 4);
-            out[x + 0] = normLut[v0];
-            out[x + 1] = normLut[v1];
+            if (!perChannelBlack && normLut) {
+                out[x + 0] = normLut[v0];
+                out[x + 1] = normLut[v1];
+            } else {
+                out[x + 0] = normalize(v0, x + 0);
+                out[x + 1] = normalize(v1, x + 1);
+            }
         }
         if (x < width) {
             const unsigned v0 = (unsigned(p[0]) << 4) | (p[2] & 0x0FU);
-            out[x] = normLut[v0];
+            out[x] = normalize(v0, x);
         }
         break;
     }
@@ -146,11 +179,19 @@ void unpackBayerRowNormalized(const char* rawRow, int width, const RawImageParam
         const quint16 mask = validBits < 16 ? static_cast<quint16>((1U << validBits) - 1U) : 0xFFFFU;
         const bool msb = parameters.msbAligned;
         const bool le = parameters.littleEndian;
-        if (normLut) {
+        if (!perChannelBlack && normLut) {
             for (int x = 0; x < width; ++x) {
                 quint16 v = read16(rawRow + x * 2, le);
                 if (validBits < 16) v = msb ? static_cast<quint16>(v >> shift) : static_cast<quint16>(v & mask);
                 out[x] = normLut[v];
+            }
+        } else if (perChannelBlack) {
+            for (int x = 0; x < width; ++x) {
+                quint16 v = read16(rawRow + x * 2, le);
+                if (validBits < 16) v = msb ? static_cast<quint16>(v >> shift) : static_cast<quint16>(v & mask);
+                const bool oddCol = ((x / blockEdge) & 1) != 0;
+                out[x] = std::clamp((float(v) - (oddCol ? b1 : b0)) * (oddCol ? inv1 : inv0),
+                                    0.0F, 1.0F);
             }
         } else {
             for (int x = 0; x < width; ++x) {
@@ -233,9 +274,10 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
     // Precompute sensor normalization LUT for <=12-bit RAW formats.
     const int maxRawSample = parameters.maximumSampleValue();
     std::vector<float> normLut;
-    if (parameters.format == RawPixelFormat::MipiRaw10 ||
-        parameters.format == RawPixelFormat::MipiRaw12 ||
-        (parameters.format == RawPixelFormat::Raw16 && maxRawSample <= 4095)) {
+    if (!parameters.hasChannelBlackOffsets() &&
+        (parameters.format == RawPixelFormat::MipiRaw10 ||
+         parameters.format == RawPixelFormat::MipiRaw12 ||
+         (parameters.format == RawPixelFormat::Raw16 && maxRawSample <= 4095))) {
         const int lutCount = std::max(4096, maxRawSample + 1);
         normLut.resize(static_cast<std::size_t>(lutCount));
         for (int v = 0; v < lutCount; ++v) {
@@ -325,7 +367,7 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
             const std::size_t slot = static_cast<std::size_t>(clampedY % windowSize);
             float* buf = ringStorage.data() + slot * static_cast<std::size_t>(paddedWidth);
             if (ringRowIndex[slot] != clampedY) {
-                unpackBayerRowNormalized(basePtr + clampedY * stride, width, parameters,
+                unpackBayerRowNormalized(basePtr + clampedY * stride, clampedY, width, parameters,
                                          buf, radius, blackF, invRange, normLutPtr);
                 ringRowIndex[slot] = clampedY;
             }
@@ -569,6 +611,7 @@ BayerEvaluatedPixel evaluateBayerPixel(const RawPlaneAccessor& accessor,
     std::array<double, 3> sums{};
     std::array<double, 3> peaks{};
     std::array<int, 3> counts{};
+    const bool perChannelBlack = parameters.hasChannelBlackOffsets();
     const int radius = bayerSampleBlockSize(parameters.bayerSampling);
     const int maxX = std::max(0, parameters.size.width() - 1);
     const int maxY = std::max(0, parameters.size.height() - 1);
@@ -581,9 +624,19 @@ BayerEvaluatedPixel evaluateBayerPixel(const RawPlaneAccessor& accessor,
             const std::size_t index = bayerSample->channel == BayerSampleChannel::Red
                                           ? 0
                                       : bayerSample->channel == BayerSampleChannel::Blue ? 2 : 1;
-            const double sample = invLevelRange > 0.0
-                ? std::clamp((bayerSample->value - parameters.blackLevel) * invLevelRange, 0.0, 1.0)
-                : 0.0;
+            double sample = 0.0;
+            if (perChannelBlack) {
+                const std::size_t site =
+                    static_cast<std::size_t>((((sy / radius) & 1) << 1) | ((sx / radius) & 1));
+                const double black =
+                    static_cast<double>(parameters.blackLevel + parameters.channelBlackOffsets[site]);
+                const double range = static_cast<double>(white) - black;
+                sample = range > 0.0 ? std::clamp((bayerSample->value - black) / range, 0.0, 1.0) : 0.0;
+            } else {
+                sample = invLevelRange > 0.0
+                    ? std::clamp((bayerSample->value - parameters.blackLevel) * invLevelRange, 0.0, 1.0)
+                    : 0.0;
+            }
             sums[index] += sample;
             peaks[index] = std::max(peaks[index], sample);
             ++counts[index];

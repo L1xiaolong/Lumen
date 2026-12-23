@@ -15,6 +15,7 @@ layout(std140, binding = 3) uniform PrimaryBayerParameters {
     mat3 primaryColorCorrection;
     mat3 primaryDisplayGamut;
     vec4 primaryDisplayColorParams;
+    vec4 primaryChannelBlackOffsets;
 };
 layout(std140, binding = 4) uniform CandidateBayerParameters {
     vec4 candidateImageAndStorage;
@@ -24,6 +25,7 @@ layout(std140, binding = 4) uniform CandidateBayerParameters {
     mat3 candidateColorCorrection;
     mat3 candidateDisplayGamut;
     vec4 candidateDisplayColorParams;
+    vec4 candidateChannelBlackOffsets;
 };
 layout(std140, binding = 5) uniform CompareParameters {
     vec4 compareParams;       // mode, split position, devicePixelRatio, unused
@@ -152,14 +154,27 @@ ivec2 candidatePixel(vec2 displayUv) {
 }
 
 float primaryDisplayValue(ivec2 pixel) {
-    float denominator = primaryLevelsAndGamma.y - primaryLevelsAndGamma.x;
-    return clamp((float(unpackPrimary(pixel)) - primaryLevelsAndGamma.x) / denominator, 0.0, 1.0);
+    int blockSize = max(int(round(primaryImageAndStorage.z)), 1);
+    int siteIndex = (((pixel.y / blockSize) & 1) << 1) | ((pixel.x / blockSize) & 1);
+    float offset = siteIndex == 0 ? primaryChannelBlackOffsets.x
+                 : siteIndex == 1 ? primaryChannelBlackOffsets.y
+                 : siteIndex == 2 ? primaryChannelBlackOffsets.z
+                                  : primaryChannelBlackOffsets.w;
+    float black = primaryLevelsAndGamma.x + offset;
+    return clamp((float(unpackPrimary(pixel)) - black) /
+                 max(primaryLevelsAndGamma.y - black, 1.0), 0.0, 1.0);
 }
 
 float candidateDisplayValue(ivec2 pixel) {
-    float denominator = candidateLevelsAndGamma.y - candidateLevelsAndGamma.x;
-    return clamp((float(unpackCandidate(pixel)) - candidateLevelsAndGamma.x) / denominator, 0.0,
-                 1.0);
+    int blockSize = max(int(round(candidateImageAndStorage.z)), 1);
+    int siteIndex = (((pixel.y / blockSize) & 1) << 1) | ((pixel.x / blockSize) & 1);
+    float offset = siteIndex == 0 ? candidateChannelBlackOffsets.x
+                 : siteIndex == 1 ? candidateChannelBlackOffsets.y
+                 : siteIndex == 2 ? candidateChannelBlackOffsets.z
+                                  : candidateChannelBlackOffsets.w;
+    float black = candidateLevelsAndGamma.x + offset;
+    return clamp((float(unpackCandidate(pixel)) - black) /
+                 max(candidateLevelsAndGamma.y - black, 1.0), 0.0, 1.0);
 }
 
 vec3 primaryDisplayRgb(vec2 displayUv) {

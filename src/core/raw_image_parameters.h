@@ -44,6 +44,9 @@ struct RawImageParameters {
     ImageOrientation orientation = ImageOrientation::Normal;
     int blackLevel = 0;
     int whiteLevel = 0;
+    // Additive per-CFA-site offsets relative to blackLevel, ordered [TL, TR, BL, BR] by
+    // ((y / blockSize) & 1) * 2 + ((x / blockSize) & 1). Zero leaves uniform blackLevel behavior.
+    std::array<int, 4> channelBlackOffsets{0, 0, 0, 0};
     bool demosaic = false;
     bool colorRendering = true; // Color the CFA samples when displaying headerless RAW without demosaicing.
     std::array<double, 3> whiteBalanceGains{1.0, 1.0, 1.0};
@@ -54,6 +57,7 @@ struct RawImageParameters {
     [[nodiscard]] int validBits() const;
     [[nodiscard]] bool hasValidBitLayout() const;
     [[nodiscard]] int maximumSampleValue() const;
+    [[nodiscard]] bool hasChannelBlackOffsets() const;
     [[nodiscard]] bool hasValidDisplayTransform() const;
     [[nodiscard]] bool hasValidOrientation() const;
     [[nodiscard]] bool hasValidBayerSampling() const;

@@ -29,6 +29,7 @@ layout(std140, binding = 7) uniform BayerParameters {
     mat3 colorCorrection;
     mat3 displayGamut;
     vec4 displayColorParams;
+    vec4 channelBlackOffsets;
 };
 
 layout(std140, binding = 8) uniform SourceParameters {
@@ -145,8 +146,15 @@ int cfaChannel(ivec2 pixel) {
 }
 
 float normalizedRaw(ivec2 pixel) {
-    return clamp((float(rawValueAt(pixel)) - levelsAndGamma.x) /
-                 (levelsAndGamma.y - levelsAndGamma.x), 0.0, 1.0);
+    int blockSize = max(int(round(imageAndStorage.z)), 1);
+    int siteIndex = (((pixel.y / blockSize) & 1) << 1) | ((pixel.x / blockSize) & 1);
+    float offset = siteIndex == 0 ? channelBlackOffsets.x
+                 : siteIndex == 1 ? channelBlackOffsets.y
+                 : siteIndex == 2 ? channelBlackOffsets.z
+                                  : channelBlackOffsets.w;
+    float black = levelsAndGamma.x + offset;
+    return clamp((float(rawValueAt(pixel)) - black) /
+                 max(levelsAndGamma.y - black, 1.0), 0.0, 1.0);
 }
 
 vec4 sampleBayer() {

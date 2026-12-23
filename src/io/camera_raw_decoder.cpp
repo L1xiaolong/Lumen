@@ -273,10 +273,22 @@ ImageOrientation cameraOrientation(int flip) {
     }
 }
 
-bool hasChannelBlackCalibration(const libraw_colordata_t& color) {
-    return std::any_of(std::begin(color.cblack) + 1, std::begin(color.cblack) + 4,
-                       [&](unsigned level) { return level != color.cblack[0]; }) ||
-           (color.cblack[4] != 0 && color.cblack[5] != 0);
+bool hasRepeatingBlackCalibration(const libraw_colordata_t& color) {
+    return color.cblack[4] != 0 && color.cblack[5] != 0;
+}
+
+QColorSpace embeddedPreviewColorSpace(const LibRaw& processor) {
+    const auto& color = processor.imgdata.color;
+    const unsigned commonSpace = processor.imgdata.makernotes.common.ColorSpace;
+    if (color.ExifColorSpace == LIBRAW_COLORSPACE_AdobeRGB ||
+        commonSpace == LIBRAW_COLORSPACE_AdobeRGB) {
+        return QColorSpace(QColorSpace::AdobeRgb);
+    }
+    if (color.ExifColorSpace == LIBRAW_COLORSPACE_sRGB ||
+        commonSpace == LIBRAW_COLORSPACE_sRGB) {
+        return QColorSpace(QColorSpace::SRgb);
+    }
+    return {};
 }
 
 QRect cameraImageArea(const libraw_data_t& data) {
@@ -360,10 +372,33 @@ std::optional<RawImageParameters> rawParametersFor(LibRaw& processor, const QRec
         parameters.validBitsOverride = validBits;
     }
     const auto& color = processor.imgdata.color;
-    const auto uniformBlack = hasChannelBlackCalibration(color) ? 0u : color.cblack[0];
-    parameters.blackLevel = static_cast<int>(std::min<quint64>(quint64(color.black) + uniformBlack, 65534u));
-    if (parameters.whiteLevel > parameters.blackLevel) {
-        parameters.whiteLevel = std::max(parameters.whiteLevel, parameters.blackLevel + 1);
+    if (!hasRepeatingBlackCalibration(color)) {
+        std::array<unsigned, 4> levels{};
+        unsigned minLevel = 65534u;
+        unsigned maxLevel = 0u;
+        for (int dy = 0; dy < 2; ++dy) {
+            for (int dx = 0; dx < 2; ++dx) {
+                const int ch = std::clamp(processor.COLOR(y + dy, x + dx), 0, 3);
+                const unsigned level = static_cast<unsigned>(
+                    std::min<quint64>(quint64(color.black) + color.cblack[ch], 65534u));
+                levels[static_cast<std::size_t>(dy * 2 + dx)] = level;
+                minLevel = std::min(minLevel, level);
+                maxLevel = std::max(maxLevel, level);
+            }
+        }
+        parameters.blackLevel = static_cast<int>(minLevel);
+        for (std::size_t i = 0; i < 4; ++i) {
+            parameters.channelBlackOffsets[i] = static_cast<int>(levels[i] - minLevel);
+        }
+        if (parameters.whiteLevel > parameters.blackLevel) {
+            parameters.whiteLevel = std::max(parameters.whiteLevel, static_cast<int>(maxLevel) + 1);
+        }
+    } else {
+        parameters.blackLevel = static_cast<int>(std::min<quint64>(quint64(color.black), 65534u));
+        parameters.channelBlackOffsets = {0, 0, 0, 0};
+        if (parameters.whiteLevel > parameters.blackLevel) {
+            parameters.whiteLevel = std::max(parameters.whiteLevel, parameters.blackLevel + 1);
+        }
     }
 
     // Canon often stores gains with green at 1024. The renderer expects relative RGB gains.
@@ -503,6 +538,7 @@ void applyProcessingParameters(RawImageParameters& parameters, const RawImagePar
     parameters.bayerSampling = requested.bayerSampling;
     parameters.blackLevel = requested.blackLevel;
     parameters.whiteLevel = requested.whiteLevel;
+    parameters.channelBlackOffsets = requested.channelBlackOffsets;
     parameters.validBitsOverride = requested.validBitsOverride;
     parameters.whiteBalanceGains = requested.whiteBalanceGains;
     parameters.colorCorrectionMatrix = requested.colorCorrectionMatrix;
@@ -590,6 +626,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     // keep the fast embedded preview.
     const bool developPreview = rawParameters && request.rawParameters &&
         request.purpose == DecodePurpose::Preview;
+    bool usedFallbackUnpack = false;
 
     if (request.purpose != DecodePurpose::Full && !developPreview) {
         const QSize thumbSize(processor->imgdata.thumbnail.twidth, processor->imgdata.thumbnail.theight);
@@ -606,6 +643,10 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
                 QImage image = processedImageToQImage(*processed, &conversionError, request,
                                                       &hasExifTransform);
                 if (!image.isNull()) {
+                    if (!image.colorSpace().isValid()) {
+                        const QColorSpace containerSpace = embeddedPreviewColorSpace(*processor);
+                        if (containerSpace.isValid()) image.setColorSpace(containerSpace);
+                    }
                     EncodedColorManagement::normalizeToDisplay(image, metadata);
                     // Some embedded JPEGs are already oriented in their pixels.
                     const bool alreadyOriented = hasExifTransform ||
@@ -630,14 +671,17 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
                             .arg(libRawError(reopened))};
         }
         processor->imgdata.params.half_size = 1;
+        usedFallbackUnpack = true;
     }
 
     // Sixteen-bit output keeps the decoder's real sample depth for RAW inspection instead of
-    // quantizing every value to 8-bit display units.
+    // quantizing every value to 8-bit display units. Disable auto-bright so LibRaw fallbacks
+    // share the same linear [black, white] exposure contract as the Bayer renderer.
     processor->imgdata.params.output_bps = 16;
     processor->imgdata.params.output_color = 1;
     processor->imgdata.params.gamm[0] = 1.0 / 2.4;
     processor->imgdata.params.gamm[1] = 12.92;
+    processor->imgdata.params.no_auto_bright = 1;
     if (!applyOrientation) processor->imgdata.params.user_flip = 0;
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     const QSize rawSize(processor->imgdata.sizes.raw_width, processor->imgdata.sizes.raw_height);
@@ -653,16 +697,17 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     const QRect area = cameraImageArea(processor->imgdata);
     if (area.size() != active) metadata.sourceSize = orientedImageSize(area.size(), orientation);
     const auto nativeProcessing = rawParametersFor(*processor, area, applyOrientation);
-    const bool channelBlack = hasChannelBlackCalibration(processor->imgdata.color);
-    // LibRaw can apply channel-specific and repeating black corrections. Keep its developed
-    // bitmap for files requiring them, with the unmodified mosaic retained for source probing.
-    const bool useLibRawDevelopment = channelBlack && !request.rawParameters;
+    const bool repeatingBlack = hasRepeatingBlackCalibration(processor->imgdata.color);
+    // Keep LibRaw's developed bitmap only for repeating 2D black-level tables; standard
+    // 2x2 per-channel black offsets are applied directly by the GPU/CPU Bayer pipeline.
+    const bool useLibRawDevelopment = repeatingBlack && !request.rawParameters;
     rawParameters = nativeProcessing;
     if (rawParameters && request.rawParameters) {
         applyProcessingParameters(*rawParameters, *request.rawParameters);
     }
+    const bool needsMosaic = request.purpose == DecodePurpose::Full || developPreview || usedFallbackUnpack;
     std::shared_ptr<PlaneBufferSet> mosaic;
-    if (rawParameters && (request.purpose == DecodePurpose::Full || developPreview)) {
+    if (rawParameters && needsMosaic) {
         mosaic = mosaicPlanes(*processor, *rawParameters, area);
         if (mosaic) {
             rawParameters->rowStride = static_cast<qsizetype>(area.width()) * 2;
@@ -671,7 +716,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
         }
     }
 
-    if (mosaic && rawParameters && !channelBlack && request.sourceCache && !request.isCancelled()) {
+    if (mosaic && rawParameters && !repeatingBlack && request.sourceCache && !request.isCancelled()) {
         auto source = std::make_shared<SourceFrame>();
         source->planes = std::make_shared<PlaneBufferSet>(*mosaic);
         source->parameters = rawParameters;
@@ -703,7 +748,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     }
 
     if (mosaic && rawParameters && rawParameters->demosaic && !useLibRawDevelopment &&
-        (request.purpose == DecodePurpose::Full || developPreview)) {
+        needsMosaic) {
         const QSize maximum = request.maximumSize.isEmpty() && !request.requireDisplayImage ? QSize(960, 720)
                                                              : request.maximumSize;
         const QSize fallbackSize = maximum.isEmpty() ? QSize{}
@@ -762,7 +807,7 @@ QStringList CameraRawDecoder::supportedSuffixes() {
 }
 
 QString CameraRawDecoder::cacheIdentity() const {
-    return QStringLiteral("camera-raw-v11|libraw-%1|display-%2|orientation-%3|embedded-%4")
+    return QStringLiteral("camera-raw-v12|libraw-%1|display-%2|orientation-%3|embedded-%4")
         .arg(QString::fromLatin1(libraw_version()),
              displayColorSpaceKey(currentDisplayColorSpace()))
         .arg(QtImageDecoder::autoOrientationEnabled()).arg(EncodedColorManagement::isEnabled());

@@ -109,7 +109,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     directoryWatcher_ = new QFileSystemWatcher(this);
     galleryUpgradeTimer_ = new QTimer(this);
     galleryUpgradeTimer_->setSingleShot(true);
-    galleryUpgradeTimer_->setInterval(250);
+    galleryUpgradeTimer_->setInterval(30);
     connect(galleryUpgradeTimer_, &QTimer::timeout, this, [this] {
         if (!galleryFrame_ || galleryFullRequested_ || galleryFullResolution_) return;
         if (loader_->fastScrolling() || loader_->hasInteractiveWork()) galleryUpgradeTimer_->start();

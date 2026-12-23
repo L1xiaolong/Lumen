@@ -146,7 +146,13 @@ bool isHighBitDepthImageFormat(QImage::Format format) {
 bool frameNeedsHighBitDepth(const ImageFramePtr& frame) {
     if (!frame) return false;
     if (frame->descriptor.validBits > 8) return true;
-    if (frame->rawParameters && frame->rawParameters->validBits() > 8) return true;
+    // Only require an RGBA16F render target for rawParameters when rendering directly
+    // from native sensor/P010 planes; 8-bit embedded RAW JPEG previews stay RGBA8.
+    if (frame->rawParameters && frame->rawParameters->validBits() > 8 &&
+        (supportsGpuBayer(frame) ||
+         (supportsGpuYuv(frame) && frame->rawParameters->format == RawPixelFormat::P010))) {
+        return true;
+    }
     if (!frame->uploadImage.isNull() && isHighBitDepthImageFormat(frame->uploadImage.format()))
         return true;
     if (const QImage* image = frame->qImage(); image && isHighBitDepthImageFormat(image->format()))

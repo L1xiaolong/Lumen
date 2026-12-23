@@ -1460,6 +1460,19 @@ qsizetype ImageLoader::estimatedFullFrameCost(const ImageFrame& preview) {
     if (sourceSize.isEmpty()) {
         return 0;
     }
+    // Demosaiced camera RAW frames render directly from the sensor mosaic on the GPU
+    // and retain only a bounded 960x720 CPU fallback rather than a full-size bitmap.
+    if (preview.rawParameters && !preview.rawParameters->isYuv() &&
+        preview.rawParameters->demosaic &&
+        !RawPresetStore::isHeaderlessImage(preview.metadata.path)) {
+        const auto source = frameByteSize(*preview.rawParameters);
+        const QSize fallbackSize = sourceSize.scaled(QSize(960, 720), Qt::KeepAspectRatio)
+                                       .boundedTo(sourceSize);
+        const qsizetype fallbackBytes = estimatedPixelBytes(fallbackSize, 4);
+        if (source <= 0 || source > std::numeric_limits<qsizetype>::max() - fallbackBytes)
+            return std::numeric_limits<qsizetype>::max();
+        return source + fallbackBytes;
+    }
     // RGBA64 retains native samples plus its prepared half-float upload buffer.
     qsizetype bytesPerPixel = preview.descriptor.storageBits > 8 ? 16 : 4;
     if (const auto* image = preview.qImage()) {
@@ -1493,6 +1506,14 @@ qsizetype ImageLoader::estimatedFullFrameCost(const ImageFrame& preview) {
 qsizetype ImageLoader::estimatedFullTextureCost(const ImageFrame& preview) {
     const QSize size = preview.rawParameters ? preview.rawParameters->size
                        : preview.metadata.sourceSize.isValid() ? preview.metadata.sourceSize : preview.descriptor.size;
+    if (preview.rawParameters && !preview.rawParameters->isYuv() &&
+        preview.rawParameters->demosaic &&
+        !RawPresetStore::isHeaderlessImage(preview.metadata.path)) {
+        constexpr qsizetype dummyTextures = 64;
+        const auto rawBytes = frameByteSize(*preview.rawParameters);
+        return rawBytes <= 0 || rawBytes > std::numeric_limits<qsizetype>::max() - dummyTextures
+            ? std::numeric_limits<qsizetype>::max() : rawBytes + dummyTextures;
+    }
     int bytesPerPixel = preview.descriptor.storageBits > 8 ? 8 : 4;
     if (preview.descriptor.sampleType == SampleType::Float && preview.descriptor.storageBits > 16)
         bytesPerPixel = 16;
@@ -1515,13 +1536,22 @@ qsizetype ImageLoader::estimatedFullTextureCost(const ImageFrame& preview) {
 
 bool ImageLoader::canAutomaticallyLoadFull(
     const QVector<ImageFramePtr>& previewFrames) const {
-    const auto resident = residentResourceBytes();
-    if (previewFrames.isEmpty() || fastScrolling() || hasInteractiveWork() || resident > memoryBudget_) return false;
+    if (previewFrames.isEmpty() || fastScrolling() || hasInteractiveWork()) return false;
+    qsizetype activePreviewBytes = 0;
+    for (const ImageFramePtr& frame : previewFrames) {
+        if (!frame) return false;
+        const qsizetype frameBytes = frame->byteSize();
+        if (frameBytes > 0 && frameBytes <= std::numeric_limits<qsizetype>::max() - activePreviewBytes)
+            activePreviewBytes += frameBytes;
+    }
+    // Evictable background caches (thumbnails, prefetched neighbors, inactive full frames)
+    // must not starve the active foreground image's automatic full-resolution upgrade.
+    const auto rawResident = residentResourceBytes();
+    const auto evictableCacheBytes = std::max<qsizetype>(0, cacheAccounting_->bytes() - activePreviewBytes);
+    const auto resident = std::max(activePreviewBytes, rawResident - evictableCacheBytes);
+    if (resident > memoryBudget_) return false;
     qsizetype total = 0, prospective = resident;
     for (const ImageFramePtr& frame : previewFrames) {
-        if (!frame) {
-            return false;
-        }
         const qsizetype cost = estimatedFullFrameCost(*frame);
         if (cost <= 0 || cost > automaticFullLoadBudget_ - total) {
             return false;
@@ -1530,7 +1560,6 @@ bool ImageLoader::canAutomaticallyLoadFull(
         const auto gpu = estimatedFullTextureCost(*frame);
         // Preserve old preview pixels/textures until the new upload is complete.
         if (cost > memoryBudget_ - prospective || gpu > memoryBudget_ - prospective - cost) {
-
             return false;
         }
         prospective += cost + gpu;

@@ -38,7 +38,7 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
     backgroundPool_.setMaxThreadCount(2);
     backgroundPool_.setExpiryTimeout(10'000);
     fullLoadTimer_.setSingleShot(true);
-    fullLoadTimer_.setInterval(250);
+    fullLoadTimer_.setInterval(30);
     connect(loader_, &ImageLoader::rawParametersChanged, this, [this](const QString& path) {
         if (!rawFile() || QFileInfo(currentPath()).absoluteFilePath() != path) return;
         if (RawImageDecoder::isRockchipRaw(path)) loadFlatFrame(frameIndex_);
@@ -63,6 +63,8 @@ FullScreenController::FullScreenController(ImageLoader* loader, QObject* parent)
         }
         if (frame_->needsPngDetail() || loader_->canAutomaticallyLoadFull({frame_})) {
             requestFullFrame(currentPath(), generation_);
+        } else {
+            loader_->prefetchAdjacentImages(paths_, currentIndex_, frame_->descriptor.size);
         }
     });
 }
@@ -165,7 +167,7 @@ void FullScreenController::replacePathsKeepingCurrent(QStringList paths) {
     if (paths_ == paths && currentIndex_ == static_cast<int>(index)) return;
     paths_ = std::move(paths);
     currentIndex_ = static_cast<int>(index);
-    if (frame_ && !panoramaEnabled_)
+    if (frame_ && !panoramaEnabled_ && (fullRequested_ || !fullLoadTimer_.isActive()))
         loader_->prefetchAdjacentImages(paths_, currentIndex_, frame_->descriptor.size);
     emit stateChanged();
 }
@@ -611,9 +613,17 @@ void FullScreenController::requestPreview(const QString& path, quint64 generatio
                     self->requestPreview(path, generation, size, false);
             });
         } else {
-            self->scheduleFullFrame(path, generation);
-            self->loader_->prefetchAdjacentImages(self->paths_, self->currentIndex_,
-                                                 self->frame_->descriptor.size);
+            // Defer adjacent prefetch until the foreground full decode finishes (or is skipped)
+            // so neighbor decodes never compete for disk, CPU, or memory budget.
+            const bool alreadyFull = self->frame_->mappedPixels.isNull() &&
+                                     !self->frame_->sourceSamplesPending &&
+                                     self->frame_->descriptor.size == self->imageSize();
+            if (alreadyFull) {
+                self->loader_->prefetchAdjacentImages(self->paths_, self->currentIndex_,
+                                                      self->frame_->descriptor.size);
+            } else {
+                self->scheduleFullFrame(path, generation);
+            }
         }
     };
     const RequestOptions options{LoadCategory::Interactive, quick ? 30 : 20, QStringLiteral("fullscreen-preview")};
@@ -721,6 +731,8 @@ void FullScreenController::requestFullFrame(const QString& path, quint64 generat
         self->discoverSequence(*result.frame);
         self->refreshCanvas(false);
         emit self->stateChanged();
+        self->loader_->prefetchAdjacentImages(self->paths_, self->currentIndex_,
+                                              self->frame_->descriptor.size);
     }, RequestOptions{LoadCategory::Interactive, 0, QStringLiteral("fullscreen-full")});
 }
 

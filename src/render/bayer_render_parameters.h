@@ -36,10 +36,12 @@ struct alignas(16) BayerRenderUniforms {
     std::array<float, 4> displayGamutCol2{};
     // [displayTransferEnum, wideGamutFlag, 0, 0]
     std::array<float, 4> displayColorParams{};
+    // Additive per-CFA-site black offsets relative to levelsAndOrientation.x [TL, TR, BL, BR].
+    std::array<float, 4> channelBlackOffsets{};
 };
 
 static_assert(alignof(BayerRenderUniforms) == 16, "std140 uniform block must be 16-byte aligned");
-static_assert(sizeof(BayerRenderUniforms) == 176, "BayerRenderUniforms size must match 176-byte std140 UBO");
+static_assert(sizeof(BayerRenderUniforms) == 192, "BayerRenderUniforms size must match 192-byte std140 UBO");
 static_assert(std::is_trivially_copyable_v<BayerRenderUniforms>, "UBO must be trivially copyable");
 static_assert(offsetof(BayerRenderUniforms, packing) == 16, "std140 offset mismatch");
 static_assert(offsetof(BayerRenderUniforms, levelsAndOrientation) == 32, "std140 offset mismatch");
@@ -47,12 +49,13 @@ static_assert(offsetof(BayerRenderUniforms, whiteBalance) == 48, "std140 offset 
 static_assert(offsetof(BayerRenderUniforms, ccmCol0) == 64, "std140 offset mismatch");
 static_assert(offsetof(BayerRenderUniforms, displayGamutCol0) == 112, "std140 offset mismatch");
 static_assert(offsetof(BayerRenderUniforms, displayColorParams) == 160, "std140 offset mismatch");
+static_assert(offsetof(BayerRenderUniforms, channelBlackOffsets) == 176, "std140 offset mismatch");
 
 [[nodiscard]] BayerRenderUniforms
 makeBayerRenderUniforms(const RawImageParameters& parameters,
                         BayerRaw16Storage raw16Storage = BayerRaw16Storage::BytePairsR8);
 
-[[nodiscard]] std::array<float, 44>
+[[nodiscard]] std::array<float, 48>
 makeBayerRenderUniformData(const RawImageParameters& parameters,
                            BayerRaw16Storage raw16Storage = BayerRaw16Storage::BytePairsR8);
 
