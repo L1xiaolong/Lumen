@@ -612,6 +612,7 @@ Rectangle {
             sourceComponent: Component {
                 CompareStagingDock {
                     workspaceController: root.workspaceController
+                    availableWidth: Math.max(0, workspaceCard.width - 32)
                     compareShortcutText: root.configuredShortcutLabel("compare", "C")
                     iconPrefix: root.iconPrefix
                 }

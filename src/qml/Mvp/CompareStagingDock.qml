@@ -7,6 +7,7 @@ Rectangle {
     id: root
     objectName: "compareStagingDock"
     required property var workspaceController
+    required property real availableWidth
     property string compareShortcutText: "C"
     property string iconPrefix: Theme.iconPrefix
 
@@ -22,9 +23,9 @@ Rectangle {
     readonly property bool hasMatchSuggestion: !!crossPaneMatch && String(crossPaneMatch.path || "").length > 0
 
     visible: selectedCount > 0
-    width: Math.min(parent ? parent.width - 32 : 760, dockRow.implicitWidth + 18)
-    readonly property bool compactMode: (parent ? parent.width - 32 : 760) < 460
-    readonly property bool ultraCompactMode: (parent ? parent.width - 32 : 760) < 360
+    width: Math.min(availableWidth, dockRow.implicitWidth + 18)
+    readonly property bool compactMode: availableWidth < 460
+    readonly property bool ultraCompactMode: availableWidth < 360
     readonly property int maxVisibleSlots: ultraCompactMode ? 2 : 4
     height: 46
     radius: 23
