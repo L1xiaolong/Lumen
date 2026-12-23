@@ -807,7 +807,7 @@ QStringList CameraRawDecoder::supportedSuffixes() {
 }
 
 QString CameraRawDecoder::cacheIdentity() const {
-    return QStringLiteral("camera-raw-v12|libraw-%1|display-%2|orientation-%3|embedded-%4")
+    return QStringLiteral("camera-raw-v13|libraw-%1|display-%2|orientation-%3|embedded-%4")
         .arg(QString::fromLatin1(libraw_version()),
              displayColorSpaceKey(currentDisplayColorSpace()))
         .arg(QtImageDecoder::autoOrientationEnabled()).arg(EncodedColorManagement::isEnabled());

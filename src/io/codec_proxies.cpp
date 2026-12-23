@@ -55,7 +55,7 @@ QStringList CameraRawDecoder::supportedSuffixes() {
 }
 
 QString CameraRawDecoder::cacheIdentity() const {
-    return QStringLiteral("camera-raw-v11|libraw-%1|display-%2|orientation-%3|embedded-%4")
+    return QStringLiteral("camera-raw-v13|libraw-%1|display-%2|orientation-%3|embedded-%4")
         .arg(QStringLiteral(MVPVIEW_LIBRAW_VERSION),
              displayColorSpaceKey(currentDisplayColorSpace()))
         .arg(DecodeOptions::autoOrientationEnabled())

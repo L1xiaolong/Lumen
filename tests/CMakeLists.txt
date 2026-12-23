@@ -49,9 +49,19 @@ target_link_libraries(properties_export_test PRIVATE Qt6::Core)
 mvpview_enable_warnings(properties_export_test)
 add_test(NAME properties_export COMMAND properties_export_test)
 
+set(MVPVIEW_FLOW_TEST_IMAGE_ROOT "${PROJECT_SOURCE_DIR}/test_images")
+if(EXISTS "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}/89.CR2" AND
+   EXISTS "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}/eos-rp-complete.CR3")
+    add_executable(camera_raw_calibration_test camera_raw_calibration_test.cpp)
+    target_link_libraries(camera_raw_calibration_test PRIVATE mvpview_io)
+    mvpview_enable_warnings(camera_raw_calibration_test)
+    add_test(NAME camera_raw_calibration COMMAND camera_raw_calibration_test
+        "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}/89.CR2"
+        "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}/eos-rp-complete.CR3")
+endif()
+
 # End-to-end probe for the property export flow. Uses real images from the
 # optional local test_images directory when present.
-set(MVPVIEW_FLOW_TEST_IMAGE_ROOT "${PROJECT_SOURCE_DIR}/test_images")
 if(EXISTS "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}")
     add_executable(properties_export_flow_test
         properties_export_flow_test.cpp

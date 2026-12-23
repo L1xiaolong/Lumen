@@ -582,10 +582,11 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
     if (request.rawParameters && !RawPresetStore::isHeaderlessImage(request.path)) {
         // Keep discovered defaults in the cache key, but let the camera decoder
         // recompute them when unpacking reveals more about the sensor.
+        const QString parameterKey = PlatformPath::canonicalKey(sourceInfo.absolutePath);
         const QReadLocker lock(&rawParametersLock_);
-        const auto defaults = rawParameters_.constFind(sourceInfo.absolutePath);
+        const auto defaults = rawParameters_.constFind(parameterKey);
         if (defaults != rawParameters_.cend() &&
-            !rawParameterRevisions_.contains(sourceInfo.absolutePath) &&
+            !rawParameterRevisions_.contains(parameterKey) &&
             defaults->cacheKey() == request.rawParameters->cacheKey()) {
             request.rawParameters.reset();
         }
