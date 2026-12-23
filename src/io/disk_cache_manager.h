@@ -28,13 +28,14 @@ public:
 
     // Per-category soft quota derived proportionally from totalBudgetBytes().
     [[nodiscard]] static qint64 budgetFor(Category category);
+    [[nodiscard]] static QString directory(Category category);
 
     // Current aggregate disk usage across all cache directories under CacheLocation.
     [[nodiscard]] static qint64 currentUsageBytes();
 
     // Evicts oldest unpinned entries across all cache categories if total usage exceeds
     // totalBudgetBytes(). Safe to call from any background worker thread.
-    static void enforceGlobalQuota(const QString& keepPath = {});
+    static bool enforceGlobalQuota(const QString& keepPath = {}, qint64 incomingBytes = 0);
 
     // Dedicated volume-backed directory for edit undo snapshots (off Linux tmpfs /tmp).
     [[nodiscard]] static QString undoSnapshotsDirectory();

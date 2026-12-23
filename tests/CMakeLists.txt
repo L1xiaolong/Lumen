@@ -33,6 +33,12 @@ target_link_libraries(directory_snapshot_test PRIVATE mvpview_io)
 mvpview_enable_warnings(directory_snapshot_test)
 add_test(NAME directory_snapshot COMMAND directory_snapshot_test)
 
+add_executable(cache_regression_test cache_regression_test.cpp)
+target_link_libraries(cache_regression_test PRIVATE mvpview_io)
+mvpview_enable_warnings(cache_regression_test)
+add_test(NAME cache_regression COMMAND cache_regression_test)
+set_tests_properties(cache_regression PROPERTIES TIMEOUT 60)
+
 add_executable(properties_export_test
     properties_export_test.cpp
     ${PROJECT_SOURCE_DIR}/src/qml/properties_export.cpp

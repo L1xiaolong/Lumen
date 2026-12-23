@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
+#include <QDir>
 #include <QLocale>
 #include <QStringList>
 #include <QTime>
@@ -115,7 +116,7 @@ void requireDocumentLayout() {
              << rule(QLatin1Char('='))
              << QStringLiteral("  File:") + pad(7) + QStringLiteral("IMG_4012.jpg")
              << QStringLiteral("  Path:") + pad(7)
-                + QStringLiteral("/Users/li/Pictures/IMG_4012.jpg")
+                + QDir::toNativeSeparators(QStringLiteral("/Users/li/Pictures/IMG_4012.jpg"))
              << QStringLiteral("  Exported:") + pad(3)
                 + QLocale().toString(stamp, QLocale::ShortFormat)
              << QString() << QString()

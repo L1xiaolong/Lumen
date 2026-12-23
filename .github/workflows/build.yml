@@ -28,6 +28,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - name: Test startup log checks
+        if: runner.os == 'Windows'
+        run: python -m unittest discover -s tests -p test_release_gates.py
       - uses: jurplel/install-qt-action@v4
         if: runner.os == 'macOS'
         with:
@@ -142,3 +145,13 @@ jobs:
         shell: msys2 {0}
         # src/qml/.qmllint.ini enforces MaxWarnings=0 automatically.
         run: cmake --build --preset windows-msys2-debug --target LumenQml_qmllint
+      - name: Check thumbnail cache without fast PNG
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        env:
+          MSYS2_UCRT64: C:/msys64/ucrt64
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake --preset windows-msys2-debug -DLUMEN_ENABLE_FAST_PNG=OFF
+          cmake --build --preset windows-msys2-debug --target cache_regression_test png_viewport_test
+          ctest --test-dir build/windows-msys2-debug -R '^(cache_regression|png_viewport)$' --output-on-failure --no-tests=error

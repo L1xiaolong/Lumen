@@ -783,8 +783,8 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
         source.width() < 256 || source.height() < 128) return IndexedPngResult::Unavailable;
     const bool preview = source != overview.size() && output != source && output.width() <= overview.width() &&
                          output.height() <= overview.height() && overview.width() > 1 && overview.height() > 1;
-    const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    const QString path = root.isEmpty() ? QString{} : root + "/png-overviews-v1/" + key + ".idx8";
+    const QString root = DiskCacheManager::directory(DiskCacheManager::Category::PngOverview);
+    const QString path = root.isEmpty() ? QString{} : root + "/" + key + ".idx8";
     auto& pool = activeRasters();
     std::shared_ptr<Raster> raster;
     {
@@ -832,7 +832,7 @@ IndexedPngResult decodeIndexedPng(const DecodeRequest& request, QFile& file, con
             // The v1 cache held an uncompressed duplicate of the source. Only
             // retire the matching entry once the native decode has succeeded.
             if (!root.isEmpty()) {
-                const QString legacyPath = root + QStringLiteral("/png-rasters-v1/") + key + QStringLiteral(".pixels");
+                const QString legacyPath = DiskCacheManager::directory(DiskCacheManager::Category::PngRaster) + QLatin1Char('/') + key + QStringLiteral(".pixels");
                 QLockFile legacyLock(legacyPath + QStringLiteral(".lock"));
                 legacyLock.setStaleLockTime(30'000);
                 if (legacyLock.tryLock(0)) QFile::remove(legacyPath);

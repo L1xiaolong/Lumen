@@ -1504,7 +1504,9 @@ qsizetype ImageLoader::estimatedFullTextureCost(const ImageFrame& preview) {
         default: bytesPerPixel = 4; break;
         }
     } else if (preview.rawParameters) bytesPerPixel = 4;
-    auto cost = nominalGpuBytes(size, bytesPerPixel);
+    const bool mipmapped = bytesPerPixel == 4 && size.width() > 1 && size.height() > 1 &&
+                           !preview.rawParameters;
+    auto cost = nominalTextureBytes(size, bytesPerPixel, 1, mipmapped);
     if (preview.rawParameters) cost = std::max(cost, frameByteSize(*preview.rawParameters));
     constexpr qsizetype dummyTextures = 64;
     return cost > std::numeric_limits<qsizetype>::max() - dummyTextures

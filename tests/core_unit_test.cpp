@@ -4,6 +4,7 @@
 #include "core/display_histogram.h"
 #include "core/format_registry.h"
 #include "core/image_orientation.h"
+#include "core/nominal_gpu_bytes.h"
 #include "core/platform_path.h"
 #include "core/raw_image_parameters.h"
 #include "core/raw_plane_access.h"
@@ -16,6 +17,8 @@
 #include <QImage>
 #include <QString>
 
+#include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -155,6 +158,23 @@ void testRawParametersAndBayerRenderer() {
     const QImage rendered = renderBayerImage(validBytes, params);
     require(!rendered.isNull() && rendered.size() == QSize(4, 4),
             "valid 4x4 Bayer buffer must render 4x4 image");
+    params.validBitsOverride = 16;
+    params.whiteLevel = 65535;
+    params.demosaic = true;
+    for (int level : {0, 1, 4, 7, 8, 12, 127, 1023, 1024, 1025}) {
+        std::fill_n(pixels, 16, static_cast<quint16>(level));
+        const auto dark = renderBayerImage(validBytes, params);
+        const int expected = qRound(255 * std::pow(level / 65535.0, 1.0 / params.displayGamma));
+        require(std::abs(qRed(dark.pixel(1, 1)) - expected) <= 1, "Bayer shadow precision");
+    }
+}
+
+void testTextureBudget() {
+    require(nominalTextureBytes({5, 3}, 4, 1, true) == (15 + 2 + 1) * 4, "odd mip chain");
+    require(nominalTextureBytes({1, 4}, 4, 1, true) == 28, "thin mip chain");
+    require(nominalTextureBytes({5, 3}, 4, 2, false) == 120, "multisample texture");
+    require(nominalTextureBytes({INT_MAX, INT_MAX}, 8, 1, true) ==
+            std::numeric_limits<qsizetype>::max(), "texture budget overflow");
 }
 
 void testImageOrientation() {
@@ -223,6 +243,7 @@ int main() {
         testPlatformPath();
         testViewStateAndSyncGroup();
         testRawParametersAndBayerRenderer();
+        testTextureBudget();
         testImageOrientation();
         testHistogramAndPixelProbe();
         testWeightedLruCache();

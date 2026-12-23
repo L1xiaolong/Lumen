@@ -16,7 +16,7 @@
 namespace mvpview {
 
 // Single-file append-only thumbnail packfile with an in-memory O(1) hash index and
-// lock-free concurrent pread() reads on POSIX. Eliminates tens of thousands of tiny
+// concurrent pread() reads on POSIX. Eliminates tens of thousands of tiny
 // cache/.lock files, ENOENT format probes, and directory-listing evictions.
 class ThumbnailDiskCache final {
   public:
@@ -43,7 +43,9 @@ class ThumbnailDiskCache final {
     };
 
     bool ensureOpened() const;
-    void loadIndexFromPackLocked() const;
+    bool refreshPackLocked() const;
+    bool loadIndexFromPackLocked() const;
+    void closePackLocked() const;
     void compactIfNeeded() const;
     [[nodiscard]] QByteArray readPayload(qint64 offset, quint32 size) const;
 
@@ -53,7 +55,11 @@ class ThumbnailDiskCache final {
     mutable bool opened_ = false;
     mutable int posixReadFd_ = -1;
     mutable QFile packFile_;
+    mutable QFile guardFile_;
+    mutable quint64 generation_ = 0;
+    mutable qint64 nextQuotaCheck_ = 0;
     mutable qint64 packSize_ = 0;
+    mutable QMutex readerMutex_;
     mutable std::list<QByteArray> lruOrder_;
     mutable QHash<QByteArray, PackEntry> index_;
     mutable QMutex writeKeysMutex_;

@@ -209,15 +209,26 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
         displaySpace != DisplayColorSpace::Srgb && std::abs(parameters.displayGamma - 2.2) < 0.001;
     const double invGamma = 1.0 / std::max(parameters.displayGamma, 0.001);
 
-    // Precompute 4096-step gamma/transfer LUT (16x finer than 8-bit output).
+    // Use 16-bit spacing in the first 1/64 of the linear range. Uniform
+    // 12-bit spacing would map sensor values 1..7 to black before gamma.
     constexpr int kLutMax = 4096;
+    constexpr int kShadowMax = 1024;
     std::array<uchar, kLutMax + 1> encodeLut{};
-    for (int i = 0; i <= kLutMax; ++i) {
-        const double lin = static_cast<double>(i) / static_cast<double>(kLutMax);
+    std::array<uchar, kShadowMax + 1> shadowLut{};
+    const auto encode = [&](double lin) {
         const double enc = useDisplayTransfer ? encodeForDisplay(lin, targetTransfer)
                                               : std::pow(lin, invGamma);
-        encodeLut[static_cast<std::size_t>(i)] = static_cast<uchar>(toByte(enc));
-    }
+        return static_cast<uchar>(toByte(enc));
+    };
+    for (std::size_t i = 0; i < encodeLut.size(); ++i)
+        encodeLut[i] = encode(static_cast<double>(i) / kLutMax);
+    for (std::size_t i = 0; i < shadowLut.size(); ++i)
+        shadowLut[i] = encode(static_cast<double>(i) / 65535.0);
+    const auto displayByte = [&](float value) {
+        if (value < 1.0F / 64)
+            return shadowLut[static_cast<std::size_t>(value * 65535.0F + 0.5F)];
+        return encodeLut[static_cast<std::size_t>(value * kLutMax + 0.5F)];
+    };
 
     // Precompute sensor normalization LUT for <=12-bit RAW formats.
     const int maxRawSample = parameters.maximumSampleValue();
@@ -348,9 +359,9 @@ QImage convertBayer(const QByteArray& bytes, const RawImageParameters& parameter
             const float dG = std::clamp(gamut[3] * sR + gamut[4] * sG + gamut[5] * sB, 0.0F, 1.0F);
             const float dB = std::clamp(gamut[6] * sR + gamut[7] * sG + gamut[8] * sB, 0.0F, 1.0F);
 
-            dst[0] = encodeLut[static_cast<std::size_t>(dR * kLutMax + 0.5F)];
-            dst[1] = encodeLut[static_cast<std::size_t>(dG * kLutMax + 0.5F)];
-            dst[2] = encodeLut[static_cast<std::size_t>(dB * kLutMax + 0.5F)];
+            dst[0] = displayByte(dR);
+            dst[1] = displayByte(dG);
+            dst[2] = displayByte(dB);
             dst[3] = 255;
         };
 

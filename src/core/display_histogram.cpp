@@ -447,7 +447,20 @@ DisplayHistogram analyzeRegionImpl(const ImageFrame& frame, const QRectF& normal
 
     QImage sampledBuffer;
     bool sampledGridDirect = false;
-    if (tiles) {
+    if (tiles && tiles->prefersBulkSampling()) {
+        if (cancelled && cancelled()) return {};
+        sampledBuffer = tiles->read(result.analyzedRegion, {sampleColumns, sampleRows});
+        if (sampledBuffer.isNull()) return {};
+        if (mappedNeedsColorConvert) {
+            if (!sampledBuffer.colorSpace().isValid()) sampledBuffer.setColorSpace(QColorSpace::SRgb);
+            sampledBuffer.convertToColorSpace(displaySpace);
+        }
+        sampledBuffer.convertTo(targetFormat);
+        if (sampledBuffer.isNull() || sampledBuffer.format() != targetFormat) return {};
+        source = &sampledBuffer;
+        indexed = false;
+        sampledGridDirect = true;
+    } else if (tiles) {
         if (mappedNeedsColorConvert) {
             const auto space = source->colorSpace().isValid() ? source->colorSpace() : QColorSpace(QColorSpace::SRgb);
             sampleTransform = space.transformationToColorSpace(displaySpace);

@@ -323,7 +323,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         case QRhiTexture::RGBA32F: channels = 16; break;
         default: break;
         }
-        return nominalGpuBytes(texture->pixelSize(), channels, texture->sampleCount());
+        return nominalTextureBytes(texture->pixelSize(), channels, texture->sampleCount(),
+                                   texture->flags().testFlag(QRhiTexture::MipMapped));
     }
 
     // Called only in initialize/render, where Qt permits querying target resources.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import subprocess
 import sys
@@ -114,32 +115,39 @@ def check_macos_thin_arm64(app_bundle: Path) -> list[str]:
     return violations
 
 
-def check_startup_log(log_path: Path, max_first_frame_ms: float) -> list[str]:
-    if not log_path.exists():
+def check_startup_log(log_path: Path, max_first_frame_ms: float, mode: str = "auto") -> list[str]:
+    if not log_path.is_file():
         return [f"Startup log not found: {log_path}"]
-    first_frame_ms: float | None = None
+    viewer = False
+    timings: dict[str, float] = {}
     for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        event = record.get("event") or record.get("name") or ""
-        if event in ("window.first_frame", "startup.first_frame", "viewer.preview_ready"):
-            ms = record.get("elapsedMs")
-            if ms is None and isinstance(record.get("context"), dict):
-                ms = record["context"].get("elapsedMs")
-            if isinstance(ms, (int, float)):
-                first_frame_ms = float(ms)
-                break
-    if first_frame_ms is None:
-        return [f"No first-frame startup event found in {log_path}"]
-    if first_frame_ms > max_first_frame_ms:
-        return [
-            f"Startup regression: first frame {first_frame_ms:.1f} ms > budget {max_first_frame_ms:.1f} ms"
-        ]
+        if not isinstance(record, dict):
+            continue
+        event = record.get("event") or record.get("name")
+        if not isinstance(event, str):
+            continue
+        viewer |= event in {"viewer.open", "viewer.image_requested", "viewer.preview_ready",
+                            "viewer.first_image_drawn", "viewer.first_image_submitted"}
+        ms = record.get("elapsedMs")
+        if ms is None and isinstance(record.get("context"), dict):
+            ms = record["context"].get("elapsedMs")
+        if type(ms) in (float, int) and 0 <= ms < math.inf:
+            timings.setdefault(event, float(ms))
+
+    if mode == "viewer" or (mode == "auto" and viewer):
+        expected = "viewer.first_image_submitted"
+    else:
+        expected = "window.first_frame" if "window.first_frame" in timings else "startup.first_frame"
+    if expected not in timings:
+        return [f"Missing {expected} in {log_path} (enable LUMEN_STARTUP_TRACE=1)"]
+    elapsed = timings[expected]
+    print(f"[gate] {expected}: {elapsed:.1f} ms")
+    if elapsed > max_first_frame_ms:
+        return [f"Startup regression: {expected} {elapsed:.1f} ms > budget {max_first_frame_ms:.1f} ms"]
     return []
 
 
@@ -151,6 +159,7 @@ def main() -> int:
     parser.add_argument("--max-installer-mib", type=float, default=0.0, help="Max installer size (MiB)")
     parser.add_argument("--forbid-icu", action="store_true", help="Fail if ICU DLLs are present")
     parser.add_argument("--require-thin-arm64", action="store_true", help="Fail if x86_64 Mach-O slices exist")
+    parser.add_argument("--startup-mode", choices=["viewer", "workspace", "auto"], default="auto")
     parser.add_argument("--startup-log", type=Path, help="Optional JSONL startup log")
     parser.add_argument("--max-first-frame-ms", type=float, default=500.0, help="Startup budget (ms)")
     args = parser.parse_args()
@@ -179,7 +188,7 @@ def main() -> int:
                 )
 
     if args.startup_log:
-        failures.extend(check_startup_log(args.startup_log, args.max_first_frame_ms))
+        failures.extend(check_startup_log(args.startup_log, args.max_first_frame_ms, args.startup_mode))
 
     if failures:
         print("[gate] FAILED with violations:", file=sys.stderr)

@@ -256,7 +256,10 @@ jobs:
           test -s "$source_image"
           mv "$source_image" "$installer"
           hdiutil verify "$installer"
+          startup_log="$RUNNER_TEMP/lumen-startup.jsonl"
+          RUNS=1 STARTUP_LOG_OUT="$startup_log" bash scripts/measure_startup.sh dist/Lumen.app "$PWD/assets/brand/app_icon.png"
           python3 scripts/verify_release_gates.py \
+            --startup-log "$startup_log" --startup-mode viewer \
             --bundle dist/Lumen.app \
             --installer "$installer" \
             --max-bundle-mib 95 \
@@ -325,8 +328,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows packaging failed with exit code $LASTEXITCODE" }
           $installerPath = Join-Path $PWD "dist\$installerName"
           if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer was not created: $installerPath" }
+          $env:LUMEN_STARTUP_TRACE = "1"
+          $env:QSG_RHI_BACKEND = "d3d11"
+          $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = "1"
+          $start = Get-Date
+          $viewer = Start-Process -FilePath "dist\Lumen-windows-x64\Lumen.exe" -PassThru -WindowStyle Hidden -ArgumentList @(
+            "--screenshot", "`"$env:RUNNER_TEMP\lumen-first-frame.png`"", "--screenshot-native", "--screenshot-delay", "1800",
+            "--viewer", "`"$PWD\assets\brand\app_icon.png`""
+          )
+          if (-not $viewer.WaitForExit(30000) -or $viewer.ExitCode -ne 0) { throw "Viewer startup failed" }
+          $log = Get-ChildItem "$env:LOCALAPPDATA\MvpView\Lumen\diagnostics" -Recurse -Filter "log-*.jsonl" |
+            Where-Object { $_.LastWriteTime -ge $start } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $log) { throw "No startup trace from packaged viewer" }
           $gateArgs = @(
             "scripts/verify_release_gates.py",
+            "--startup-log", $log.FullName, "--startup-mode", "viewer",
             "--bundle", (Join-Path $PWD "dist\Lumen-windows-x64"),
             "--installer", $installerPath,
             "--max-bundle-mib", $(if ($env:WINDOWS_TOOLCHAIN -eq "msvc") { "90" } else { "140" }),

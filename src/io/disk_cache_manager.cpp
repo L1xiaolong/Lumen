@@ -60,48 +60,54 @@ qint64 DiskCacheManager::budgetFor(Category category) {
     return total / 5;
 }
 
+QString DiskCacheManager::directory(Category category) {
+    const QString root = cacheRoot();
+    if (root.isEmpty()) return {};
+    switch (category) {
+    case Category::Thumbnails: return root + QStringLiteral("/thumbnails-v3");
+    case Category::Panorama: return root + QStringLiteral("/panorama-v2");
+    case Category::PngRaster: return root + QStringLiteral("/png-rasters-v1");
+    case Category::JpegStripes: return root + QStringLiteral("/jpeg-stripes-v1");
+    case Category::PngOverview: return root + QStringLiteral("/png-overviews-v1");
+    }
+    return {};
+}
+
 qint64 DiskCacheManager::currentUsageBytes() {
     const QString root = cacheRoot();
     if (root.isEmpty()) return 0;
     qint64 total = 0;
-    const QStringList subdirs{
-        QStringLiteral("thumbnails-v3"),
-        QStringLiteral("panorama-tiles"),
-        QStringLiteral("png-rasters-v1"),
-        QStringLiteral("jpeg-stripes-v1"),
-        QStringLiteral("png-indexed"),
-    };
-    for (const QString& sub : subdirs) {
-        const QDir dir(root + QLatin1Char('/') + sub);
+    for (auto category : {Category::Thumbnails, Category::Panorama, Category::PngRaster,
+                          Category::JpegStripes, Category::PngOverview}) {
+        const QDir dir(directory(category));
         if (!dir.exists()) continue;
         total += directoryBytes(dir);
-        for (const auto& child : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        for (const auto& child : dir.entryInfoList(QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot)) {
             total += directoryBytes(QDir(child.absoluteFilePath()));
         }
     }
     return total;
 }
 
-void DiskCacheManager::enforceGlobalQuota(const QString& keepPath) {
+bool DiskCacheManager::enforceGlobalQuota(const QString& keepPath, qint64 incomingBytes) {
     static QMutex quotaMutex;
     const QMutexLocker guard(&quotaMutex);
     const QString root = cacheRoot();
-    if (root.isEmpty()) return;
-
-    const qint64 budget = totalBudgetBytes();
+    if (root.isEmpty() || incomingBytes < 0 || incomingBytes > totalBudgetBytes()) return false;
+    const qint64 budget = totalBudgetBytes() - incomingBytes;
     const QString canonicalKeep = keepPath.isEmpty() ? QString{} : QFileInfo(keepPath).absoluteFilePath();
 
     // Account for thumbnail packfile (managed via its own compactor) and collect evictable
     // file/directory cache entries from the other four cache subdirectories.
-    qint64 fixedBytes = 0;
-    const QFileInfo packInfo(root + QStringLiteral("/thumbnails-v3/thumbnails.pack"));
-    if (packInfo.exists()) fixedBytes += packInfo.size();
+    const QDir thumbnails(directory(Category::Thumbnails));
+    const qint64 fixedBytes = thumbnails.exists() ? directoryBytes(thumbnails) : 0;
 
+    if (fixedBytes > budget) return false;
     std::vector<CacheEntry> entries;
     qint64 evictableTotal = 0;
 
-    auto collectFiles = [&](const QString& subdir, const QStringList& filters) {
-        const QDir dir(root + QLatin1Char('/') + subdir);
+    auto collectFiles = [&](Category category, const QStringList& filters) {
+        const QDir dir(directory(category));
         if (!dir.exists()) return;
         for (const auto& info : dir.entryInfoList(filters, QDir::Files | QDir::NoDotAndDotDot)) {
             const qint64 sz = info.size();
@@ -110,13 +116,13 @@ void DiskCacheManager::enforceGlobalQuota(const QString& keepPath) {
             evictableTotal += sz;
         }
     };
-    collectFiles(QStringLiteral("png-rasters-v1"), {QStringLiteral("*.pixels")});
-    collectFiles(QStringLiteral("jpeg-stripes-v1"), {QStringLiteral("*.stripes")});
-    collectFiles(QStringLiteral("png-indexed"), {QStringLiteral("*.idx8")});
+    collectFiles(Category::PngRaster, {QStringLiteral("*.pixels")});
+    collectFiles(Category::JpegStripes, {QStringLiteral("*.stripes")});
+    collectFiles(Category::PngOverview, {QStringLiteral("*.idx8")});
 
-    const QDir panoDir(root + QStringLiteral("/panorama-tiles"));
+    const QDir panoDir(directory(Category::Panorama));
     if (panoDir.exists()) {
-        for (const auto& info : panoDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        for (const auto& info : panoDir.entryInfoList(QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot)) {
             if (info.fileName().size() != 64) continue;
             const qint64 sz = directoryBytes(QDir(info.absoluteFilePath()));
             entries.push_back({info.absoluteFilePath(), sz,
@@ -126,9 +132,9 @@ void DiskCacheManager::enforceGlobalQuota(const QString& keepPath) {
     }
 
     qint64 total = fixedBytes + evictableTotal;
-    if (total <= budget) return;
+    if (total <= budget) return true;
 
-    // Evict oldest entries across all categories first (global LRU).
+    // Evict oldest entries across all categories by modification time.
     std::sort(entries.begin(), entries.end(), [](const CacheEntry& a, const CacheEntry& b) {
         return a.modifiedMs < b.modifiedMs;
     });
@@ -150,6 +156,7 @@ void DiskCacheManager::enforceGlobalQuota(const QString& keepPath) {
             total -= entry.bytes;
         }
     }
+    return total <= budget;
 }
 
 QString DiskCacheManager::undoSnapshotsDirectory() {

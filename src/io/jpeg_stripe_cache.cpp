@@ -31,12 +31,12 @@ constexpr qint64 maxFile = 128LL << 20;
 constexpr quint32 signature = 0x4c535431;
 
 QString entryPath(const QString& path) {
-    const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const QString root = DiskCacheManager::directory(DiskCacheManager::Category::JpegStripes);
     if (root.isEmpty()) return {};
     const QFileInfo info(path);
     const QByteArray identity = info.absoluteFilePath().toUtf8() + '|' + QByteArray::number(info.size()) +
         '|' + QByteArray::number(info.lastModified().toMSecsSinceEpoch());
-    return root + QStringLiteral("/jpeg-stripes-v1/") +
+    return root + QLatin1Char('/') +
            QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex()) +
            QStringLiteral(".stripes");
 }

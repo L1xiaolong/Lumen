@@ -45,11 +45,12 @@ QString locatePlugin(const char* baseName) {
 }
 
 struct LoadedLibrary {
+    QMutex loadMutex;
     std::unique_ptr<QLibrary> library;
     bool attempted = false;
 };
 
-QLibrary* ensurePluginLoaded(const char* baseName) {
+QFunctionPointer resolvePluginSymbol(const char* baseName, const char* symbolName) {
     static QMutex mutex;
     static QHash<QString, std::shared_ptr<LoadedLibrary>> cache;
 
@@ -64,8 +65,7 @@ QLibrary* ensurePluginLoaded(const char* baseName) {
 
     // Serialize first load per plugin (different plugins can load concurrently if needed,
     // while avoiding double dlopen on the same library).
-    static QMutex loadMutex;
-    const QMutexLocker loadLock(&loadMutex);
+    const QMutexLocker loadLock(&slot->loadMutex);
     if (!slot->attempted) {
         slot->attempted = true;
         const QString path = locatePlugin(baseName);
@@ -80,14 +80,13 @@ QLibrary* ensurePluginLoaded(const char* baseName) {
             }
         }
     }
-    return slot->library.get();
+    return slot->library ? slot->library->resolve(symbolName) : nullptr;
 }
 
 } // namespace
 
 QFunctionPointer resolveCodecPluginSymbol(const char* pluginBaseName, const char* symbolName) {
-    QLibrary* library = ensurePluginLoaded(pluginBaseName);
-    return library ? library->resolve(symbolName) : nullptr;
+    return resolvePluginSymbol(pluginBaseName, symbolName);
 }
 
 } // namespace mvpview

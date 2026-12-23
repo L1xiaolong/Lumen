@@ -11,6 +11,8 @@ struct PngTiles {
     virtual ~PngTiles() = default;
     virtual QImage read(QRect region, QSize output) const = 0;
     virtual QColor pixel(QPoint point) const = 0;
+    // Sequential sources can produce a histogram grid in a single pass.
+    virtual bool prefersBulkSampling() const { return false; }
     virtual qsizetype cost() const = 0;
     QSize extent;
     QImage overview;

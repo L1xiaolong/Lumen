@@ -205,6 +205,11 @@ if(LUMEN_ENABLE_FAST_PNG)
             target_link_libraries(lumen_inflate PUBLIC libdeflate::libdeflate_static)
         endif()
         target_sources(mvpview_io PRIVATE png_indexed_decoder.cpp png_indexed_decoder.h)
+        # GCC's -O2 slows the PNG row reconstruction loop on large RGB previews.
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            set_property(SOURCE png_indexed_decoder.cpp APPEND PROPERTY
+                COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>")
+        endif()
         target_link_libraries(mvpview_io PRIVATE lumen_inflate)
         if(MVPVIEW_OPTIMIZE_SIZE)
             # Keep hot pixel-decoding and inflate loops optimized for throughput.

@@ -392,7 +392,7 @@ void trimCache(const QString& directory, qint64 reservation) {
             QDir(entry.absoluteFilePath()).removeRecursively();
         }
     }
-    DiskCacheManager::enforceGlobalQuota(directory);
+    DiskCacheManager::enforceGlobalQuota(directory, reservation);
 }
 
 } // namespace
@@ -484,13 +484,13 @@ QList<QSize> panoramaLevels(QSize source) {
 
 QString panoramaCacheDirectory(const QString& path) {
     const QFileInfo info(path);
-    const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const QString root = DiskCacheManager::directory(DiskCacheManager::Category::Panorama);
     if (root.isEmpty() || !info.isFile()) return {};
     QByteArray identity = info.absoluteFilePath().toUtf8();
     identity.append('\0').append(QByteArray::number(info.size()));
     identity.append('\0').append(QByteArray::number(info.lastModified().toMSecsSinceEpoch()));
     const auto key = QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex();
-    return root + QStringLiteral("/panorama-v2/") + QString::fromLatin1(key);
+    return root + QLatin1Char('/') + QString::fromLatin1(key);
 }
 
 QImage readPanoramaPreview(const QString& directory) {
@@ -702,6 +702,7 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
         }
     }
     if (cancelled() || !reader.finish() || panoramaCacheDirectory(path) != sourceIdentity) return false;
+    DiskCacheManager::enforceGlobalQuota(directory);
     const QWriteLocker writeGuard(&panoramaCacheLock());
     QSaveFile marker(directory + QStringLiteral("/complete"));
     return marker.open(QIODevice::WriteOnly) && marker.write("1", 1) == 1 && marker.commit();

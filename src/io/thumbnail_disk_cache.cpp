@@ -17,8 +17,22 @@
 #include <QStandardPaths>
 #include <QWriteLocker>
 
+#ifdef LUMEN_FAST_INDEXED_PNG
 #include <libdeflate.h>
+#else
+#include <zlib.h>
+#endif
+#ifdef MVPVIEW_JPEG_STRIPES
 #include <turbojpeg.h>
+#endif
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <sys/file.h>
+#include <cerrno>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -67,12 +81,99 @@ QByteArray keyDigest16(const QString& key) {
     return QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).left(16);
 }
 
-quint32 computeRecordCrc(const quint8 keyHash[16], const QByteArray& payload) {
-    uint32_t crc = libdeflate_crc32(0, keyHash, 16);
-    if (!payload.isEmpty()) {
-        crc = libdeflate_crc32(crc, payload.constData(), static_cast<std::size_t>(payload.size()));
+// Lock a stable sibling, not the pack inode that QSaveFile replaces. The OS
+// releases the lock after a crash. A generation change invalidates old handles.
+class PackLock {
+public:
+    explicit PackLock(QFile& file) : file_(file) {
+        if (!file.isOpen() && !file.open(QIODevice::ReadWrite | QIODevice::Unbuffered)) return;
+#ifdef Q_OS_WIN
+        handle_ = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
+        acquired = LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &range_) != 0;
+#else
+        do { acquired = ::flock(file.handle(), LOCK_EX) == 0; } while (!acquired && errno == EINTR);
+#endif
     }
-    return static_cast<quint32>(crc);
+    ~PackLock() {
+        if (!acquired) return;
+#ifdef Q_OS_WIN
+        UnlockFileEx(handle_, 0, 1, 0, &range_);
+#else
+        ::flock(file_.handle(), LOCK_UN);
+#endif
+    }
+    Q_DISABLE_COPY(PackLock)
+    bool acquired = false;
+private:
+    QFile& file_;
+#ifdef Q_OS_WIN
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+    OVERLAPPED range_{};
+#endif
+};
+
+bool openPack(QFile& file, const QString& path) {
+    constexpr auto mode = QIODevice::ReadWrite | QIODevice::Unbuffered;
+#ifdef Q_OS_WIN
+    // A peer may still be reading the old generation during an atomic swap.
+    // QFile's default sharing mode would prevent the replacement on Windows.
+    const auto native = QDir::toNativeSeparators(path);
+    HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()), GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_RDWR);
+    if (fd < 0) {
+        CloseHandle(handle);
+        return false;
+    }
+    if (file.open(fd, mode, QFileDevice::AutoCloseHandle)) return true;
+    _close(fd);
+    return false;
+#else
+    file.setFileName(path);
+    return file.open(mode);
+#endif
+}
+
+#ifdef Q_OS_WIN
+bool publishPack(const QString& staging, const QString& path) {
+    // MoveFileEx rejects an open destination even with FILE_SHARE_DELETE.
+    // Windows 10+ supports replacing its name while existing readers finish.
+    const auto source = QDir::toNativeSeparators(staging).toStdWString();
+    const auto target = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdWString();
+    HANDLE handle = CreateFileW(source.c_str(), DELETE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    const auto length = static_cast<DWORD>(target.size() * sizeof(wchar_t));
+    QByteArray storage(sizeof(FILE_RENAME_INFO) + length, 0);
+    auto* rename = reinterpret_cast<FILE_RENAME_INFO*>(storage.data());
+#if defined(FILE_RENAME_FLAG_POSIX_SEMANTICS) && NTDDI_VERSION >= 0x0A000002
+    constexpr auto renameEx = FileRenameInfoEx;
+    rename->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+#else
+    // Older SDK targets hide FileRenameInfoEx and the Flags union.
+    constexpr auto renameEx = static_cast<FILE_INFO_BY_HANDLE_CLASS>(22);
+    const DWORD flags = 0x1 | 0x2;
+    std::memcpy(storage.data(), &flags, sizeof(flags));
+#endif
+    rename->FileNameLength = length;
+    std::memcpy(rename->FileName, target.c_str(), length);
+    const bool replaced = SetFileInformationByHandle(handle, renameEx, rename,
+                                                      static_cast<DWORD>(storage.size()));
+    CloseHandle(handle);
+    return replaced || MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+#endif
+
+quint32 computeRecordCrc(const quint8 keyHash[16], const QByteArray& payload) {
+#ifdef LUMEN_FAST_INDEXED_PNG
+    const auto crc = libdeflate_crc32(0, keyHash, 16);
+    return libdeflate_crc32(crc, payload.constData(), static_cast<std::size_t>(payload.size()));
+#else
+    const auto crc = crc32(0, keyHash, 16);
+    return static_cast<quint32>(crc32(crc, reinterpret_cast<const Bytef*>(payload.constData()),
+                                     static_cast<uInt>(payload.size())));
+#endif
 }
 
 quint8 encodeColorSpaceTag(const QColorSpace& space) {
@@ -94,6 +195,7 @@ QColorSpace decodeColorSpaceTag(quint8 tag) {
     }
 }
 
+#ifdef MVPVIEW_JPEG_STRIPES
 struct ThreadTurboJpeg {
     tjhandle compressor = nullptr;
     tjhandle decompressor = nullptr;
@@ -188,6 +290,11 @@ QImage decodeJpegFast(const QByteArray& bytes) {
     return image;
 }
 
+#else
+bool encodeJpegFast(const QImage&, QByteArray&) { return false; }
+QImage decodeJpegFast(const QByteArray&) { return {}; }
+#endif
+
 bool imageHasNonOpaqueAlpha(const QImage& image) {
     if (!image.hasAlphaChannel()) return false;
     const QImage probe =
@@ -218,10 +325,11 @@ bool imageHasNonOpaqueAlpha(const QImage& image) {
 ThumbnailDiskCache::ThumbnailDiskCache(QString rootDirectory)
     : rootDirectory_(std::move(rootDirectory)) {
     if (rootDirectory_.isEmpty()) {
-        rootDirectory_ = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
-                         QStringLiteral("/thumbnails-v3");
+        rootDirectory_ = DiskCacheManager::directory(DiskCacheManager::Category::Thumbnails);
     }
+    if (rootDirectory_.isEmpty()) return;
     packPath_ = rootDirectory_ + QStringLiteral("/thumbnails.pack");
+    guardFile_.setFileName(packPath_ + QStringLiteral(".guard"));
     maintenancePool_.setMaxThreadCount(1);
     maintenancePool_.setExpiryTimeout(10'000);
 }
@@ -230,7 +338,15 @@ ThumbnailDiskCache::~ThumbnailDiskCache() {
     maintenancePool_.clear();
     maintenancePool_.waitForDone();
     const QWriteLocker lock(&lock_);
-    if (packFile_.isOpen()) packFile_.close();
+    closePackLocked();
+}
+
+void ThumbnailDiskCache::closePackLocked() const {
+    opened_ = false;
+    packSize_ = 0;
+    index_.clear();
+    lruOrder_.clear();
+    packFile_.close();
 #ifdef Q_OS_UNIX
     if (posixReadFd_ >= 0) {
         ::close(posixReadFd_);
@@ -246,63 +362,58 @@ bool ThumbnailDiskCache::ensureOpened() const {
     }
     const QWriteLocker wlock(&lock_);
     if (opened_) return true;
-    QDir().mkpath(rootDirectory_);
-    packFile_.setFileName(packPath_);
-    if (!packFile_.open(QIODevice::ReadWrite | QIODevice::Unbuffered)) {
-        return false;
+    if (rootDirectory_.isEmpty() || !QDir().mkpath(rootDirectory_)) return false;
+    PackLock guard(guardFile_);
+    return guard.acquired && refreshPackLocked();
+}
+
+bool ThumbnailDiskCache::refreshPackLocked() const {
+    // Caller owns the instance write lock and the cross-process pack lock.
+    quint64 epoch = 0;
+    if (guardFile_.size() != 0 && (!guardFile_.seek(0) ||
+        guardFile_.read(reinterpret_cast<char*>(&epoch), sizeof(epoch)) != sizeof(epoch))) return false;
+    if (opened_ && epoch != generation_) closePackLocked();
+    if (opened_) {
+        if (packFile_.size() == packSize_) return true;
+        if (packFile_.size() > packSize_) return loadIndexFromPackLocked();
+        closePackLocked();
     }
-    if (packFile_.size() < static_cast<qint64>(sizeof(PackFileHeader))) {
-        packFile_.resize(0);
-        const PackFileHeader hdr{kPackMagic, kPackVersion, 0};
-        if (packFile_.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr)) != sizeof(hdr) ||
-            !packFile_.flush()) {
-            packFile_.close();
-            return false;
-        }
-        packSize_ = sizeof(hdr);
+    if (!openPack(packFile_, packPath_)) return false;
+    const auto rollback = qScopeGuard([this] { if (!opened_) closePackLocked(); });
+    PackFileHeader hdr{};
+    if (packFile_.size() >= qint64(sizeof(hdr))) {
+        if (packFile_.read(reinterpret_cast<char*>(&hdr), sizeof(hdr)) != sizeof(hdr)) return false;
+        if (hdr.magic != kPackMagic || hdr.version != kPackVersion) return false;
     } else {
-        PackFileHeader hdr{};
-        packFile_.seek(0);
-        if (packFile_.read(reinterpret_cast<char*>(&hdr), sizeof(hdr)) != sizeof(hdr) ||
-            hdr.magic != kPackMagic || hdr.version != kPackVersion) {
-            packFile_.resize(0);
-            const PackFileHeader fresh{kPackMagic, kPackVersion, 0};
-            if (packFile_.write(reinterpret_cast<const char*>(&fresh), sizeof(fresh)) != sizeof(fresh) ||
-                !packFile_.flush()) {
-                packFile_.close();
-                return false;
-            }
-            packSize_ = sizeof(fresh);
-        } else {
-            loadIndexFromPackLocked();
-        }
+        hdr = {kPackMagic, kPackVersion, 0};
+        if (!packFile_.resize(0) || !packFile_.seek(0) ||
+            packFile_.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr)) != sizeof(hdr) ||
+            !packFile_.flush()) return false;
     }
+    generation_ = epoch;
+    packSize_ = sizeof(hdr);
+    if (!loadIndexFromPackLocked()) return false;
 #ifdef Q_OS_UNIX
-    const QByteArray nativePath = QFile::encodeName(packPath_);
-    posixReadFd_ = ::open(nativePath.constData(), O_RDONLY | O_CLOEXEC);
+    posixReadFd_ = ::dup(packFile_.handle());
 #endif
     opened_ = true;
     return true;
 }
 
-void ThumbnailDiskCache::loadIndexFromPackLocked() const {
-    index_.clear();
-    lruOrder_.clear();
+bool ThumbnailDiskCache::loadIndexFromPackLocked() const {
     const qint64 fileSize = packFile_.size();
-    qint64 offset = sizeof(PackFileHeader);
+    qint64 offset = packSize_;
     while (offset + static_cast<qint64>(sizeof(PackRecordHeader)) <= fileSize) {
-        if (!packFile_.seek(offset)) break;
+        if (!packFile_.seek(offset)) return false;
         PackRecordHeader rec{};
-        if (packFile_.read(reinterpret_cast<char*>(&rec), sizeof(rec)) != sizeof(rec)) break;
+        if (packFile_.read(reinterpret_cast<char*>(&rec), sizeof(rec)) != sizeof(rec)) return false;
         if (rec.magic != kRecordMagic || rec.payloadSize == 0 || rec.payloadSize > kMaxPayloadBytes) {
             // Stop at a partial tail record left by a crashed process and truncate cleanly.
-            packFile_.resize(offset);
             break;
         }
         const qint64 payloadOffset = offset + static_cast<qint64>(sizeof(PackRecordHeader));
         const qint64 nextOffset = payloadOffset + static_cast<qint64>(rec.payloadSize);
         if (nextOffset > fileSize) {
-            packFile_.resize(offset);
             break;
         }
         const QByteArray keyHash(reinterpret_cast<const char*>(rec.keyHash), 16);
@@ -319,7 +430,9 @@ void ThumbnailDiskCache::loadIndexFromPackLocked() const {
         });
         offset = nextOffset;
     }
+    if (offset < fileSize && !packFile_.resize(offset)) return false;
     packSize_ = offset;
+    return true;
 }
 
 QByteArray ThumbnailDiskCache::readPayload(qint64 offset, quint32 size) const {
@@ -337,7 +450,6 @@ QByteArray ThumbnailDiskCache::readPayload(qint64 offset, quint32 size) const {
         return data;
     }
 #endif
-    const QWriteLocker wlock(&lock_);
     if (!packFile_.isOpen() || !packFile_.seek(offset)) return {};
     if (packFile_.read(data.data(), data.size()) != data.size()) return {};
     return data;
@@ -349,18 +461,26 @@ QImage ThumbnailDiskCache::load(const QString& key) const {
     PackEntry entry{};
     QByteArray payload;
     {
-        const QReadLocker rlock(&lock_);
+        QReadLocker lock(&lock_);
+        if (!index_.contains(digest)) {
+            lock.unlock();
+            {
+                const QWriteLocker writeLock(&lock_);
+                PackLock guard(guardFile_);
+                if (!guard.acquired || !refreshPackLocked()) return {};
+            }
+            lock.relock();
+        }
         const auto found = index_.constFind(digest);
         if (found == index_.cend()) return {};
         entry = *found;
+        QMutexLocker reader(&readerMutex_);
+        lruOrder_.splice(lruOrder_.end(), lruOrder_, entry.lruIt);
 #ifdef Q_OS_UNIX
-        // Hold shared read lock across pread() so background compaction cannot swap fd mid-read.
+        if (posixReadFd_ >= 0) reader.unlock();
+#endif
         payload = readPayload(entry.payloadOffset, entry.payloadSize);
-#endif
     }
-#ifndef Q_OS_UNIX
-    payload = readPayload(entry.payloadOffset, entry.payloadSize);
-#endif
     if (payload.size() != static_cast<qsizetype>(entry.payloadSize)) return {};
     if (computeRecordCrc(reinterpret_cast<const quint8*>(digest.constData()), payload) != entry.crc32) {
         return {};
@@ -394,10 +514,6 @@ bool ThumbnailDiskCache::store(const QString& key, const QImage& image,
                                const QSize& sourceSize, int validBits) const {
     if (image.isNull() || !ensureOpened()) return false;
     const QByteArray digest = keyDigest16(key);
-    {
-        const QReadLocker rlock(&lock_);
-        if (index_.contains(digest)) return true;
-    }
     {
         const QMutexLocker lock(&writeKeysMutex_);
         if (writingKeys_.contains(key)) return false;
@@ -451,10 +567,12 @@ bool ThumbnailDiskCache::store(const QString& key, const QImage& image,
                 static_cast<std::size_t>(encoded.size()));
 
     bool triggerCompact = false;
+    bool checkQuota = false;
     {
         const QWriteLocker wlock(&lock_);
+        PackLock guard(guardFile_);
+        if (!guard.acquired || !refreshPackLocked()) return false;
         if (index_.contains(digest)) return true;
-        if (!packFile_.isOpen()) return false;
         const qint64 offset = packSize_;
         if (!packFile_.seek(offset)) return false;
         if (packFile_.write(recordBuffer) != recordBuffer.size()) {
@@ -469,9 +587,15 @@ bool ThumbnailDiskCache::store(const QString& key, const QImage& image,
             payloadOffset, rec.payloadSize, rec.crc32, rec.format, rec.colorSpaceTag,
             rec.validBits, rec.sourceWidth, rec.sourceHeight, it
         });
+        if (packSize_ >= nextQuotaCheck_) {
+            checkQuota = true;
+            nextQuotaCheck_ = packSize_ + DiskCacheManager::kMiB;
+        }
         triggerCompact = packSize_ > DiskCacheManager::budgetFor(DiskCacheManager::Category::Thumbnails);
     }
 
+    if (checkQuota && rootDirectory_ == DiskCacheManager::directory(DiskCacheManager::Category::Thumbnails))
+        DiskCacheManager::enforceGlobalQuota({}, DiskCacheManager::kMiB);
     if (triggerCompact) {
         bool expected = false;
         if (compactionScheduled_.compare_exchange_strong(expected, true)) {
@@ -494,7 +618,8 @@ void ThumbnailDiskCache::compactIfNeeded() const {
     const QWriteLocker wlock(&lock_);
     const qint64 maxPackBytes = DiskCacheManager::budgetFor(DiskCacheManager::Category::Thumbnails);
     const qint64 targetBytes = (maxPackBytes * 80) / 100;
-    if (!opened_ || packSize_ <= maxPackBytes || !packFile_.isOpen()) return;
+    PackLock guard(guardFile_);
+    if (!guard.acquired || !refreshPackLocked() || packSize_ <= maxPackBytes) return;
 
     // Keep the most recent entries fitting within targetBytes.
     std::vector<QByteArray> keepKeys;
@@ -509,27 +634,22 @@ void ThumbnailDiskCache::compactIfNeeded() const {
     }
     std::reverse(keepKeys.begin(), keepKeys.end());
 
-    const QString tmpPath = packPath_ + QStringLiteral(".compact");
-    QFile out(tmpPath);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+#ifdef Q_OS_WIN
+    const auto staging = packPath_ + QStringLiteral(".compact");
+    QSaveFile out(staging);
+#else
+    QSaveFile out(packPath_);
+#endif
+    if (!out.open(QIODevice::WriteOnly)) return;
     const PackFileHeader hdr{kPackMagic, kPackVersion, 0};
-    if (out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr)) != sizeof(hdr)) {
-        out.close();
-        QFile::remove(tmpPath);
-        return;
-    }
-
-    std::list<QByteArray> newLru;
-    QHash<QByteArray, PackEntry> newIndex;
-    newIndex.reserve(static_cast<qsizetype>(keepKeys.size()));
-    qint64 newOffset = sizeof(PackFileHeader);
+    if (out.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr)) != sizeof(hdr)) return;
     for (const QByteArray& keyHash : keepKeys) {
         const auto found = index_.constFind(keyHash);
         if (found == index_.cend()) continue;
         const PackEntry& oldEntry = *found;
-        if (!packFile_.seek(oldEntry.payloadOffset)) continue;
+        if (!packFile_.seek(oldEntry.payloadOffset)) return;
         const QByteArray payload = packFile_.read(oldEntry.payloadSize);
-        if (payload.size() != static_cast<qsizetype>(oldEntry.payloadSize)) continue;
+        if (payload.size() != static_cast<qsizetype>(oldEntry.payloadSize)) return;
         PackRecordHeader rec{};
         rec.magic = kRecordMagic;
         rec.format = oldEntry.format;
@@ -541,52 +661,25 @@ void ThumbnailDiskCache::compactIfNeeded() const {
         rec.crc32 = oldEntry.crc32;
         std::memcpy(rec.keyHash, keyHash.constData(), 16);
         if (out.write(reinterpret_cast<const char*>(&rec), sizeof(rec)) != sizeof(rec) ||
-            out.write(payload) != payload.size()) {
-            out.close();
-            QFile::remove(tmpPath);
-            return;
-        }
-        const qint64 payloadOff = newOffset + static_cast<qint64>(sizeof(rec));
-        newLru.push_back(keyHash);
-        newIndex.insert(keyHash, PackEntry{
-            payloadOff, rec.payloadSize, rec.crc32, rec.format, rec.colorSpaceTag,
-            rec.validBits, rec.sourceWidth, rec.sourceHeight, std::prev(newLru.end())
-        });
-        newOffset = payloadOff + payload.size();
+            out.write(payload) != payload.size()) return;
     }
-    if (!out.flush()) {
-        out.close();
-        QFile::remove(tmpPath);
+
+    // Invalidate peer handles before publishing. A failed commit leaves the
+    // original pack intact and every instance rebuilds from the actual file.
+    const quint64 next = generation_ + 1;
+    if (!guardFile_.seek(0) ||
+        guardFile_.write(reinterpret_cast<const char*>(&next), sizeof(next)) != sizeof(next) ||
+        !guardFile_.flush()) return;
+    closePackLocked();
+    nextQuotaCheck_ = 0;
+    if (!out.commit()) return;
+#ifdef Q_OS_WIN
+    if (!publishPack(staging, packPath_)) {
+        QFile::remove(staging);
         return;
     }
-    out.close();
-
-    packFile_.close();
-#ifdef Q_OS_UNIX
-    if (posixReadFd_ >= 0) {
-        ::close(posixReadFd_);
-        posixReadFd_ = -1;
-    }
 #endif
-    QFile::remove(packPath_);
-    if (!QFile::rename(tmpPath, packPath_)) {
-        QFile::remove(tmpPath);
-    }
-    packFile_.setFileName(packPath_);
-    if (packFile_.open(QIODevice::ReadWrite | QIODevice::Unbuffered)) {
-        lruOrder_ = std::move(newLru);
-        index_ = std::move(newIndex);
-        packSize_ = newOffset;
-#ifdef Q_OS_UNIX
-        const QByteArray nativePath = QFile::encodeName(packPath_);
-        posixReadFd_ = ::open(nativePath.constData(), O_RDONLY | O_CLOEXEC);
-#endif
-    } else {
-        opened_ = false;
-        lruOrder_.clear();
-        index_.clear();
-        packSize_ = 0;
-    }
+    refreshPackLocked();
 }
 
 } // namespace mvpview

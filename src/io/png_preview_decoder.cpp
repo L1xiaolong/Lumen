@@ -49,7 +49,9 @@ struct PngReadState {
     QColorSpace colorSpace;
     QImage overview;
     PngRaster mapped;
-    QTemporaryFile temporary;
+    std::unique_ptr<QTemporaryFile> temporary;
+    QRect region; // Nonempty when replaying scanlines for a native viewport.
+    bool scratch = false;
     std::unique_ptr<QLockFile> lock;
     QString cachePath;
     bool transient = false;
@@ -126,6 +128,8 @@ struct RasterLayout {
     qint64 bytes() const { return isValid() ? qint64(stride()) * size.height() : -1; }
 };
 
+bool mapRaster(PngReadState& state, const RasterLayout& layout, std::unique_ptr<QFile> file);
+
 bool openRaster(PngReadState& state, const RasterLayout& layout) {
     auto file = std::make_unique<QFile>(state.cachePath);
     if (!file->open(QIODevice::ReadOnly) ||
@@ -133,6 +137,10 @@ bool openRaster(PngReadState& state, const RasterLayout& layout) {
     if (!file->seek(layout.bytes()) ||
         file->read(reinterpret_cast<char*>(state.overview.bits()), state.overview.sizeInBytes())
             != state.overview.sizeInBytes()) return false;
+    return mapRaster(state, layout, std::move(file));
+}
+
+bool mapRaster(PngReadState& state, const RasterLayout& layout, std::unique_ptr<QFile> file) {
     // A private writable mapping reserves commit for the whole raster on Windows.
     const uchar* data = file->map(0, layout.bytes());
     if (!data) return false;
@@ -148,13 +156,14 @@ bool openRaster(PngReadState& state, const RasterLayout& layout) {
 }
 
 bool prepareRaster(PngReadState& state, const DecodeRequest& request, const RasterLayout& layout) {
-    const QString root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const QString root = DiskCacheManager::directory(DiskCacheManager::Category::PngRaster);
     if (root.isEmpty()) return false;
-    const QDir directory(root + QStringLiteral("/png-rasters-v1"));
+    const QDir directory(root);
     const qint64 singleFileCap = DiskCacheManager::totalBudgetBytes();
     const qint64 categoryBudget = DiskCacheManager::budgetFor(DiskCacheManager::Category::PngRaster);
-    if (!layout.isValid() || layout.bytes() <= 0 || layout.bytes() > singleFileCap ||
+    if (!layout.isValid() || layout.bytes() > singleFileCap - state.overview.sizeInBytes() ||
         !directory.mkpath(QStringLiteral("."))) return false;
+    const qint64 incoming = layout.bytes() + state.overview.sizeInBytes();
     state.cachePath = directory.filePath(pngCacheKey(QFileInfo(request.path)) + QStringLiteral(".pixels"));
     if (openRaster(state, layout)) return true;
     state.lock = std::make_unique<QLockFile>(state.cachePath + QStringLiteral(".lock"));
@@ -194,17 +203,17 @@ bool prepareRaster(PngReadState& state, const DecodeRequest& request, const Rast
             }
         }
     }
-    DiskCacheManager::enforceGlobalQuota(state.cachePath);
+    if (!DiskCacheManager::enforceGlobalQuota(state.cachePath, incoming)) return false;
     const QStorageInfo volume(directory);
-    if (volume.isValid() && volume.bytesAvailable() < layout.bytes() + 512LL * 1024 * 1024)
+    if (volume.isValid() && volume.bytesAvailable() < incoming + 512LL * 1024 * 1024)
         return false;
-    state.temporary.setFileTemplate(directory.filePath(QStringLiteral("pending-XXXXXX")));
-    return state.temporary.open();
+    state.temporary = std::make_unique<QTemporaryFile>(directory.filePath(QStringLiteral("pending-XXXXXX")));
+    return state.temporary->open();
 }
 
 bool readRaster(PngReadState& state, const DecodeRequest& request, const RasterLayout& layout,
                 int passes) {
-    auto& file = state.temporary;
+    auto& file = *state.temporary;
     state.row.fill(0, layout.stride());
     const QSize overviewSize = state.overview.size();
     for (int pass = 0; pass < passes; ++pass) {
@@ -231,14 +240,27 @@ bool readRaster(PngReadState& state, const DecodeRequest& request, const RasterL
         }
     }
     png_read_end(state.png, nullptr);
-    if (request.isCancelled() ||
-        file.write(reinterpret_cast<const char*>(state.overview.constBits()), state.overview.sizeInBytes())
+    if (request.isCancelled()) return false;
+    if (state.scratch) {
+        if (!file.flush()) return false;
+        return mapRaster(state, layout, std::move(state.temporary));
+    }
+    if (file.write(reinterpret_cast<const char*>(state.overview.constBits()), state.overview.sizeInBytes())
             != state.overview.sizeInBytes() || !file.flush()) return false;
     if (QFileInfo(state.cachePath).completeBaseName() != pngCacheKey(QFileInfo(request.path)))
         return false;
+    const auto pendingPath = file.fileName();
     file.close();
     if (!file.rename(state.cachePath)) return false;
     file.setAutoRemove(false);
+    if (!DiskCacheManager::enforceGlobalQuota(state.cachePath)) {
+        // Another writer consumed the reservation. Remove only our own file
+        // on last release, never a future entry published at the same key.
+        if (!file.rename(pendingPath)) return openRaster(state, layout);
+        file.setAutoRemove(true);
+        if (!file.open()) return false;
+        return mapRaster(state, layout, std::move(state.temporary));
+    }
     return openRaster(state, layout);
 }
 
@@ -271,13 +293,17 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
             state.palette[i] = qRgba(colors[i].red, colors[i].green, colors[i].blue,
                                      i < alphaCount ? alpha[i] : 255);
     }
-    state.overview = QImage(boundedSize(layout.size, {4096, 4096}), layout.format);
-    if (state.overview.isNull()) return false;
-    state.overview.fill(0);
-    if (!state.palette.isEmpty()) state.overview.setColorTable(state.palette);
-    state.overview.setColorSpace(state.colorSpace);
+    const bool replay = !state.region.isEmpty();
+    if (!layout.isValid()) return false;
+    if (!replay) {
+        state.overview = QImage(boundedSize(layout.size, {4096, 4096}), layout.format);
+        if (state.overview.isNull()) return false;
+        state.overview.fill(0);
+        if (!state.palette.isEmpty()) state.overview.setColorTable(state.palette);
+        state.overview.setColorSpace(state.colorSpace);
+    }
 #ifdef LUMEN_FAST_INDEXED_PNG
-    if (indexed && depth == 8 && png_get_interlace_type(png, info) == PNG_INTERLACE_NONE) {
+    if (!replay && indexed && depth == 8 && png_get_interlace_type(png, info) == PNG_INTERLACE_NONE) {
         const auto result = decodeIndexedPng(request, file, pngCacheKey(QFileInfo(request.path)),
                                              source, output, state.overview, state.mapped);
         if (result == IndexedPngResult::Failed) return false;
@@ -287,10 +313,24 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
         }
     }
 #endif
-    const bool cache = prepareRaster(state, request, layout);
+    bool cache = !replay && prepareRaster(state, request, layout);
     if (request.isCancelled()) return false;
     if (cache && !state.mapped.isNull()) return true;
-    if (!cache && output == source) return false;
+    if (!cache && !replay && output == source && request.purpose == DecodePurpose::Full) {
+        // A caller explicitly requesting the full contiguous QImage needs backing
+        // storage. Never retain that file in the cache or create it for prefetch.
+        const QStorageInfo volume(QDir::tempPath());
+        constexpr qint64 safety = 512LL << 20;
+        if (layout.bytes() <= (12LL << 30) && volume.isValid() &&
+            layout.bytes() <= volume.bytesAvailable() - safety) {
+            state.temporary = std::make_unique<QTemporaryFile>();
+            cache = state.scratch = state.temporary->open();
+        }
+    }
+    if (!cache && !replay) {
+        output = boundedSize(output, {4096, 4096});
+        state.overview = {};
+    }
     if (indexed && cache) {
         if (depth < 8) png_set_packing(png);
     } else if (indexed) png_set_palette_to_rgb(png);
@@ -310,7 +350,8 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
         return readRaster(state, request, layout, passes);
     }
 
-    // A read-only or full cache volume can still provide a bounded preview.
+    // Stream either a bounded preview or an exact rectangle of the source.
+    const QRect region = replay ? state.region : QRect(QPoint{}, source);
     const int displayBytes = depth == 16 ? 8 : 4;
     const qsizetype rowBytes = qsizetype(source.width()) * displayBytes;
     if (png_get_rowbytes(png, info) != png_size_t(rowBytes)) return false;
@@ -321,7 +362,7 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
 
     for (int pass = 0; pass < passes; ++pass) {
         int destinationY = 0;
-        int sampleY = sampleCoordinate(0, source.height(), output.height());
+        int sampleY = region.y() + sampleCoordinate(0, region.height(), output.height());
         for (int sourceY = 0; sourceY < source.height(); ++sourceY) {
             if (request.isCancelled()) return false;
             const bool sampleRow = sourceY == sampleY;
@@ -331,7 +372,7 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
             if (readRow) {
                 auto* destination = state.image.scanLine(destinationY);
                 for (int x = 0; x < output.width(); ++x) {
-                    const int sourceX = sampleCoordinate(x, source.width(), output.width());
+                    const int sourceX = region.x() + sampleCoordinate(x, region.width(), output.width());
                     // Each Adam7 pass fills only the pixels it owns in this row.
                     if (passes == 1 || PNG_COL_IN_INTERLACE_PASS(sourceX, pass)) {
                         std::memcpy(destination + qsizetype(x) * displayBytes,
@@ -339,8 +380,12 @@ bool readRows(PngReadState& state, const DecodeRequest& request, QFile& file,
                     }
                 }
             }
+            if (replay && pass == passes - 1 && sourceY == region.bottom()) {
+                state.image.setColorSpace(state.colorSpace);
+                return true; // Initial decode already validated IEND and stream CRCs.
+            }
             if (sampleRow && ++destinationY < output.height())
-                sampleY = sampleCoordinate(destinationY, source.height(), output.height());
+                sampleY = region.y() + sampleCoordinate(destinationY, region.height(), output.height());
         }
     }
     png_read_end(png, nullptr);
@@ -355,6 +400,53 @@ bool decodeRows(PngReadState& state, const DecodeRequest& request, QFile& file,
     if (setjmp(png_jmpbuf(state.png))) return false;
     return readRows(state, request, file, source, output);
 }
+
+// For an over-quota preview keep the original source as the backing store.
+// No full raster allocation, persistent file, or synchronous UI-thread decode.
+class ScanlineRaster final : public PngTiles {
+public:
+    ScanlineRaster(QString path, QString key, QSize size, const QImage& preview)
+        : path_(std::move(path)), key_(std::move(key)) {
+        extent = size;
+        overview = preview;
+    }
+
+    QImage read(QRect region, QSize output) const override {
+        if (region.isEmpty() || !QRect(QPoint{}, extent).contains(region) || output.isEmpty() ||
+            output.width() > region.width() || output.height() > region.height()) return {};
+        QFile file(path_);
+        if (!file.open(QIODevice::ReadOnly) || pngCacheKey(QFileInfo(file)) != key_) return {};
+        PngReadState state;
+        state.region = region;
+        const DecodeRequest request(path_, DecodePurpose::Region);
+        if (!decodeRows(state, request, file, extent, output) ||
+            pngCacheKey(QFileInfo(file)) != key_) return {};
+        return std::move(state.image);
+    }
+
+    QColor pixel(QPoint point) const override {
+        if (!QRect(QPoint{}, extent).contains(point)) return {};
+        const QMutexLocker guard(&mutex_);
+        if (pngCacheKey(QFileInfo(path_)) != key_) return {};
+        if (!tile_.contains(point)) {
+            const auto region = QRect(point - QPoint(128, 128), QSize(256, 256))
+                                    .intersected(QRect(QPoint{}, extent));
+            auto image = read(region, region.size());
+            if (image.isNull()) return {};
+            tile_ = region;
+            pixels_ = std::move(image);
+        }
+        return pixels_.pixelColor(point - tile_.topLeft());
+    }
+
+    bool prefersBulkSampling() const override { return true; }
+    qsizetype cost() const override { return 256 * 256 * 8; }
+private:
+    QString path_, key_;
+    mutable QMutex mutex_;
+    mutable QRect tile_;
+    mutable QImage pixels_;
+};
 
 } // namespace
 
@@ -421,9 +513,9 @@ QImage quickPngPreview([[maybe_unused]] const DecodeRequest& request,
     // Large RGB and RGBA rasters store an RGBA overview after the native
     // rows. Read that suffix directly without mapping the full raster.
     if (source.width() > 4096 || source.height() > 4096) {
-        const auto root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+        const auto root = DiskCacheManager::directory(DiskCacheManager::Category::PngRaster);
         if (!root.isEmpty() && source.width() <= 32768 && source.height() <= 32768) {
-            QFile cached(root + "/png-rasters-v1/" + pngCacheKey(QFileInfo(file)) + ".pixels");
+            QFile cached(root + "/" + pngCacheKey(QFileInfo(file)) + ".pixels");
             const auto size = boundedSize(source, {4096, 4096});
             const qint64 offset = qint64(source.width()) * source.height() * 4;
             const qint64 bytes = qint64(size.width()) * size.height() * 4;
@@ -458,10 +550,16 @@ QImage readPngPreview(const DecodeRequest& request, QSize source, QSize output,
 
     QFile file(request.path);
     if (!file.open(QIODevice::ReadOnly)) return {};
+    const auto key = pngCacheKey(QFileInfo(file));
     PngReadState state;
-    if (!decodeRows(state, request, file, source, output)) return {};
+    if (!decodeRows(state, request, file, source, output) || key != pngCacheKey(QFileInfo(file))) return {};
     transient = state.transient;
-    if (!transient && state.mapped.isNull()) return std::move(state.image);
+    if (!transient && state.mapped.isNull()) {
+        if (request.purpose != DecodePurpose::Thumbnail)
+            mappedPixels.tiles = std::make_shared<ScanlineRaster>(
+                QFileInfo(file).absoluteFilePath(), key, source, state.image);
+        return std::move(state.image);
+    }
     if (request.purpose != DecodePurpose::Thumbnail || output == source) mappedPixels = state.mapped;
     if (source == output && !state.mapped.tiles) return state.mapped.image;
     if (state.mapped.tiles && source == output && estimatedPixelBytes(source, 1) > 32 * 1024 * 1024)

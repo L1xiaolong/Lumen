@@ -7,6 +7,7 @@
 # Environment:
 #   RUNS=N     Launch count (default 3)
 #   DELAY=ms   Screenshot delay that ends each run (default 1800)
+#   STARTUP_LOG_OUT=path   Copy the verified session log for a release gate
 #
 # Each run launches the app with --screenshot --screenshot-native so the process exits on its
 # own after the delay, then parses that session's JSONL log. All timings are milliseconds from
@@ -27,7 +28,7 @@ fi
 if [[ -f "$target" ]]; then
     launch=(--viewer "$target")
     description="image=${target##*/}"
-    expected="viewer.first_image_drawn"
+    expected="viewer.first_image_submitted"
 elif [[ -d "$target" ]]; then
     launch=(--workspace "$target")
     description="items=$(find "$target" -maxdepth 1 | wc -l | tr -d ' ')"
@@ -43,7 +44,7 @@ for i in $(seq "$runs"); do
     screenshot="/tmp/lumen-startup-measure/run-$i.png"
     rm -f "$screenshot"
     LUMEN_STARTUP_TRACE=1 "$binary" --screenshot "$screenshot" --screenshot-native \
-        --screenshot-delay "$delay" "${launch[@]}" >/dev/null 2>&1 || true
+        --screenshot-delay "$delay" "${launch[@]}" >/dev/null 2>&1
 
     session="$(ls -t "$diagnostics_root" 2>/dev/null | head -1)"
     if [[ -z "$session" ]]; then
@@ -89,5 +90,8 @@ for name, elapsed in sorted(rows.items(), key=lambda row: (row[1], order.get(row
 if sys.argv[2] not in rows:
     raise SystemExit(f"Run did not reach {sys.argv[2]}.")
 PY
+    if [[ -n "${STARTUP_LOG_OUT:-}" ]]; then
+        cp "$log" "$STARTUP_LOG_OUT"
+    fi
     echo
 done
