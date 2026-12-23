@@ -169,7 +169,7 @@ WindowsLaunchBridge::Result WindowsLaunchBridge::tryForward(int& argc, char** ar
         CloseHandle(claim);
         QDeadlineTimer waitDeadline(peerTimeoutMs);
         while (!waitDeadline.hasExpired()) {
-            const DWORD slice = static_cast<DWORD>(qBound<qint64>(10, waitDeadline.remainingTime(), 100));
+            const DWORD slice = static_cast<DWORD>(qBound(qint64{10}, waitDeadline.remainingTime(), qint64{100}));
             if (WaitNamedPipeW(reinterpret_cast<LPCWSTR>(pipe.utf16()), slice)) {
                 pipeReady = true;
                 break;

@@ -10,7 +10,7 @@ namespace mvpview {
 
 // Qt owns the extended client area; QML paints the caption. Native hit targets
 // preserve Windows snap/drag gestures without mixing two caption click handlers.
-class WindowChromeController final : public QObject, public QAbstractNativeEventFilter {
+class WindowChromeController : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Managed by C++")

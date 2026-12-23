@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <cstdlib>
 #include <cstdint>
+#include <initializer_list>
 using mvpview::diagnostics::CrashShared;
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     int argc = 0; auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);

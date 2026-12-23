@@ -32,10 +32,6 @@ bool QtImageDecoder::preserveHighBitDepth() {
     const auto* api = pluginHostApi();
     return api && api->preserveHighBitDepth ? api->preserveHighBitDepth() : false;
 }
-
-QString QtImageDecoder::cacheIdentity() const {
-    return {};
-}
 #endif
 
 #ifdef MVPVIEW_PLUGIN_NEEDS_COLOR_BRIDGE

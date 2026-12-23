@@ -871,8 +871,9 @@ ExrHistogram JxlExrDecoder::analyzeExr(const QString& path, const std::function<
 }
 
 QString JxlExrDecoder::cacheIdentity() const {
-    return QStringLiteral("jxl-exr-v2|jxl-%1|exr-%2|%3")
-        .arg(jxlVersion(), QStringLiteral(OPENEXR_VERSION_STRING), QtImageDecoder{}.cacheIdentity());
+    // The host proxy owns the cache and includes its Qt decoder settings in the key.
+    return QStringLiteral("jxl-exr-v2|jxl-%1|exr-%2")
+        .arg(jxlVersion(), QStringLiteral(OPENEXR_VERSION_STRING));
 }
 
 bool JxlExrDecoder::canDecode(const QString& path) const {
