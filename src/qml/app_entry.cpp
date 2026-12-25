@@ -551,8 +551,8 @@ int runApplication(int argc,
         const bool forwarded = intent.requestedAtMs > 0 &&
             intent.requestedAtMs != startup.requestedAtMs;
         if ((viewer && viewer->isActive()) || forwarded) launch.preview.finish();
-        if (forwarded && intent.mode == mvpview::LaunchMode::Viewer && intent.paths.size() == 1)
-            launch.preview.start(intent.paths.constFirst());
+        // Standalone viewer launches open in windowed mode by default; skip starting the
+        // borderless full-screen GDI preview so launches never flash full-screen first.
 #endif
         const bool waking = loader.viewerStandby();
         if (waking) loader.setViewerStandby(false);
@@ -784,9 +784,9 @@ int runLumenApplication(int argc, char* argv[], const UiTestHooks* testHooks) {
     }
 #endif
     Startup launch;
-#ifdef Q_OS_WIN
-    if (!shellImage.isEmpty()) launch.preview.start(shellImage);
-#endif
+    // Standalone viewer launches open in windowed mode by default; skip the borderless
+    // full-screen GDI startup preview so launches never flash full-screen before settling
+    // into the restored window geometry.
     if (testHooks && !testHooks->testSettingsDirectory.isEmpty()) {
         QStandardPaths::setTestModeEnabled(true);
         QSettings::setDefaultFormat(QSettings::IniFormat);

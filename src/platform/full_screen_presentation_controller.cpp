@@ -4,6 +4,8 @@
 #include <QScreen>
 #include <QWindow>
 
+#include <algorithm>
+
 #ifdef Q_OS_MACOS
 #include <AppKit/AppKit.h>
 #endif
@@ -18,6 +20,100 @@ NSApplicationPresentationOptions previousOptions = NSApplicationPresentationDefa
 #endif
 
 FullScreenPresentationController::~FullScreenPresentationController() { setActive(false); }
+
+void FullScreenPresentationController::setWindow(QWindow* window) { window_ = window; }
+
+void FullScreenPresentationController::configureFullBleedViewerWindow(QWindow* window) {
+#ifdef Q_OS_MACOS
+    if (!window || QGuiApplication::platformName() != QStringLiteral("cocoa")) return;
+    NSView* view = reinterpret_cast<NSView*>(window->winId());
+    NSWindow* nsWindow = view ? [view window] : nil;
+    if (!nsWindow) return;
+    if (nsWindow.toolbar) nsWindow.toolbar = nil;
+    nsWindow.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                         NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                         NSWindowStyleMaskFullSizeContentView;
+    nsWindow.titlebarAppearsTransparent = YES;
+    nsWindow.titleVisibility = NSWindowTitleHidden;
+    nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    nsWindow.movableByWindowBackground = NO;
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+void FullScreenPresentationController::setNativeTrafficLightsAlpha(QWindow* window, qreal alpha) {
+#ifdef Q_OS_MACOS
+    if (!window || QGuiApplication::platformName() != QStringLiteral("cocoa")) return;
+    NSView* view = reinterpret_cast<NSView*>(window->winId());
+    NSWindow* nsWindow = view ? [view window] : nil;
+    if (!nsWindow) return;
+    const CGFloat target = std::clamp<CGFloat>(alpha, 0.0, 1.0);
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = target > 0.5 ? 0.16 : 0.28;
+        for (NSWindowButton type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+            if (NSButton* button = [nsWindow standardWindowButton:type]) {
+                button.animator.alphaValue = target;
+            }
+        }
+    }];
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(alpha);
+#endif
+}
+
+void FullScreenPresentationController::enterNativeBorderlessFullScreen(QWindow* window) {
+#ifdef Q_OS_MACOS
+    if (!window || QGuiApplication::platformName() != QStringLiteral("cocoa")) return;
+    NSView* view = reinterpret_cast<NSView*>(window->winId());
+    NSWindow* nsWindow = view ? [view window] : nil;
+    if (!nsWindow) return;
+    const NSRect currentFrame = nsWindow.frame;
+    savedFrameX_ = currentFrame.origin.x;
+    savedFrameY_ = currentFrame.origin.y;
+    savedFrameW_ = currentFrame.size.width;
+    savedFrameH_ = currentFrame.size.height;
+    hasSavedFrame_ = true;
+
+    setActive(true);
+    if (nsWindow.toolbar) nsWindow.toolbar = nil;
+    nsWindow.titleVisibility = NSWindowTitleHidden;
+    nsWindow.styleMask = NSWindowStyleMaskBorderless;
+    NSScreen* screen = nsWindow.screen ? nsWindow.screen : [NSScreen mainScreen];
+    if (screen) {
+        [nsWindow setFrame:screen.frame display:YES];
+    }
+    [nsWindow makeKeyAndOrderFront:nil];
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+void FullScreenPresentationController::exitNativeBorderlessFullScreen(QWindow* window, bool hudVisible) {
+#ifdef Q_OS_MACOS
+    setActive(false);
+    if (!window || QGuiApplication::platformName() != QStringLiteral("cocoa")) return;
+    NSView* view = reinterpret_cast<NSView*>(window->winId());
+    NSWindow* nsWindow = view ? [view window] : nil;
+    if (!nsWindow) return;
+    configureFullBleedViewerWindow(window);
+    if (hasSavedFrame_) {
+        const NSRect restore = NSMakeRect(savedFrameX_, savedFrameY_, savedFrameW_, savedFrameH_);
+        hasSavedFrame_ = false;
+        [nsWindow setFrame:restore display:YES];
+    }
+    for (NSWindowButton type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
+        if (NSButton* button = [nsWindow standardWindowButton:type]) {
+            button.alphaValue = hudVisible ? 1.0 : 0.0;
+        }
+    }
+    [nsWindow makeKeyAndOrderFront:nil];
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(hudVisible);
+#endif
+}
 
 void FullScreenPresentationController::prepare(QWindow* window) {
     window_ = window;

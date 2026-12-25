@@ -15,6 +15,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHash>
+#include <QImageIOHandler>
+#include <QImageReader>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickWindow>
@@ -32,6 +34,19 @@ namespace mvpview {
 namespace {
 
 constexpr QLatin1StringView viewerWindowResource("qrc:/MvpViewQml/ViewerWindow.qml");
+constexpr QSize kMinimumViewerSize(540, 420);
+constexpr double kLandscapeScreenRatio = 0.92;
+constexpr double kPortraitHeightRatio = 0.96;
+
+QSize probeInitialImageSize(const QString& path, bool honorExifOrientation) {
+    if (path.isEmpty() || PlatformServices::isRemoteNetworkPath(path)) return {};
+    QImageReader reader(path);
+    QSize size = reader.size();
+    if (!size.isValid() || size.isEmpty()) return {};
+    if (honorExifOrientation && (reader.transformation() & QImageIOHandler::TransformationRotate90))
+        size.transpose();
+    return size;
+}
 
 void viewerStartupEvent(const QString& event) {
     const auto timing = diagnostics::startupContext();
@@ -164,14 +179,19 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     connect(&controller_, &FullScreenController::filesystemChanged, this,
             &StandaloneViewer::scheduleSiblingScan);
     connect(&controller_, &FullScreenController::stateChanged, this, [this] {
+        if (pendingAutoFitToImage_ && controller_.imageSize().isValid() && controller_.errorText().isEmpty()) {
+            applyAdaptiveGeometry(controller_.imageSize());
+        }
         if (!firstPreviewReady_ && !controller_.loading() && controller_.imageSize().isValid() &&
             controller_.errorText().isEmpty()) {
             firstPreviewReady_ = true;
             viewerStartupEvent(QStringLiteral("viewer.preview_ready"));
         }
         if (initialImagePending_) {
-            if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty()) {
-                emit startupPreviewCancelled();
+            if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty() ||
+                (!controller_.loading() && controller_.imageSize().isValid() && firstImageDrawn_)) {
+                if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty())
+                    emit startupPreviewCancelled();
                 startSiblingDiscovery();
             }
         } else {
@@ -219,7 +239,9 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     });
 }
 
-StandaloneViewer::~StandaloneViewer() = default;
+StandaloneViewer::~StandaloneViewer() {
+    windowChrome_.attach(nullptr);
+}
 
 bool StandaloneViewer::isActive() const {
     return window_ && window_->isVisible();
@@ -234,7 +256,151 @@ bool StandaloneViewer::canRedoOperation() const {
 }
 
 void StandaloneViewer::setPresentationActive(bool active) {
+#ifdef Q_OS_WIN
+    if (active && window_) presentation_.setWindow(window_.get());
+#endif
     presentation_.setActive(active);
+}
+
+QRect StandaloneViewer::defaultWindowGeometry(QScreen* screen) const {
+    const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
+    const int minW = std::min(kMinimumViewerSize.width(), available.width());
+    const int minH = std::min(kMinimumViewerSize.height(), available.height());
+    const int width = std::clamp(qRound(available.width() * kLandscapeScreenRatio), minW, available.width());
+    const int height = std::clamp(qRound(available.height() * kLandscapeScreenRatio), minH, available.height());
+    return QRect(available.x() + (available.width() - width) / 2,
+                 available.y() + (available.height() - height) / 2,
+                 width, height);
+}
+
+QRect StandaloneViewer::fittedWindowGeometry(const QSize& imageSize, QScreen* screen) const {
+    if (!imageSize.isValid() || imageSize.isEmpty())
+        return defaultWindowGeometry(screen);
+    const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
+    const int minW = std::min(kMinimumViewerSize.width(), available.width());
+    const int minH = std::min(kMinimumViewerSize.height(), available.height());
+    // Small images (smaller than the minimum frame) stay in the clean minimum frame at crisp 1:1
+    // instead of stretching the window across the monitor.
+    if (imageSize.width() <= minW && imageSize.height() <= minH) {
+        return QRect(available.x() + (available.width() - minW) / 2,
+                     available.y() + (available.height() - minH) / 2,
+                     minW, minH);
+    }
+    const bool portrait = imageSize.height() > imageSize.width();
+    const int targetW = std::max(minW, qRound(available.width() * kLandscapeScreenRatio));
+    const int targetH = std::max(
+        minH, qRound(available.height() * (portrait ? kPortraitHeightRatio : kLandscapeScreenRatio)));
+    const QSize fitted = imageSize.scaled(targetW, targetH, Qt::KeepAspectRatio);
+    const int width = std::clamp(fitted.width(), minW, available.width());
+    const int height = std::clamp(fitted.height(), minH, available.height());
+    return QRect(available.x() + (available.width() - width) / 2,
+                 available.y() + (available.height() - height) / 2,
+                 width, height);
+}
+
+void StandaloneViewer::applyAdaptiveGeometry(const QSize& imageSize) {
+    pendingAutoFitToImage_ = false;
+    if (!window_ || !window_->isVisible() || fullScreen_ ||
+        window_->visibility() != QWindow::Windowed) {
+        return;
+    }
+    const QRect fitted = fittedWindowGeometry(imageSize, window_->screen());
+    restoringGeometry_ = true;
+    window_->setGeometry(fitted);
+    normalGeometry_ = fitted;
+    restoringGeometry_ = false;
+}
+
+void StandaloneViewer::recordWindowGeometry() {
+    if (restoringGeometry_ || !window_ || !window_->isVisible() || fullScreen_ ||
+        window_->visibility() != QWindow::Windowed) {
+        return;
+    }
+    const QRect rect = window_->geometry();
+    if (rect.width() >= kMinimumViewerSize.width() && rect.height() >= kMinimumViewerSize.height()) {
+        if (normalGeometry_.isValid() && rect.size() != normalGeometry_.size())
+            pendingAutoFitToImage_ = false;
+        normalGeometry_ = rect;
+    }
+}
+
+void StandaloneViewer::setFullScreenState(bool fullScreen) {
+    if (fullScreen_ != fullScreen) {
+        fullScreen_ = fullScreen;
+        emit fullScreenChanged();
+    }
+    windowChrome_.setSuspended(fullScreen_);
+#ifdef Q_OS_WIN
+    if (fullScreen_ && window_) presentation_.setWindow(window_.get());
+    presentation_.setActive(fullScreen_);
+#endif
+}
+
+void StandaloneViewer::setFullScreen(bool fullScreen) {
+    if (!window_ || !window_->isVisible()) return;
+#ifdef Q_OS_MACOS
+    if (fullScreen_ == fullScreen) return;
+    if (fullScreen) {
+        maximizedBeforeFullScreen_ = window_->visibility() == QWindow::Maximized;
+        if (window_->visibility() == QWindow::Windowed) recordWindowGeometry();
+        restoringFromFullScreen_ = false;
+        restoringGeometry_ = true;
+        setFullScreenState(true);
+        presentation_.enterNativeBorderlessFullScreen(window_.get());
+        restoringGeometry_ = false;
+    } else {
+        restoringGeometry_ = true;
+        presentation_.exitNativeBorderlessFullScreen(window_.get(), hudVisible_);
+        setFullScreenState(false);
+        restoringGeometry_ = false;
+    }
+    window_->raise();
+    window_->requestActivate();
+#else
+    if (fullScreen_ == fullScreen &&
+        (window_->visibility() == QWindow::FullScreen) == fullScreen) {
+        return;
+    }
+    if (fullScreen) {
+        maximizedBeforeFullScreen_ = window_->visibility() == QWindow::Maximized;
+        if (window_->visibility() == QWindow::Windowed) recordWindowGeometry();
+        restoringFromFullScreen_ = false;
+        setFullScreenState(true);
+        window_->showFullScreen();
+#ifdef Q_OS_WIN
+        presentation_.setWindow(window_.get());
+        presentation_.setActive(true);
+#endif
+    } else {
+        restoringFromFullScreen_ = !maximizedBeforeFullScreen_;
+        setFullScreenState(false);
+        if (maximizedBeforeFullScreen_) {
+            window_->showMaximized();
+        } else {
+            restoringGeometry_ = true;
+            window_->showNormal();
+            if (normalGeometry_.isValid()) window_->setGeometry(normalGeometry_);
+            restoringGeometry_ = false;
+        }
+    }
+    window_->raise();
+    window_->requestActivate();
+#endif
+}
+
+void StandaloneViewer::toggleFullScreen() {
+    setFullScreen(!fullScreen_);
+}
+
+void StandaloneViewer::exitFullScreen() {
+    if (fullScreen_) setFullScreen(false);
+}
+
+void StandaloneViewer::setHudVisible(bool visible) {
+    hudVisible_ = visible;
+    if (window_ && window_->isVisible() && !fullScreen_) {
+        presentation_.setNativeTrafficLightsAlpha(window_.get(), visible ? 1.0 : 0.0);
+    }
 }
 
 void StandaloneViewer::preloadWindow() {
@@ -262,10 +428,19 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         includeSiblings_ = includeSiblings;
         emit includeSiblingsChanged();
     }
-    bool needsInitialSurfaceColor = false;
-#ifdef Q_OS_MACOS
     auto* targetScreen = QGuiApplication::screenAt(QCursor::pos());
     if (!targetScreen) targetScreen = QGuiApplication::primaryScreen();
+    const bool willShowHiddenWindow = createWindow || !window_->isVisible();
+    QRect initialGeometry;
+    if (willShowHiddenWindow) {
+        const QSize probedSize = probeInitialImageSize(paths.constFirst(), settings_.honorExifOrientation());
+        pendingAutoFitToImage_ = !probedSize.isValid();
+        initialGeometry = fittedWindowGeometry(probedSize, targetScreen);
+        normalGeometry_ = initialGeometry;
+        windowMaximized_ = false;
+    }
+    bool needsInitialSurfaceColor = false;
+#ifdef Q_OS_MACOS
     needsInitialSurfaceColor = createWindow && settings_.displayColorSpace() == QStringLiteral("auto") &&
         QGuiApplication::allWindows().isEmpty() &&
         (!targetScreen || targetScreen != resolvedSurfaceScreen_.data());
@@ -311,10 +486,44 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
             windowComponent_.reset();
             return false;
         }
+        connect(window_.get(), &QWindow::visibilityChanged, this, [this](QWindow::Visibility visibility) {
+#ifdef Q_OS_MACOS
+            if (fullScreen_ && visibility != QWindow::Hidden) return;
+#endif
+            if (visibility == QWindow::FullScreen) {
+                if (!fullScreen_) maximizedBeforeFullScreen_ = windowMaximized_;
+                restoringFromFullScreen_ = false;
+                setFullScreenState(true);
+            } else if (visibility == QWindow::Windowed) {
+                setFullScreenState(false);
+                windowMaximized_ = false;
+                if (restoringFromFullScreen_ && normalGeometry_.isValid()) {
+                    restoringFromFullScreen_ = false;
+                    restoringGeometry_ = true;
+                    window_->setGeometry(normalGeometry_);
+                    restoringGeometry_ = false;
+                } else {
+                    recordWindowGeometry();
+                }
+            } else if (visibility == QWindow::Maximized) {
+                restoringFromFullScreen_ = false;
+                setFullScreenState(false);
+                windowMaximized_ = true;
+            }
+        });
+        connect(window_.get(), &QWindow::xChanged, this, [this] { recordWindowGeometry(); });
+        connect(window_.get(), &QWindow::yChanged, this, [this] { recordWindowGeometry(); });
+        connect(window_.get(), &QWindow::widthChanged, this, [this] { recordWindowGeometry(); });
+        connect(window_.get(), &QWindow::heightChanged, this, [this] { recordWindowGeometry(); });
         connect(window_.get(), &QWindow::visibleChanged, this, [this](bool visible) {
-            presentation_.setActive(visible);
             emit activeChanged();
             if (visible) return;
+            pendingAutoFitToImage_ = false;
+#ifdef Q_OS_MACOS
+            if (fullScreen_) presentation_.exitNativeBorderlessFullScreen(window_.get(), false);
+            else presentation_.setActive(false);
+#endif
+            setFullScreenState(false);
             initialImagePending_ = false;
             siblingRefreshTimer_.stop();
             if (!siblingWatcher_.directories().isEmpty())
@@ -332,13 +541,19 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.qml_ready"));
     }
 
-    if (!window_->isVisible()) {
-#ifdef Q_OS_MACOS
+    if (willShowHiddenWindow) {
+        setFullScreenState(false);
         if (targetScreen) window_->setScreen(targetScreen);
-#else
-        if (auto* screen = QGuiApplication::screenAt(QCursor::pos())) window_->setScreen(screen);
-#endif
-        presentation_.prepare(window_.get());
+        restoringGeometry_ = true;
+        window_->setGeometry(initialGeometry);
+        if (createWindow) {
+            window_->create();
+            presentation_.configureFullBleedViewerWindow(window_.get());
+            window_->setGeometry(initialGeometry);
+            windowChrome_.attach(window_.get());
+            windowChrome_.setSuspended(false);
+        }
+        restoringGeometry_ = false;
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.surface_created"));
     }
     if (needsInitialSurfaceColor) {
@@ -350,14 +565,11 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
 #endif
         startImage();
     }
-#ifdef Q_OS_MACOS
-    // AppKit calculates the zoomed rectangle from the current system bar policy.
-    presentation_.setActive(true);
-    window_->showMaximized();
-#else
-    window_->showFullScreen();
-    presentation_.setActive(true);
-#endif
+    if (willShowHiddenWindow) {
+        window_->showNormal();
+    } else {
+        window_->requestUpdate();
+    }
     window_->raise();
     window_->requestActivate();
     if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.window_shown"));
@@ -480,6 +692,7 @@ void StandaloneViewer::close() {
 
 void StandaloneViewer::releaseForStandby() {
     if (!window_ || window_->isVisible()) return;
+    windowChrome_.attach(nullptr);
     properties_.clear();
     rawParameters_.clear();
     // Releasing the hidden window drops its Metal swapchain, scene graph, and

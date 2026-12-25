@@ -17,12 +17,15 @@ FullScreenPage {
     usesExternalCanvas: true
     externalCanvas: viewerWindow.imageCanvas
     standaloneMode: true
+    windowedMode: !viewerWindow.host.fullScreen
     canCompareSelection: !viewerWindow.host.includeSiblings
         && controller.paths.length >= 2 && controller.paths.length <= 4
     readonly property NativeFileDialog pickerDialog: picker.item as NativeFileDialog
     externalModalVisible: !!pickerDialog && pickerDialog.visible
     onImageFrameReady: viewerWindow.host.reportImageDrawn()
     onCloseRequested: viewerWindow.host.close()
+    onToggleFullScreenRequested: viewerWindow.host.toggleFullScreen()
+    onExitFullScreenRequested: viewerWindow.host.exitFullScreen()
     onOpenFilePickerRequested: {
         picker.active = true
         if (pickerDialog)

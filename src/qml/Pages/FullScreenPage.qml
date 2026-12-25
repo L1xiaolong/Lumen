@@ -46,10 +46,13 @@ Item {
     property var workspaceController: null
     property var clipboardController: undoController
     property bool standaloneMode: false
+    property bool windowedMode: false
     property bool canCompareSelection: false
     signal openFilePickerRequested()
     signal openInWorkspaceRequested()
     signal compareRequested()
+    signal toggleFullScreenRequested()
+    signal exitFullScreenRequested()
     OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
     TransferStatus { id: transferStatus; workspace: root.workspaceController }
     property bool loadingMessageVisible: false
@@ -163,7 +166,21 @@ Item {
         sequence: "C"
         onActivated: organizeDialog.begin(root.undoController, [root.controller.currentPath], false, false)
     }
-    Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled
+        sequence: "Esc"
+        onActivated: {
+            if (root.standaloneMode && !root.windowedMode)
+                root.exitFullScreenRequested()
+            else
+                root.closeRequested()
+        }
+    }
+    Shortcut {
+        enabled: root.imageShortcutsEnabled && root.standaloneMode
+        sequences: [StandardKey.FullScreen]
+        onActivated: root.toggleFullScreenRequested()
+    }
     Shortcut {
         enabled: root.imageShortcutsEnabled && root.standaloneMode
         sequences: [StandardKey.Open]
@@ -306,9 +323,13 @@ Item {
         ignoreUnknownSignals: true
         function onImageFrameRendered() { root.imageFrameReady() }
         function onContextMenuRequested(position) { root.showContextMenuAt(position) }
-        // Double-click on the canvas exits, gated exactly like the Escape shortcut.
+        // Double-click toggles fullscreen in standalone mode, or exits fullscreen in workspace mode.
         function onCloseRequested() {
-            if (root.imageShortcutsEnabled)
+            if (!root.imageShortcutsEnabled)
+                return
+            if (root.standaloneMode)
+                root.toggleFullScreenRequested()
+            else
                 root.closeRequested()
         }
     }
@@ -323,7 +344,7 @@ Item {
         objectName: "frameNavigator"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 40
+        anchors.bottomMargin: root.standaloneMode && root.windowedMode ? 64 : 40
         width: frameControls.implicitWidth + 8
         height: frameControls.implicitHeight + 8
         radius: 8
@@ -387,9 +408,13 @@ Item {
             root.showContextMenuAt(position)
         }
         function onImageFrameRendered() { root.imageFrameReady() }
-        // Double-click on the canvas exits, gated exactly like the Escape shortcut.
+        // Double-click toggles fullscreen in standalone mode, or exits fullscreen in workspace mode.
         function onCloseRequested() {
-            if (root.imageShortcutsEnabled)
+            if (!root.imageShortcutsEnabled)
+                return
+            if (root.standaloneMode)
+                root.toggleFullScreenRequested()
+            else
                 root.closeRequested()
         }
     }
@@ -409,7 +434,7 @@ Item {
 
     Item {
         objectName: "fullScreenImageInfo"
-        visible: root.fileInformationVisible
+        visible: root.fileInformationVisible && !root.windowedMode
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.margins: 16
@@ -573,6 +598,12 @@ Item {
         })
         AppMenuItem {
             visible: root.standaloneMode
+            text: root.windowedMode ? qsTr("Enter full screen") : qsTr("Exit full screen")
+            shortcutText: PlatformInfo.shortcut("⌃⌘F", "F11")
+            onTriggered: root.toggleFullScreenRequested()
+        }
+        AppMenuItem {
+            visible: root.standaloneMode
             text: qsTr("Open images…")
             onTriggered: root.openFilePickerRequested()
         }
@@ -651,6 +682,7 @@ Item {
             exit: null
             AppMenuItem {
                 objectName: "toggleFullScreenFileInformationAction"
+                visible: !root.windowedMode
                 text: root.fileInformationVisible ? qsTr("Hide file information")
                                                   : qsTr("Show file information")
                 onTriggered: root.fileInformationVisible = !root.fileInformationVisible

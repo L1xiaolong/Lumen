@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QWheelEvent>
 #include <QtGui/qrgbafloat.h>
 #include <rhi/qrhi.h>
@@ -1409,6 +1410,24 @@ void QmlImageCanvas::setPixelInspectionEnabled(bool enabled) {
     updateHoverPolling();
 }
 
+void QmlImageCanvas::setDragWindowWhenFit(bool enabled) {
+    if (dragWindowWhenFit_ == enabled)
+        return;
+    dragWindowWhenFit_ = enabled;
+    if (!dragWindowWhenFit_)
+        windowMoveCandidate_ = false;
+    emit dragWindowWhenFitChanged();
+}
+
+void QmlImageCanvas::setPreventFitUpscale(bool enabled) {
+    if (preventFitUpscale_ == enabled)
+        return;
+    preventFitUpscale_ = enabled;
+    emit preventFitUpscaleChanged();
+    notifyNavigationChanged();
+    update();
+}
+
 void QmlImageCanvas::setHoldCandidate(bool active) {
     if (holdCandidate_ == active)
         return;
@@ -1498,8 +1517,11 @@ ViewState QmlImageCanvas::effectiveViewState(int slot) const {
     const QSize imageSize = logicalImageSize(slot);
     const QRectF cell = cellRect(slot);
     if (result.fitMode == FitMode::Fit && !imageSize.isEmpty() && !cell.isEmpty()) {
-        result.pixelsPerImagePixel =
+        double scale =
             ViewTransform::fitScale(imageSize, QSize(qRound(cell.width()), qRound(cell.height())));
+        if (preventFitUpscale_)
+            scale = std::min(1.0, scale);
+        result.pixelsPerImagePixel = scale;
     }
     return result;
 }
@@ -1548,6 +1570,7 @@ QVariantMap QmlImageCanvas::navigationState(int slot) const {
         {QStringLiteral("viewport"),
          ViewTransform::visibleNormalizedRect(cell.size(), imageSize, state)},
         {QStringLiteral("zoom"), zoom},
+        {QStringLiteral("fit"), state.fitMode == FitMode::Fit},
     };
 }
 
@@ -1792,7 +1815,18 @@ void QmlImageCanvas::mousePressEvent(QMouseEvent* event) {
     if (!dividerDragging_) {
         if (activatedSlot >= 0)
             emit slotActivated(activatedSlot);
-        dragging_ = true;
+        const int sourceSlot = displayedSourceSlot(activeSlot_);
+        const QSize imageSize = logicalImageSize(sourceSlot);
+        const QRectF cell = cellRect(activeSlot_);
+        const ViewState state = effectiveViewState(sourceSlot);
+        const bool imageFitsViewport =
+            state.fitMode == FitMode::Fit ||
+            (imageSize.width() * state.pixelsPerImagePixel <= cell.width() + 0.5 &&
+             imageSize.height() * state.pixelsPerImagePixel <= cell.height() + 0.5);
+        windowMoveCandidate_ = dragWindowWhenFit_ && presentationMode_ == 0 && imageFitsViewport &&
+            window() && window()->visibility() == QWindow::Windowed;
+        dragging_ = !windowMoveCandidate_;
+        pressMousePosition_ = event->position();
         lastMousePosition_ = event->position();
     }
     event->accept();
@@ -1800,6 +1834,18 @@ void QmlImageCanvas::mousePressEvent(QMouseEvent* event) {
 
 void QmlImageCanvas::mouseMoveEvent(QMouseEvent* event) {
     probeHoverScenePosition(event->scenePosition());
+    if (windowMoveCandidate_) {
+        const int threshold = QGuiApplication::styleHints()
+            ? QGuiApplication::styleHints()->startDragDistance() : 10;
+        const QPointF delta = event->position() - pressMousePosition_;
+        if (std::hypot(delta.x(), delta.y()) >= threshold) {
+            windowMoveCandidate_ = false;
+            if (window() && window()->visibility() == QWindow::Windowed)
+                window()->startSystemMove();
+        }
+        event->accept();
+        return;
+    }
     if (dividerDragging_) {
         const int referenceSlot = !logicalImageSize(0).isEmpty() ? 0
             : (frames_.size() > 1 && !logicalImageSize(1).isEmpty() ? 1 : -1);
@@ -1837,6 +1883,7 @@ void QmlImageCanvas::mouseMoveEvent(QMouseEvent* event) {
 void QmlImageCanvas::mouseReleaseEvent(QMouseEvent* event) {
     dragging_ = false;
     dividerDragging_ = false;
+    windowMoveCandidate_ = false;
     activeSlot_ = -1;
     unsetCursor();
     QQuickRhiItem::mouseReleaseEvent(event);

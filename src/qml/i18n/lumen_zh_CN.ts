@@ -1989,6 +1989,10 @@ Choose another folder or drop images here</source>
 <context>
     <name>FullScreenPage</name>
     <message>
+        <source>Enter full screen</source>
+        <translation>进入全屏</translation>
+    </message>
+    <message>
         <source>Open images…</source>
         <translation>打开图片…</translation>
     </message>
@@ -6269,6 +6273,33 @@ Returned to the previous folder.</source>
     <message>
         <source>Open a different folder in the other pane.</source>
         <translation>请在另一窗格打开不同的文件夹。</translation>
+    </message>
+</context>
+<context>
+    <name>ViewerWindow</name>
+    <message>
+        <source>Lumen</source>
+        <translation>Lumen</translation>
+    </message>
+    <message>
+        <source>Compare</source>
+        <translation>对比</translation>
+    </message>
+    <message>
+        <source>RAW</source>
+        <translation>RAW</translation>
+    </message>
+    <message>
+        <source>Display layers</source>
+        <translation>显示层</translation>
+    </message>
+    <message>
+        <source>Previous image</source>
+        <translation>上一张</translation>
+    </message>
+    <message>
+        <source>Next image</source>
+        <translation>下一张</translation>
     </message>
 </context>
 <context>

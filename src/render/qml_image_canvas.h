@@ -32,6 +32,10 @@ class QmlImageCanvas : public QQuickRhiItem {
         bool smoothDisplay READ smoothDisplay WRITE setSmoothDisplay NOTIFY smoothDisplayChanged)
     Q_PROPERTY(bool pixelInspectionEnabled READ pixelInspectionEnabled WRITE
                    setPixelInspectionEnabled NOTIFY pixelInspectionEnabledChanged)
+    Q_PROPERTY(bool dragWindowWhenFit READ dragWindowWhenFit WRITE setDragWindowWhenFit NOTIFY
+                   dragWindowWhenFitChanged)
+    Q_PROPERTY(bool preventFitUpscale READ preventFitUpscale WRITE setPreventFitUpscale NOTIFY
+                   preventFitUpscaleChanged)
 
   public:
     explicit QmlImageCanvas(QQuickItem* parent = nullptr);
@@ -46,6 +50,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     QColor backgroundColor() const { return backgroundColor_; }
     bool smoothDisplay() const { return smoothDisplay_; }
     bool pixelInspectionEnabled() const { return pixelInspectionEnabled_; }
+    bool dragWindowWhenFit() const { return dragWindowWhenFit_; }
+    bool preventFitUpscale() const { return preventFitUpscale_; }
     bool viewportTextureEnabled() const { return viewportTextureEnabled_; }
     const QVector<ImageFramePtr>& frames() const { return frames_; }
     const RasterViewport& rasterViewport(int slot) const { return rasterViewports_[size_t(slot)]; }
@@ -57,6 +63,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setBackgroundColor(const QColor& color);
     void setSmoothDisplay(bool enabled);
     void setPixelInspectionEnabled(bool enabled);
+    void setDragWindowWhenFit(bool enabled);
+    void setPreventFitUpscale(bool enabled);
     void setSampleRasterOnHover(bool enabled) { sampleRasterOnHover_ = enabled; }
     void setViewportTextureEnabled(bool enabled);
     void setFrames(const QVector<ImageFramePtr>& frames, int changedSlot = -1,
@@ -87,6 +95,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     void backgroundColorChanged();
     void smoothDisplayChanged();
     void pixelInspectionEnabledChanged();
+    void dragWindowWhenFitChanged();
+    void preventFitUpscaleChanged();
     void viewStateChanged(int slot, const mvpview::ViewState& state);
     void pixelHovered(int sourceSlot, const QPoint& pixel, const QString& valueText, bool valid);
     // Emitted when a probe needs source samples that only a full decode provides.
@@ -117,12 +127,16 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool holdCandidate_ = false;
     bool dragging_ = false;
     bool dividerDragging_ = false;
+    bool windowMoveCandidate_ = false;
     int activeSlot_ = -1;
     QPointF lastMousePosition_;
+    QPointF pressMousePosition_;
     int navigationRevision_ = 0;
     QColor backgroundColor_{160, 160, 160};
     bool smoothDisplay_ = true;
     bool pixelInspectionEnabled_ = true;
+    bool dragWindowWhenFit_ = false;
+    bool preventFitUpscale_ = false;
     bool sampleRasterOnHover_ = true;
     bool viewportTextureEnabled_ = false;
     std::array<RasterViewport, 4> rasterViewports_;
