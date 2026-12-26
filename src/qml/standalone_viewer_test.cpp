@@ -24,6 +24,7 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <dwmapi.h>
 #endif
 
 namespace mvpview {
@@ -67,9 +68,16 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
         return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
     };
     const QRect original = clientRect();
+    // The corner preference is available on Windows 11 and newer.
+    const auto hasCorners = [hwnd](DWM_WINDOW_CORNER_PREFERENCE expected) {
+        DWM_WINDOW_CORNER_PREFERENCE actual = DWMWCP_DEFAULT;
+        const auto hr = DwmGetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &actual, sizeof(actual));
+        return hr == E_INVALIDARG || (SUCCEEDED(hr) && actual == expected);
+    };
+    if (!hasCorners(DWMWCP_ROUND)) return fail("windowed viewer did not request rounded corners");
     const auto maximized = [&] {
         return !viewer.fullScreen() && IsZoomed(hwnd) && window->visibility() == QWindow::Maximized &&
-               clientRect() == screenRect(monitor.rcWork);
+               clientRect() == screenRect(monitor.rcWork) && hasCorners(DWMWCP_DONOTROUND);
     };
     const auto clickCaption = [&](int fromRight, int expectedHit) {
         const QRect client = clientRect();
@@ -96,7 +104,8 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
     if (!QTest::qWaitFor([&] {
             return viewer.fullScreen() && window->visibility() == QWindow::FullScreen &&
-                   !IsZoomed(hwnd) && clientRect().contains(screenRect(monitor.rcMonitor));
+                   !IsZoomed(hwnd) && clientRect().contains(screenRect(monitor.rcMonitor)) &&
+                   hasCorners(DWMWCP_DONOTROUND);
         }, 3000))
         return fail("full-screen from maximized did not cover the native monitor");
     QTest::keyClick(window, Qt::Key_Escape);
@@ -109,7 +118,7 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
         return fail("restore from minimized lost the maximized state");
     if (!clickCaption(69, HTMAXBUTTON) || !QTest::qWaitFor([&] {
             return !viewer.fullScreen() && window->visibility() == QWindow::Windowed &&
-                   !IsZoomed(hwnd) && clientRect() == original;
+                   !IsZoomed(hwnd) && clientRect() == original && hasCorners(DWMWCP_ROUND);
         }, 3000))
         return fail("restore lost the original window placement");
     return 0;

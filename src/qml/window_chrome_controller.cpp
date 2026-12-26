@@ -12,6 +12,7 @@
 #include <qt_windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <dwmapi.h>
 #endif
 
 namespace mvpview {
@@ -111,7 +112,17 @@ void WindowChromeController::setSuspended(bool suspended) {
     suspended_ = suspended;
     setCaptionState(-1, -1);
 #ifdef Q_OS_WIN
-    if (!window_ || !supported() || !window_->flags().testFlag(Qt::ExpandedClientAreaHint)) return;
+    if (!window_ || !supported()) return;
+    if (window_->flags().testFlag(Qt::FramelessWindowHint)) {
+        // The viewer owns the whole client area, so opt in to DWM's native
+        // clipping only when floating. Older Windows versions ignore this hint.
+        const DWM_WINDOW_CORNER_PREFERENCE corners =
+            suspended || window_->visibility() == QWindow::Maximized ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+        DwmSetWindowAttribute(reinterpret_cast<HWND>(nativeHandle_), DWMWA_WINDOW_CORNER_PREFERENCE,
+                              &corners, sizeof(corners));
+        return;
+    }
+    if (!window_->flags().testFlag(Qt::ExpandedClientAreaHint)) return;
     // ExpandedClientAreaHint also creates Qt's own caption overlay. It must stay
     // hidden: the QML caption has the same 44px geometry as the toolbar.
     EnumChildWindows(reinterpret_cast<HWND>(nativeHandle_), [](HWND child, LPARAM) -> BOOL {
