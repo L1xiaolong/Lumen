@@ -191,6 +191,11 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
     auto* msg = static_cast<MSG*>(message);
     const auto hwnd = reinterpret_cast<HWND>(nativeHandle_);
     if (msg->hwnd != hwnd) return false;
+    if (msg->message == WM_SYSCOMMAND) {
+        const auto command = msg->wParam & 0xfff0;
+        if (command == SC_MAXIMIZE || command == SC_MINIMIZE)
+            emit aboutToChangeWindowState();
+    }
     if (msg->message == WM_DPICHANGED) emit metricsChanged();
     const bool fullscreen = suspended_ || window_->visibility() == QWindow::FullScreen;
     if (msg->message == WM_GETMINMAXINFO && window_->flags().testFlag(Qt::FramelessWindowHint)) {

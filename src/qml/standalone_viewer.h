@@ -87,9 +87,11 @@ signals:
     void compareRequested(const QStringList& paths);
 
 private:
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
     QRect defaultWindowGeometry(QScreen* screen) const;
     QRect fittedWindowGeometry(const QSize& imageSize, QScreen* screen) const;
     void applyAdaptiveGeometry(const QSize& imageSize);
+#endif
     void recordWindowGeometry();
     void setFullScreenState(bool fullScreen);
     void scanSiblings();
@@ -117,6 +119,11 @@ private:
     QPointer<QScreen> resolvedSurfaceScreen_;
 #endif
     QRect normalGeometry_;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    QRect openingGeometry_;
+#else
+    bool pendingAutoFitToImage_ = false;
+#endif
     QString scannedDirectory_;
 #ifdef Q_OS_WIN
     struct WatchedDirectory;
@@ -131,7 +138,6 @@ private:
     bool maximizedBeforeFullScreen_ = false;
     bool restoringFromFullScreen_ = false;
     bool restoringGeometry_ = false;
-    bool pendingAutoFitToImage_ = false;
     bool firstImageDrawn_ = false;
     bool firstPreviewReady_ = false;
     bool sessionImageDrawn_ = false;

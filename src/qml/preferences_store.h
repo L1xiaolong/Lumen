@@ -23,6 +23,7 @@ class PreferencesStore final {
         static constexpr auto kTheme = "appearance/theme";
         static constexpr auto kRestoreLastDirectory = "general/restoreLastDirectory";
         static constexpr auto kKeepViewerRunning = "viewer/keepRunning";
+        static constexpr auto kViewerWindowGeometry = "viewer/windowGeometry";
         static constexpr auto kConfirmTrash = "general/confirmTrash";
         static constexpr auto kAutomaticUpdateChecks = "updates/automaticChecks";
         static constexpr auto kLastUpdateCheckUtc = "updates/lastCheckUtc";

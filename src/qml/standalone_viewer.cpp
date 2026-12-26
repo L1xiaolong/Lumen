@@ -8,6 +8,7 @@
 #include "qml/app_settings.h"
 #include "qml/file_operations_service.h"
 #include "qml/launch_intent.h"
+#include "qml/preferences_store.h"
 
 #include <QCursor>
 #include <QDir>
@@ -35,6 +36,33 @@ namespace {
 
 constexpr QLatin1StringView viewerWindowResource("qrc:/MvpViewQml/ViewerWindow.qml");
 constexpr QSize kMinimumViewerSize(540, 420);
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+QRect initialViewerGeometry(QScreen*& screen) {
+    // Store Qt logical coordinates so the placement also works at fractional DPI.
+    const QRect saved = PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect();
+    auto* savedScreen = saved.isValid() ? QGuiApplication::screenAt(saved.center()) : nullptr;
+    if (savedScreen) screen = savedScreen;
+    const QRect work = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
+    QSize size = saved.size();
+    if (!saved.isValid()) {
+        // On narrow displays, fit the 4:3 window to the available width first.
+        constexpr double aspect = 4.0 / 3.0;
+        const int targetHeight = std::max(kMinimumViewerSize.height(), qRound(work.height() * 0.70));
+        const int height = std::min(targetHeight, qRound(work.width() / aspect));
+        size = QSize(qRound(height * aspect), height);
+    }
+    size = size.expandedTo(kMinimumViewerSize).boundedTo(work.size());
+    if (!savedScreen) {
+        return QRect(work.x() + (work.width() - size.width()) / 2,
+                     work.y() + (work.height() - size.height()) / 2, size.width(), size.height());
+    }
+    // The work area may have shrunk since the last session.
+    return QRect(std::clamp(saved.x(), work.left(), work.right() - size.width() + 1),
+                 std::clamp(saved.y(), work.top(), work.bottom() - size.height() + 1),
+                 size.width(), size.height());
+}
+#else
 constexpr double kLandscapeScreenRatio = 0.92;
 constexpr double kPortraitHeightRatio = 0.96;
 
@@ -47,6 +75,7 @@ QSize probeInitialImageSize(const QString& path, bool honorExifOrientation) {
         size.transpose();
     return size;
 }
+#endif
 
 void viewerStartupEvent(const QString& event) {
     const auto timing = diagnostics::startupContext();
@@ -158,6 +187,11 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
                                    AppSettings& settings)
     : engine_(engine), loader_(loader), settings_(settings), controller_(loader), properties_(loader),
       rawParameters_(loader), clipboard_(loader) {
+#ifdef Q_OS_WIN
+    // Qt can deliver pending move/resize signals after Windows has already maximized.
+    connect(&windowChrome_, &WindowChromeController::aboutToChangeWindowState,
+            this, &StandaloneViewer::recordWindowGeometry);
+#endif
     siblingRefreshTimer_.setSingleShot(true);
     connect(&siblingRefreshTimer_, &QTimer::timeout, this, &StandaloneViewer::scanSiblings);
     connect(&siblingWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& dir) {
@@ -181,9 +215,11 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     connect(&controller_, &FullScreenController::filesystemChanged, this,
             &StandaloneViewer::scheduleSiblingScan);
     connect(&controller_, &FullScreenController::stateChanged, this, [this] {
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
         if (pendingAutoFitToImage_ && controller_.imageSize().isValid() && controller_.errorText().isEmpty()) {
             applyAdaptiveGeometry(controller_.imageSize());
         }
+#endif
         if (!firstPreviewReady_ && !controller_.loading() && controller_.imageSize().isValid() &&
             controller_.errorText().isEmpty()) {
             firstPreviewReady_ = true;
@@ -296,6 +332,7 @@ void StandaloneViewer::setPresentationActive(bool active) {
     presentation_.setActive(active);
 }
 
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
 QRect StandaloneViewer::defaultWindowGeometry(QScreen* screen) const {
     const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
     const int minW = std::min(kMinimumViewerSize.width(), available.width());
@@ -344,16 +381,33 @@ void StandaloneViewer::applyAdaptiveGeometry(const QSize& imageSize) {
     normalGeometry_ = fitted;
     restoringGeometry_ = false;
 }
+#endif
 
 void StandaloneViewer::recordWindowGeometry() {
-    if (restoringGeometry_ || !window_ || !window_->isVisible() || fullScreen_ ||
-        window_->visibility() != QWindow::Windowed) {
+    // At close the window is already hidden, but windowState still distinguishes
+    // the normal placement from minimized, maximized and full-screen frames.
+    if (restoringGeometry_ || !window_ || fullScreen_ || window_->windowState() != Qt::WindowNoState) {
         return;
     }
+#ifdef Q_OS_WIN
+    // Native resize notifications can precede Qt's visibilityChanged signal.
+    if (window_->handle() && windowChrome_.supported()) {
+        const auto hwnd = reinterpret_cast<HWND>(window_->winId());
+        if (IsZoomed(hwnd) || IsIconic(hwnd)) return;
+    }
+#elif defined(Q_OS_MACOS)
+    // A borderless viewer and intermediate Space frames can look windowed to Qt.
+    if (presentation_.isBorderlessFullScreen() || presentation_.isNativeSystemFullScreen(window_.get()) ||
+        presentation_.isNativeFullScreenTransitioning(window_.get())) return;
+#else
+    if (!window_->isVisible()) return;
+#endif
     const QRect rect = window_->geometry();
     if (rect.width() >= kMinimumViewerSize.width() && rect.height() >= kMinimumViewerSize.height()) {
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
         if (normalGeometry_.isValid() && rect.size() != normalGeometry_.size())
             pendingAutoFitToImage_ = false;
+#endif
         normalGeometry_ = rect;
     }
 }
@@ -494,9 +548,14 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     const bool willShowHiddenWindow = createWindow || !window_->isVisible();
     QRect initialGeometry;
     if (willShowHiddenWindow) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        initialGeometry = initialViewerGeometry(targetScreen);
+        openingGeometry_ = initialGeometry;
+#else
         const QSize probedSize = probeInitialImageSize(paths.constFirst(), settings_.honorExifOrientation());
         pendingAutoFitToImage_ = !probedSize.isValid();
         initialGeometry = fittedWindowGeometry(probedSize, targetScreen);
+#endif
         normalGeometry_ = initialGeometry;
         windowMaximized_ = false;
     }
@@ -605,7 +664,14 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         connect(window_.get(), &QWindow::visibleChanged, this, [this](bool visible) {
             emit activeChanged();
             if (visible) return;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+            // Leave the default responsive to work-area changes until the user moves or resizes.
+            recordWindowGeometry();
+            if (normalGeometry_.isValid() && normalGeometry_ != openingGeometry_)
+                PreferencesStore::setValue(PreferencesStore::Keys::kViewerWindowGeometry, normalGeometry_);
+#else
             pendingAutoFitToImage_ = false;
+#endif
 #ifdef Q_OS_MACOS
             const bool closingFromNativeSystemFullScreen =
                 presentation_.isNativeSystemFullScreen(window_.get()) ||

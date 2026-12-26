@@ -5,6 +5,7 @@
 #include "qml/browse_controller.h"
 #include "qml/browse_workspace_controller.h"
 #include "qml/launch_intent.h"
+#include "qml/preferences_store.h"
 #include "render/qml_image_canvas.h"
 #include "qml/standalone_viewer.h"
 
@@ -21,6 +22,9 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
+
+#include <algorithm>
+#include <cmath>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -128,6 +132,9 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
 } // namespace
 
 QStringList createStandaloneViewerFixtures(const QString& directory) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    PreferencesStore::remove(PreferencesStore::Keys::kViewerWindowGeometry);
+#endif
     const QString images = QDir(directory).filePath(QStringLiteral("images"));
     if (!QDir().mkpath(images)) return {};
     const QDir fixtureDirectory(QFileInfo(images).canonicalFilePath());
@@ -206,7 +213,7 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
             return w && !viewer.fullScreen() && w->visibility() == QWindow::Windowed &&
                    w->width() >= 540 && w->height() >= 420;
         }, 2500))
-        return fail("viewer did not open in windowed mode with valid adaptive size");
+        return fail("viewer did not open in windowed mode with a valid size");
     auto* topOverlay = viewer.window()->findChild<QQuickItem*>(QStringLiteral("standaloneViewerTopOverlay"));
     auto* bottomPill = viewer.window()->findChild<QQuickItem*>(QStringLiteral("standaloneViewerBottomPill"));
     if (!topOverlay || !bottomPill)
@@ -325,11 +332,11 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
                     return !viewer.fullScreen() && !viewer.inNativeFullScreenTransition() &&
                            viewer.window()->isVisible() &&
                            viewer.window()->visibility() == QWindow::Windowed &&
-                           viewer.window()->size() == windowedBeforeFullScreen.size();
+                           viewer.window()->geometry() == windowedBeforeFullScreen;
                 }, 8000)) {
-                qCritical() << "Expected restored size after native Space full-screen"
-                            << windowedBeforeFullScreen.size()
-                            << "got" << viewer.window()->size()
+                qCritical() << "Expected restored placement after native Space full-screen"
+                            << windowedBeforeFullScreen
+                            << "got" << viewer.window()->geometry()
                             << "visibility" << viewer.window()->visibility()
                             << "fullScreen" << viewer.fullScreen()
                             << "settledNativeSpace" << settledNativeSpace;
@@ -348,7 +355,7 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
             if (!QTest::qWaitFor([&] {
                     return !viewer.fullScreen() && viewer.window()->isVisible() &&
                            viewer.window()->visibility() == QWindow::Windowed &&
-                           viewer.window()->size() == windowedBeforeFullScreen.size();
+                           viewer.window()->geometry() == windowedBeforeFullScreen;
                 }, 5000)) {
                 return fail("Escape in borderless full-screen after native roundtrip did not restore windowed mode");
             }
@@ -398,6 +405,14 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
     auto* window = viewer.window();
     if (!window || !QTest::qWaitFor([&] { return viewer.hasDrawnImage() && window->isExposed(); }, 5000))
         return fail("the initial viewer was not shown");
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const QRect work = window->screen()->availableGeometry();
+    const QRect initial = window->geometry();
+    if ((initial.center() - work.center()).manhattanLength() > 2 ||
+        std::abs(initial.width() - initial.height() * 4.0 / 3.0) > 1 ||
+        std::abs(initial.height() - std::min(work.width() * 0.75, std::max(420.0, work.height() * 0.70))) > 1)
+        return fail("the initial small image did not open in a centered 4:3 viewer at 70% work height");
+#endif
     const QString sizedImage = QFileInfo(fixtures.last()).dir().filePath(QStringLiteral("sized_640x480.png"));
     {
         QImage medium(640, 480, QImage::Format_RGB32);
@@ -420,6 +435,22 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
                    viewer.window()->isExposed() && !reopened.isEmpty();
         }, 5000) || viewer.currentPath() != sizedImage || workspaceWindow())
         return fail("a second system open did not reopen the viewer in process");
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (viewer.window()->geometry() != initial ||
+        PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).isValid())
+        return fail("opening a larger image changed or persisted the default placement");
+    const QRect custom(work.topLeft() + QPoint(12, 16), QSize(680, 450).boundedTo(work.size() - QSize(12, 16)));
+    viewer.window()->setGeometry(custom);
+    if (!QTest::qWaitFor([&] { return viewer.window()->geometry() == custom; }, 1500))
+        return fail("could not move and resize the viewer");
+#ifdef Q_OS_WIN
+    if (viewer.windowChrome()->supported()) {
+        SendMessageW(reinterpret_cast<HWND>(viewer.window()->winId()), WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+        if (!QTest::qWaitFor([&] { return viewer.window()->visibility() == QWindow::Maximized; }, 1500))
+            return fail("could not maximize before closing the viewer");
+    }
+#endif
+#else
     const QScreen* screen = viewer.window()->screen() ? viewer.window()->screen() : QGuiApplication::primaryScreen();
     const QRect available = screen ? screen->availableGeometry() : QRect(0, 0, 1440, 900);
     const int minW = std::min(540, available.width());
@@ -435,8 +466,8 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
                    viewer.window()->width() == expectedWidth && viewer.window()->height() == expectedHeight;
         }, 2500))
         return fail("reopened standby viewer did not adapt window size to 92% screen aspect ratio");
+#endif
 
-    // Verify portrait images maximize vertical real estate (96% of available height).
     const QString portraitImage = QFileInfo(fixtures.last()).dir().filePath(QStringLiteral("portrait_600x900.png"));
     {
         QImage portrait(600, 900, QImage::Format_RGB32);
@@ -453,6 +484,20 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
             return viewer.isActive() && viewer.window() && viewer.window()->isExposed() && !portraitOpened.isEmpty();
         }, 5000))
         return fail("portrait viewer did not reopen from standby");
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (viewer.window()->visibility() != QWindow::Windowed || viewer.window()->geometry() != custom ||
+        PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect() != custom)
+        return fail("the portrait image did not restore the last normal window size and position");
+    viewer.toggleFullScreen();
+    if (!QTest::qWaitFor([&] {
+            return viewer.fullScreen() && viewer.window()->geometry().contains(viewer.window()->screen()->geometry());
+        }, 5000))
+        return fail("could not enter full screen from a restored viewer");
+    viewer.close();
+    if (!QTest::qWaitFor([&] { return loader.viewerStandby() && !viewer.window(); }, 3000) ||
+        PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect() != custom)
+        return fail("closing in full screen overwrote the last normal placement");
+#else
     const int portraitTargetH = std::max(minH, qRound(available.height() * 0.96));
     const QSize fittedPortrait = QSize(600, 900).scaled(targetW, portraitTargetH, Qt::KeepAspectRatio);
     const int expectedPortraitW = std::clamp(fittedPortrait.width(), minW, available.width());
@@ -462,6 +507,7 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
                    viewer.window()->height() == expectedPortraitH;
         }, 2500))
         return fail("portrait viewer did not adapt to 96% vertical real estate");
+#endif
     QFile::remove(portraitImage);
     QFile::remove(sizedImage);
 

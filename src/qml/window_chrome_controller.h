@@ -36,6 +36,7 @@ public:
     void setSuspended(bool suspended);
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 signals:
+    void aboutToChangeWindowState();
     void metricsChanged();
     void captionStateChanged();
     void captionButtonsEnabledChanged();
