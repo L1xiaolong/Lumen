@@ -222,6 +222,56 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
                         << "got" << viewer.window()->size();
             return fail("Escape in full-screen did not restore windowed mode and size");
         }
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() == QStringLiteral("cocoa")) {
+            // Verify macOS native Space full-screen (green traffic-light button / system full-screen)
+            // exits cleanly on Escape without mutating NSWindowStyleMaskFullScreen directly.
+            viewer.window()->raise();
+            viewer.window()->requestActivate();
+            viewer.window()->showFullScreen();
+            const bool settledNativeSpace = QTest::qWaitFor([&] {
+                auto* w = viewer.window();
+                const bool coversScreen = w && w->screen() && w->geometry().contains(w->screen()->geometry());
+                return viewer.fullScreen() && w->visibility() == QWindow::FullScreen &&
+                       !viewer.inNativeFullScreenTransition() && coversScreen &&
+                       !topOverlay->isVisible() && !bottomPill->isVisible();
+            }, 4000);
+            if (settledNativeSpace || viewer.fullScreen()) {
+                QTest::keyClick(viewer.window(), Qt::Key_Escape);
+            }
+            if (!QTest::qWaitFor([&] {
+                    return !viewer.fullScreen() && !viewer.inNativeFullScreenTransition() &&
+                           viewer.window()->isVisible() &&
+                           viewer.window()->visibility() == QWindow::Windowed &&
+                           viewer.window()->size() == windowedBeforeFullScreen.size();
+                }, 8000)) {
+                qCritical() << "Expected restored size after native Space full-screen"
+                            << windowedBeforeFullScreen.size()
+                            << "got" << viewer.window()->size()
+                            << "visibility" << viewer.window()->visibility()
+                            << "fullScreen" << viewer.fullScreen()
+                            << "settledNativeSpace" << settledNativeSpace;
+                return fail("Escape in macOS native Space full-screen did not restore windowed mode");
+            }
+            // Verify borderless full-screen still works cleanly after a native Space full-screen roundtrip.
+            viewer.toggleFullScreen();
+            if (!QTest::qWaitFor([&] {
+                    auto* w = viewer.window();
+                    const bool coversScreen = w && w->screen() && w->geometry().contains(w->screen()->geometry());
+                    return viewer.fullScreen() && coversScreen && !topOverlay->isVisible() && !bottomPill->isVisible();
+                }, 5000)) {
+                return fail("standalone viewer did not re-enter borderless full-screen after native full-screen");
+            }
+            QTest::keyClick(viewer.window(), Qt::Key_Escape);
+            if (!QTest::qWaitFor([&] {
+                    return !viewer.fullScreen() && viewer.window()->isVisible() &&
+                           viewer.window()->visibility() == QWindow::Windowed &&
+                           viewer.window()->size() == windowedBeforeFullScreen.size();
+                }, 5000)) {
+                return fail("Escape in borderless full-screen after native roundtrip did not restore windowed mode");
+            }
+        }
+#endif
     }
     const QSize sizeBeforeNext = viewer.window()->size();
     controller->showNext();

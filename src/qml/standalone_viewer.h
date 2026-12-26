@@ -48,6 +48,7 @@ public:
     bool hasDrawnImage() const { return firstImageDrawn_; }
     bool isActive() const;
     bool fullScreen() const { return fullScreen_; }
+    bool inNativeFullScreenTransition() const;
     WindowChromeController* windowChrome() { return &windowChrome_; }
     QString currentPath() const { return controller_.currentPath(); }
     bool canUndoOperation() const;

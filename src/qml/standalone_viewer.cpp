@@ -237,14 +237,43 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
         controller_.replacePathsKeepingCurrent(std::move(paths));
         queueInitialNavigation(std::exchange(initialNavigation_, 0));
     });
+#ifdef Q_OS_MACOS
+    connect(&presentation_, &FullScreenPresentationController::nativeSystemFullScreenChanged,
+            this, [this](bool active) {
+        if (!window_) return;
+        if (active) {
+            if (!fullScreen_) maximizedBeforeFullScreen_ = windowMaximized_;
+            restoringFromFullScreen_ = false;
+            setFullScreenState(true);
+        } else if (!presentation_.isBorderlessFullScreen()) {
+            restoringFromFullScreen_ = false;
+            setFullScreenState(false);
+            if (window_->visibility() == QWindow::FullScreen &&
+                !presentation_.isNativeSystemFullScreen(window_.get())) {
+                window_->showNormal();
+            }
+            windowMaximized_ = window_->visibility() == QWindow::Maximized;
+            if (window_->isVisible()) {
+                presentation_.configureFullBleedViewerWindow(window_.get());
+                presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                if (!windowMaximized_) recordWindowGeometry();
+            }
+        }
+    });
+#endif
 }
 
 StandaloneViewer::~StandaloneViewer() {
+    presentation_.detachWindow();
     windowChrome_.attach(nullptr);
 }
 
 bool StandaloneViewer::isActive() const {
     return window_ && window_->isVisible();
+}
+
+bool StandaloneViewer::inNativeFullScreenTransition() const {
+    return window_ && presentation_.isNativeFullScreenTransitioning(window_.get());
 }
 
 bool StandaloneViewer::canUndoOperation() const {
@@ -256,7 +285,9 @@ bool StandaloneViewer::canRedoOperation() const {
 }
 
 void StandaloneViewer::setPresentationActive(bool active) {
-#ifdef Q_OS_WIN
+#ifdef Q_OS_MACOS
+    if (active && !presentation_.isBorderlessFullScreen()) return;
+#elif defined(Q_OS_WIN)
     if (active && window_) presentation_.setWindow(window_.get());
 #endif
     presentation_.setActive(active);
@@ -339,23 +370,45 @@ void StandaloneViewer::setFullScreenState(bool fullScreen) {
 void StandaloneViewer::setFullScreen(bool fullScreen) {
     if (!window_ || !window_->isVisible()) return;
 #ifdef Q_OS_MACOS
-    if (fullScreen_ == fullScreen) return;
     if (fullScreen) {
+        if (presentation_.isBorderlessFullScreen() ||
+            presentation_.isNativeSystemFullScreen(window_.get()) ||
+            window_->visibility() == QWindow::FullScreen) {
+            setFullScreenState(true);
+            return;
+        }
+        if (presentation_.isNativeFullScreenTransitioning(window_.get())) return;
         maximizedBeforeFullScreen_ = window_->visibility() == QWindow::Maximized;
         if (window_->visibility() == QWindow::Windowed) recordWindowGeometry();
         restoringFromFullScreen_ = false;
         restoringGeometry_ = true;
-        setFullScreenState(true);
-        presentation_.enterNativeBorderlessFullScreen(window_.get());
+        if (presentation_.enterNativeBorderlessFullScreen(window_.get())) {
+            setFullScreenState(true);
+        }
         restoringGeometry_ = false;
+        window_->raise();
+        window_->requestActivate();
     } else {
-        restoringGeometry_ = true;
-        presentation_.exitNativeBorderlessFullScreen(window_.get(), hudVisible_);
-        setFullScreenState(false);
-        restoringGeometry_ = false;
+        if (presentation_.isBorderlessFullScreen()) {
+            restoringGeometry_ = true;
+            presentation_.exitNativeBorderlessFullScreen(window_.get(), hudVisible_);
+            setFullScreenState(false);
+            restoringGeometry_ = false;
+            window_->raise();
+            window_->requestActivate();
+        } else if (presentation_.isNativeSystemFullScreen(window_.get()) ||
+                   presentation_.isNativeFullScreenTransitioning(window_.get()) ||
+                   window_->visibility() == QWindow::FullScreen) {
+            if (!presentation_.exitNativeSystemFullScreen(window_.get())) {
+                if (window_->visibility() == QWindow::FullScreen) {
+                    window_->showNormal();
+                }
+                setFullScreenState(false);
+            }
+        } else if (fullScreen_) {
+            setFullScreenState(false);
+        }
     }
-    window_->raise();
-    window_->requestActivate();
 #else
     if (fullScreen_ == fullScreen &&
         (window_->visibility() == QWindow::FullScreen) == fullScreen) {
@@ -412,6 +465,15 @@ void StandaloneViewer::preloadWindow() {
 
 bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile) {
     if (paths.isEmpty()) return false;
+#ifdef Q_OS_MACOS
+    if (window_ && !window_->isVisible() &&
+        (presentation_.isNativeSystemFullScreen(window_.get()) ||
+         presentation_.isNativeFullScreenTransitioning(window_.get()))) {
+        presentation_.detachWindow();
+        windowChrome_.attach(nullptr);
+        window_.reset();
+    }
+#endif
     const bool createWindow = !window_;
     if (createWindow && !firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.open"));
     else if (!createWindow) QMetaObject::invokeMethod(window_.get(), "prepareForImages");
@@ -488,13 +550,22 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         }
         connect(window_.get(), &QWindow::visibilityChanged, this, [this](QWindow::Visibility visibility) {
 #ifdef Q_OS_MACOS
-            if (fullScreen_ && visibility != QWindow::Hidden) return;
+            if (presentation_.isBorderlessFullScreen() && visibility != QWindow::Hidden) return;
+            if (visibility != QWindow::FullScreen && visibility != QWindow::Hidden &&
+                (presentation_.isNativeSystemFullScreen(window_.get()) ||
+                 presentation_.isNativeFullScreenTransitioning(window_.get()))) {
+                return;
+            }
 #endif
             if (visibility == QWindow::FullScreen) {
                 if (!fullScreen_) maximizedBeforeFullScreen_ = windowMaximized_;
                 restoringFromFullScreen_ = false;
                 setFullScreenState(true);
+#ifdef Q_OS_MACOS
+                presentation_.setNativeTrafficLightsAlpha(window_.get(), 1.0);
+#endif
             } else if (visibility == QWindow::Windowed) {
+                const bool wasFullScreen = fullScreen_;
                 setFullScreenState(false);
                 windowMaximized_ = false;
                 if (restoringFromFullScreen_ && normalGeometry_.isValid()) {
@@ -505,10 +576,27 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 } else {
                     recordWindowGeometry();
                 }
+#ifdef Q_OS_MACOS
+                if (wasFullScreen) {
+                    presentation_.configureFullBleedViewerWindow(window_.get());
+                    presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                }
+#else
+                Q_UNUSED(wasFullScreen);
+#endif
             } else if (visibility == QWindow::Maximized) {
+                const bool wasFullScreen = fullScreen_;
                 restoringFromFullScreen_ = false;
                 setFullScreenState(false);
                 windowMaximized_ = true;
+#ifdef Q_OS_MACOS
+                if (wasFullScreen) {
+                    presentation_.configureFullBleedViewerWindow(window_.get());
+                    presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                }
+#else
+                Q_UNUSED(wasFullScreen);
+#endif
             }
         });
         connect(window_.get(), &QWindow::xChanged, this, [this] { recordWindowGeometry(); });
@@ -520,8 +608,23 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
             if (visible) return;
             pendingAutoFitToImage_ = false;
 #ifdef Q_OS_MACOS
-            if (fullScreen_) presentation_.exitNativeBorderlessFullScreen(window_.get(), false);
-            else presentation_.setActive(false);
+            const bool closingFromNativeSystemFullScreen =
+                presentation_.isNativeSystemFullScreen(window_.get()) ||
+                presentation_.isNativeFullScreenTransitioning(window_.get());
+            if (presentation_.isBorderlessFullScreen()) {
+                presentation_.exitNativeBorderlessFullScreen(window_.get(), false);
+            } else {
+                presentation_.setActive(false);
+            }
+            if (closingFromNativeSystemFullScreen) {
+                QTimer::singleShot(0, this, [this] {
+                    if (window_ && !window_->isVisible() &&
+                        (presentation_.isNativeSystemFullScreen(window_.get()) ||
+                         presentation_.isNativeFullScreenTransitioning(window_.get()))) {
+                        releaseForStandby();
+                    }
+                });
+            }
 #endif
             setFullScreenState(false);
             initialImagePending_ = false;
@@ -692,6 +795,7 @@ void StandaloneViewer::close() {
 
 void StandaloneViewer::releaseForStandby() {
     if (!window_ || window_->isVisible()) return;
+    presentation_.detachWindow();
     windowChrome_.attach(nullptr);
     properties_.clear();
     rawParameters_.clear();
