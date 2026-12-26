@@ -8,6 +8,8 @@
 #include <algorithm>
 
 #ifdef Q_OS_MACOS
+#include <QColor>
+#include <QVariant>
 #include <AppKit/AppKit.h>
 #endif
 
@@ -39,6 +41,28 @@ void setTrafficLightsAlphaImmediate(NSWindow* nsWindow, CGFloat alpha) {
             button.alphaValue = target;
         }
     }
+}
+
+void syncNativeWindowBackground(NSWindow* nsWindow, QWindow* window) {
+    if (!nsWindow || !window) return;
+    const QColor color = window->property("color").value<QColor>();
+    if (!color.isValid()) return;
+    nsWindow.backgroundColor = [NSColor colorWithSRGBRed:color.redF()
+                                                   green:color.greenF()
+                                                    blue:color.blueF()
+                                                   alpha:color.alphaF()];
+}
+
+void applyFullBleedTitlebarAppearance(NSWindow* nsWindow, QWindow* window) {
+    if (!nsWindow) return;
+    if (nsWindow.toolbar) nsWindow.toolbar = nil;
+    if (!nsWindow.titlebarAppearsTransparent) nsWindow.titlebarAppearsTransparent = YES;
+    if (nsWindow.titleVisibility != NSWindowTitleHidden) nsWindow.titleVisibility = NSWindowTitleHidden;
+    if (nsWindow.titlebarSeparatorStyle != NSTitlebarSeparatorStyleNone) {
+        nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    }
+    nsWindow.movableByWindowBackground = NO;
+    syncNativeWindowBackground(nsWindow, window);
 }
 } // namespace
 #endif
@@ -137,6 +161,7 @@ void FullScreenPresentationController::observeNativeWindow(void* rawWindow) {
         self->borderlessFullScreen_ = false;
         self->setActive(false);
         NSWindow* enteredWindow = static_cast<NSWindow*>(note.object);
+        applyFullBleedTitlebarAppearance(enteredWindow, self->window_.data());
         setTrafficLightsAlphaImmediate(enteredWindow, 1.0);
         emit self->nativeSystemFullScreenChanged(true);
         if (self->pendingExitNativeSystemFullScreen_) {
@@ -147,11 +172,13 @@ void FullScreenPresentationController::observeNativeWindow(void* rawWindow) {
             });
         }
     });
-    addObserver(2, NSWindowWillExitFullScreenNotification, ^(NSNotification*) {
+    addObserver(2, NSWindowWillExitFullScreenNotification, ^(NSNotification* note) {
         if (!self) return;
         self->nativeTransition_ = NativeTransition::Exiting;
         self->pendingExitNativeSystemFullScreen_ = false;
         self->nativeTransitionTimer_.restart();
+        applyFullBleedTitlebarAppearance(static_cast<NSWindow*>(note.object), self->window_.data());
+        emit self->nativeSystemFullScreenWillExit();
     });
     addObserver(3, NSWindowDidExitFullScreenNotification, ^(NSNotification*) {
         if (!self) return;
@@ -213,13 +240,26 @@ bool FullScreenPresentationController::isNativeFullScreenTransitioning(QWindow* 
 #endif
 }
 
+bool FullScreenPresentationController::hasImmersiveTitlebar(QWindow* window) const {
+#ifdef Q_OS_MACOS
+    NSWindow* nsWindow = nativeWindowFor(window);
+    if (!nsWindow) return false;
+    return (nsWindow.styleMask & NSWindowStyleMaskFullSizeContentView) != 0 &&
+           nsWindow.titlebarAppearsTransparent &&
+           nsWindow.titleVisibility == NSWindowTitleHidden &&
+           nsWindow.titlebarSeparatorStyle == NSTitlebarSeparatorStyleNone;
+#else
+    Q_UNUSED(window);
+    return true;
+#endif
+}
+
 void FullScreenPresentationController::configureFullBleedViewerWindow(QWindow* window) {
 #ifdef Q_OS_MACOS
     NSWindow* nsWindow = nativeWindowFor(window);
     if (!nsWindow) return;
     window_ = window;
     observeNativeWindow(nsWindow);
-    if (nsWindow.toolbar) nsWindow.toolbar = nil;
     // AppKit throws NSGenericException if setStyleMask: adds or clears NSWindowStyleMaskFullScreen
     // outside a native Space full-screen transition.
     if (!hasNativeFullScreenStyleMask(nsWindow) && !isNativeFullScreenTransitioning(window)) {
@@ -231,10 +271,15 @@ void FullScreenPresentationController::configureFullBleedViewerWindow(QWindow* w
             nsWindow.styleMask = desiredMask;
         }
     }
-    nsWindow.titlebarAppearsTransparent = YES;
-    nsWindow.titleVisibility = NSWindowTitleHidden;
-    nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
-    nsWindow.movableByWindowBackground = NO;
+    applyFullBleedTitlebarAppearance(nsWindow, window);
+#else
+    Q_UNUSED(window);
+#endif
+}
+
+void FullScreenPresentationController::syncViewerBackgroundColor(QWindow* window) {
+#ifdef Q_OS_MACOS
+    syncNativeWindowBackground(nativeWindowFor(window), window);
 #else
     Q_UNUSED(window);
 #endif

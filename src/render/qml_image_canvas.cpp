@@ -1655,7 +1655,12 @@ void QmlImageCanvas::zoomBy(qreal factor, int slot) {
 }
 
 void QmlImageCanvas::fitAll() {
+    dragging_ = false;
+    windowMoveCandidate_ = false;
+    activeSlot_ = -1;
+    unsetCursor();
     for (int slot = 0; slot < viewStates_.size(); ++slot) {
+        viewStates_[slot] = {};
         viewStates_[slot].fitMode = FitMode::Fit;
         viewStates_[slot].normalizedCenter = {0.5, 0.5};
         emit viewStateChanged(slot, effectiveViewState(slot));

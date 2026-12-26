@@ -396,6 +396,8 @@ void FullScreenController::fitImage() {
         return;
     }
     exactResolutionRequested_ = false;
+    detailHandle_.cancel();
+    requestedDetailRegion_ = {};
     if (canvas_) canvas_->fitAll();
 }
 

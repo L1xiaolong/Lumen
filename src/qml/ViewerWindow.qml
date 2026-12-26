@@ -66,7 +66,9 @@ ApplicationWindow {
            ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowSystemMenuHint
              | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
              | Qt.WindowCloseButtonHint
-           : Qt.Window
+           : (PlatformInfo.isMacOS
+              ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+              : Qt.Window)
     title: windowTitleText
     color: Theme.canvasBackground
     palette.window: Theme.shellSurface

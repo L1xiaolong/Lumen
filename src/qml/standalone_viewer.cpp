@@ -276,6 +276,12 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
         queueInitialNavigation(std::exchange(initialNavigation_, 0));
     });
 #ifdef Q_OS_MACOS
+    connect(&presentation_, &FullScreenPresentationController::nativeSystemFullScreenWillExit,
+            this, [this] {
+        if (window_ && window_->isVisible()) {
+            controller_.fitImage();
+        }
+    });
     connect(&presentation_, &FullScreenPresentationController::nativeSystemFullScreenChanged,
             this, [this](bool active) {
         if (!window_) return;
@@ -312,6 +318,10 @@ bool StandaloneViewer::isActive() const {
 
 bool StandaloneViewer::inNativeFullScreenTransition() const {
     return window_ && presentation_.isNativeFullScreenTransitioning(window_.get());
+}
+
+bool StandaloneViewer::hasImmersiveTitlebar() const {
+    return window_ && presentation_.hasImmersiveTitlebar(window_.get());
 }
 
 bool StandaloneViewer::canUndoOperation() const {
@@ -416,6 +426,9 @@ void StandaloneViewer::setFullScreenState(bool fullScreen) {
     if (fullScreen_ != fullScreen) {
         fullScreen_ = fullScreen;
         emit fullScreenChanged();
+        if (window_ && window_->isVisible()) {
+            controller_.fitImage();
+        }
     }
     windowChrome_.setSuspended(fullScreen_);
 }
@@ -661,6 +674,11 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         connect(window_.get(), &QWindow::yChanged, this, [this] { recordWindowGeometry(); });
         connect(window_.get(), &QWindow::widthChanged, this, [this] { recordWindowGeometry(); });
         connect(window_.get(), &QWindow::heightChanged, this, [this] { recordWindowGeometry(); });
+#ifdef Q_OS_MACOS
+        connect(window_.get(), &QQuickWindow::colorChanged, this, [this] {
+            if (window_) presentation_.syncViewerBackgroundColor(window_.get());
+        });
+#endif
         connect(window_.get(), &QWindow::visibleChanged, this, [this](bool visible) {
             emit activeChanged();
             if (visible) return;
