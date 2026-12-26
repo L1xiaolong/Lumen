@@ -8,6 +8,7 @@ Row {
     required property var controller
     property bool maximized: false
     property bool forceDark: false
+    property string captionFont: ""
     readonly property string effectiveIconPrefix: forceDark ? "image://icons/dark/" : Theme.iconPrefix
     height: 44
     width: 138
@@ -33,6 +34,8 @@ Row {
             background: Rectangle {
                 color: captionButton.index === 2
                     ? captionButton.visualPressed ? "#A82319" : captionButton.visualHover ? "#C42B1C" : "transparent"
+                    : root.captionFont.length > 0
+                      ? (captionButton.visualPressed ? "#12FFFFFF" : captionButton.visualHover ? "#19FFFFFF" : "transparent")
                     : root.forceDark
                       ? (captionButton.visualPressed ? Theme.studioPressed : captionButton.visualHover ? Theme.studioHover : "transparent")
                       : (captionButton.visualPressed ? Theme.explorerSelectionBg
@@ -41,7 +44,21 @@ Row {
                 border.color: Theme.keyboardFocus
             }
             contentItem: Item {
+                Text {
+                    anchors.centerIn: parent
+                    visible: root.captionFont.length > 0
+                    font.family: root.captionFont || Theme.uiFont
+                    font.pixelSize: 10
+                    renderType: Text.NativeRendering
+                    color: root.forceDark || (captionButton.index === 2 && captionButton.visualHover)
+                           ? "white" : Theme.graphiteInk
+                    text: root.captionFont.length === 0 ? ""
+                        : captionButton.index === 0 ? "\uE921"
+                        : captionButton.index === 1 ? (root.maximized ? "\uE923" : "\uE922")
+                        : "\uE8BB"
+                }
                 Image {
+                    visible: root.captionFont.length === 0
                     objectName: "windowCaptionGlyph"
                     anchors.centerIn: parent
                     width: 15
@@ -50,7 +67,8 @@ Row {
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
-                    source: root.effectiveIconPrefix + "caption-" + (captionButton.index === 0 ? "minimize"
+                    source: root.captionFont.length > 0 ? ""
+                        : root.effectiveIconPrefix + "caption-" + (captionButton.index === 0 ? "minimize"
                         : captionButton.index === 1 ? (root.maximized ? "restore" : "maximize")
                         : captionButton.visualHover || captionButton.visualPressed ? "close-white" : "close") + ".svg"
                 }

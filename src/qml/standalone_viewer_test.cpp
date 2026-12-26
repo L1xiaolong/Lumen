@@ -22,6 +22,10 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace mvpview {
 namespace {
 
@@ -42,6 +46,75 @@ QQuickWindow* workspaceWindow() {
     }
     return nullptr;
 }
+
+#ifdef Q_OS_WIN
+int testWindowsViewerChrome(StandaloneViewer& viewer) {
+    auto* window = viewer.window();
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+        return fail("could not determine the viewer monitor");
+
+    // Qt's logical geometry can cover the monitor even when the native client is inset.
+    const auto clientRect = [&] {
+        RECT rect{};
+        GetClientRect(hwnd, &rect);
+        MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&rect), 2);
+        return QRect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    };
+    const auto screenRect = [](const RECT& r) {
+        return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    };
+    const QRect original = clientRect();
+    const auto maximized = [&] {
+        return !viewer.fullScreen() && IsZoomed(hwnd) && window->visibility() == QWindow::Maximized &&
+               clientRect() == screenRect(monitor.rcWork);
+    };
+    const auto clickCaption = [&](int fromRight, int expectedHit) {
+        const QRect client = clientRect();
+        const qreal scale = window->devicePixelRatio();
+        const QPoint point(client.width() - qRound(fromRight * scale), qRound(20 * scale));
+        const QPoint screen = client.topLeft() + point;
+        const LPARAM pos = MAKELPARAM(screen.x(), screen.y());
+        if (SendMessageW(hwnd, WM_NCHITTEST, 0, pos) != expectedHit) return false;
+        SendMessageW(hwnd, WM_NCMOUSEMOVE, expectedHit, pos);
+        SendMessageW(hwnd, WM_NCLBUTTONDOWN, expectedHit, pos);
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(point.x(), point.y()));
+        return true;
+    };
+
+    if (!clickCaption(69, HTMAXBUTTON) || !QTest::qWaitFor(maximized, 3000))
+        return fail("maximize did not fill the native work area");
+    auto* full = window->findChild<QQuickItem*>(QStringLiteral("viewerFullScreenButton"));
+    if (!full || !QTest::qWaitFor([&] { return full->isVisible() && full->isEnabled(); }, 1500))
+        return fail("full-screen button was unavailable after maximizing");
+    const QPoint center = full->mapToScene(full->boundingRect().center()).toPoint();
+    const QPoint screen = clientRect().topLeft() + center * window->devicePixelRatio();
+    if (SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(screen.x(), screen.y())) != HTCLIENT)
+        return fail("full-screen button was claimed by the native caption");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
+    if (!QTest::qWaitFor([&] {
+            return viewer.fullScreen() && window->visibility() == QWindow::FullScreen &&
+                   !IsZoomed(hwnd) && clientRect().contains(screenRect(monitor.rcMonitor));
+        }, 3000))
+        return fail("full-screen from maximized did not cover the native monitor");
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (!QTest::qWaitFor(maximized, 3000))
+        return fail("Escape did not return to the native maximized state");
+    if (!clickCaption(115, HTMINBUTTON) || !QTest::qWaitFor([&] { return IsIconic(hwnd); }, 3000))
+        return fail("minimize did not minimize the maximized viewer");
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0);
+    if (!QTest::qWaitFor(maximized, 3000))
+        return fail("restore from minimized lost the maximized state");
+    if (!clickCaption(69, HTMAXBUTTON) || !QTest::qWaitFor([&] {
+            return !viewer.fullScreen() && window->visibility() == QWindow::Windowed &&
+                   !IsZoomed(hwnd) && clientRect() == original;
+        }, 3000))
+        return fail("restore lost the original window placement");
+    return 0;
+}
+#endif
 
 } // namespace
 
@@ -271,6 +344,8 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
                 return fail("Escape in borderless full-screen after native roundtrip did not restore windowed mode");
             }
         }
+#elif defined(Q_OS_WIN)
+        if (viewer.windowChrome()->supported() && testWindowsViewerChrome(viewer)) return 1;
 #endif
     }
     const QSize sizeBeforeNext = viewer.window()->size();

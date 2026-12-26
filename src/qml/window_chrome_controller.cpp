@@ -81,8 +81,16 @@ void WindowChromeController::attach(QWindow* window) {
     if (supported()) {
         // Qt can consume non-client mouse moves before application native filters.
         // Subclass this HWND so hover, press and release all reach one handler.
-        SetWindowSubclass(reinterpret_cast<HWND>(nativeHandle_), chromeWindowProc,
+        const auto hwnd = reinterpret_cast<HWND>(nativeHandle_);
+        SetWindowSubclass(hwnd, chromeWindowProc,
                           reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this));
+        if (window_->flags().testFlag(Qt::FramelessWindowHint)) {
+            // Keep native resizing and snap on the borderless viewer. WM_NCCALCSIZE
+            // below gives the frame pixels back to the Qt Quick scene.
+            SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_THICKFRAME);
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 #endif
     connect(window, &QWindow::screenChanged, this, &WindowChromeController::metricsChanged);
@@ -103,7 +111,7 @@ void WindowChromeController::setSuspended(bool suspended) {
     suspended_ = suspended;
     setCaptionState(-1, -1);
 #ifdef Q_OS_WIN
-    if (!window_ || !supported()) return;
+    if (!window_ || !supported() || !window_->flags().testFlag(Qt::ExpandedClientAreaHint)) return;
     // ExpandedClientAreaHint also creates Qt's own caption overlay. It must stay
     // hidden: the QML caption has the same 44px geometry as the toolbar.
     EnumChildWindows(reinterpret_cast<HWND>(nativeHandle_), [](HWND child, LPARAM) -> BOOL {
@@ -151,6 +159,15 @@ void WindowChromeController::activateCaptionButton(int index) {
 #endif
             window_->showMinimized();
         } else if (index == 1) {
+#ifdef Q_OS_WIN
+            if (supported() && window_->flags().testFlag(Qt::FramelessWindowHint)) {
+                // Qt can emulate maximization of a frameless window by resizing it.
+                // Use the native placement so minimize and restore both see IsZoomed.
+                const auto hwnd = reinterpret_cast<HWND>(nativeHandle_);
+                SendMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+                return;
+            }
+#endif
             if (window_->visibility() == QWindow::Maximized) window_->showNormal();
             else window_->showMaximized();
         } else if (index == 2) window_->close();
@@ -165,6 +182,22 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
     if (msg->hwnd != hwnd) return false;
     if (msg->message == WM_DPICHANGED) emit metricsChanged();
     const bool fullscreen = suspended_ || window_->visibility() == QWindow::FullScreen;
+    if (msg->message == WM_GETMINMAXINFO && window_->flags().testFlag(Qt::FramelessWindowHint)) {
+        // With no non-client inset the maximized rectangle is exactly rcWork.
+        // Leave Qt to apply its minimum tracking size and other constraints.
+        MONITORINFO info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info)) {
+            auto* sizes = reinterpret_cast<MINMAXINFO*>(msg->lParam);
+            const auto& work = info.rcWork;
+            sizes->ptMaxPosition = {work.left - info.rcMonitor.left, work.top - info.rcMonitor.top};
+            sizes->ptMaxSize = {work.right - work.left, work.bottom - work.top};
+        }
+    }
+    if (msg->message == WM_NCCALCSIZE && window_->flags().testFlag(Qt::FramelessWindowHint)) {
+        *result = 0;
+        return true;
+    }
     const auto captionAt = [&](POINT point) {
         RECT bounds{};
         GetClientRect(hwnd, &bounds);

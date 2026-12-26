@@ -285,6 +285,7 @@ bool StandaloneViewer::canRedoOperation() const {
 }
 
 void StandaloneViewer::setPresentationActive(bool active) {
+    active = active && fullScreen_;
 #ifdef Q_OS_MACOS
     if (active && !presentation_.isBorderlessFullScreen()) return;
 #elif defined(Q_OS_WIN)
@@ -361,10 +362,6 @@ void StandaloneViewer::setFullScreenState(bool fullScreen) {
         emit fullScreenChanged();
     }
     windowChrome_.setSuspended(fullScreen_);
-#ifdef Q_OS_WIN
-    if (fullScreen_ && window_) presentation_.setWindow(window_.get());
-    presentation_.setActive(fullScreen_);
-#endif
 }
 
 void StandaloneViewer::setFullScreen(bool fullScreen) {
@@ -421,8 +418,8 @@ void StandaloneViewer::setFullScreen(bool fullScreen) {
         setFullScreenState(true);
         window_->showFullScreen();
 #ifdef Q_OS_WIN
-        presentation_.setWindow(window_.get());
-        presentation_.setActive(true);
+        // Apply the DWM overhang only after Qt has saved the window's restore placement.
+        setPresentationActive(true);
 #endif
     } else {
         restoringFromFullScreen_ = !maximizedBeforeFullScreen_;

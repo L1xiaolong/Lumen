@@ -21,7 +21,7 @@ ApplicationWindow {
     readonly property rect titleBarLeftControls: Qt.rect(0, 0, 0, 0)
     readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
     readonly property rect titleBarRightControls:
-        (host.windowChrome.supported && windowedMode && hudVisible)
+        (host.windowChrome.supported && windowedMode)
         ? Qt.rect(topRightGroup.x - 6, 0, topRightGroup.width + 12, topBarHeight)
         : Qt.rect(0, 0, 0, 0)
     readonly property bool isSmallImage:
@@ -63,9 +63,9 @@ ApplicationWindow {
     minimumWidth: 540
     minimumHeight: 420
     flags: host.windowChrome.supported
-           ? Qt.Window | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint
+           ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowSystemMenuHint
              | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
-             | Qt.WindowCloseButtonHint | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+             | Qt.WindowCloseButtonHint
            : Qt.Window
     title: windowTitleText
     color: Theme.canvasBackground
@@ -137,6 +137,7 @@ ApplicationWindow {
     }
 
     onHudVisibleChanged: viewer.host.setHudVisible(viewer.hudVisible)
+    onWindowedModeChanged: if (windowedMode) wakeHud(1400)
 
     Connections {
         target: viewer.host.windowChrome
@@ -291,7 +292,8 @@ ApplicationWindow {
             visible: viewer.windowedMode && !viewer.host.windowChrome.supported
             anchors.top: parent.top
             anchors.left: parent.left
-            anchors.right: viewer.hudVisible ? topRightGroup.left : parent.right
+            anchors.right: parent.right
+            anchors.rightMargin: viewer.hudVisible ? parent.width - topRightGroup.x : 0
             height: viewer.topBarHeight
             z: 45
 
@@ -521,6 +523,14 @@ ApplicationWindow {
 
                 WindowCaptionButtons {
                     id: captionButtons
+                    captionFont: {
+                        if (!viewer.host.windowChrome.supported)
+                            return ""
+                        const families = Qt.fontFamilies()
+                        if (families.includes("Segoe Fluent Icons"))
+                            return "Segoe Fluent Icons"
+                        return families.includes("Segoe MDL2 Assets") ? "Segoe MDL2 Assets" : ""
+                    }
                     anchors.top: parent.top
                     anchors.right: parent.right
                     height: parent.height
