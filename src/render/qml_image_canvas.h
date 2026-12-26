@@ -36,6 +36,8 @@ class QmlImageCanvas : public QQuickRhiItem {
                    dragWindowWhenFitChanged)
     Q_PROPERTY(bool preventFitUpscale READ preventFitUpscale WRITE setPreventFitUpscale NOTIFY
                    preventFitUpscaleChanged)
+    Q_PROPERTY(bool preventZoomBelowFit READ preventZoomBelowFit WRITE setPreventZoomBelowFit NOTIFY
+                   preventZoomBelowFitChanged)
 
   public:
     explicit QmlImageCanvas(QQuickItem* parent = nullptr);
@@ -52,6 +54,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool pixelInspectionEnabled() const { return pixelInspectionEnabled_; }
     bool dragWindowWhenFit() const { return dragWindowWhenFit_; }
     bool preventFitUpscale() const { return preventFitUpscale_; }
+    bool preventZoomBelowFit() const { return preventZoomBelowFit_; }
     bool viewportTextureEnabled() const { return viewportTextureEnabled_; }
     const QVector<ImageFramePtr>& frames() const { return frames_; }
     const RasterViewport& rasterViewport(int slot) const { return rasterViewports_[size_t(slot)]; }
@@ -65,6 +68,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void setPixelInspectionEnabled(bool enabled);
     void setDragWindowWhenFit(bool enabled);
     void setPreventFitUpscale(bool enabled);
+    void setPreventZoomBelowFit(bool enabled);
     void setSampleRasterOnHover(bool enabled) { sampleRasterOnHover_ = enabled; }
     void setViewportTextureEnabled(bool enabled);
     void setFrames(const QVector<ImageFramePtr>& frames, int changedSlot = -1,
@@ -97,6 +101,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     void pixelInspectionEnabledChanged();
     void dragWindowWhenFitChanged();
     void preventFitUpscaleChanged();
+    void preventZoomBelowFitChanged();
     void viewStateChanged(int slot, const mvpview::ViewState& state);
     void pixelHovered(int sourceSlot, const QPoint& pixel, const QString& valueText, bool valid);
     // Emitted when a probe needs source samples that only a full decode provides.
@@ -137,6 +142,7 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool pixelInspectionEnabled_ = true;
     bool dragWindowWhenFit_ = false;
     bool preventFitUpscale_ = false;
+    bool preventZoomBelowFit_ = false;
     bool sampleRasterOnHover_ = true;
     bool viewportTextureEnabled_ = false;
     std::array<RasterViewport, 4> rasterViewports_;
@@ -153,6 +159,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     QRectF cellRect(int slot) const;
     int slotAt(const QPointF& position) const;
     QPointF normalizedPoint(int slot, const QPointF& position) const;
+    double fitScaleForSlot(int slot) const;
+    ViewState resolvedViewState(int slot, ViewState state) const;
     void setViewState(int slot, const ViewState& state, bool notify = true,
                       bool synchronizeViews = true);
     void notifyNavigationChanged();

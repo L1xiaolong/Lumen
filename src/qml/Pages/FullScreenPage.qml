@@ -48,6 +48,7 @@ Item {
     property var clipboardController: undoController
     property bool standaloneMode: false
     property bool windowedMode: false
+    property bool actualPixelsAllowed: true
     property bool canCompareSelection: false
     signal openFilePickerRequested()
     signal openInWorkspaceRequested()
@@ -269,7 +270,7 @@ Item {
         onActivated: root.controller.showFrame(root.frameIndex + 1)
     }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitImage() }
-    Shortcut { enabled: root.imageShortcutsEnabled && !root.panoramaActive; sequence: "1"; onActivated: root.controller.actualPixels() }
+    Shortcut { enabled: root.imageShortcutsEnabled && !root.panoramaActive && root.actualPixelsAllowed; sequence: "1"; onActivated: root.controller.actualPixels() }
     Shortcut { enabled: root.imageShortcutsEnabled && root.panoramaActive && !!root.panoramaCanvas; sequence: "Up"; onActivated: root.panoramaCanvas.turn(0, 1) }
     Shortcut { enabled: root.imageShortcutsEnabled && root.panoramaActive && !!root.panoramaCanvas; sequence: "Down"; onActivated: root.panoramaCanvas.turn(0, -1) }
     Shortcut {
@@ -726,6 +727,7 @@ Item {
             }
             AppMenuItem {
                 objectName: "fullScreenActualPixelsAction"
+                enabled: root.actualPixelsAllowed
                 text: qsTr("100% (1:1)")
                 shortcutText: "1"
                 onTriggered: root.controller.actualPixels()

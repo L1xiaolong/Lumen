@@ -1428,6 +1428,14 @@ void QmlImageCanvas::setPreventFitUpscale(bool enabled) {
     update();
 }
 
+void QmlImageCanvas::setPreventZoomBelowFit(bool enabled) {
+    if (preventZoomBelowFit_ == enabled)
+        return;
+    preventZoomBelowFit_ = enabled;
+    emit preventZoomBelowFitChanged();
+    notifyNavigationChanged();
+}
+
 void QmlImageCanvas::setHoldCandidate(bool active) {
     if (holdCandidate_ == active)
         return;
@@ -1512,18 +1520,34 @@ QRectF QmlImageCanvas::cellRect(int slot) const {
                           QSize(qRound(width()), qRound(height())));
 }
 
-ViewState QmlImageCanvas::effectiveViewState(int slot) const {
-    ViewState result = slot >= 0 && slot < viewStates_.size() ? viewStates_.at(slot) : ViewState{};
+double QmlImageCanvas::fitScaleForSlot(int slot) const {
     const QSize imageSize = logicalImageSize(slot);
     const QRectF cell = cellRect(slot);
-    if (result.fitMode == FitMode::Fit && !imageSize.isEmpty() && !cell.isEmpty()) {
-        double scale =
-            ViewTransform::fitScale(imageSize, QSize(qRound(cell.width()), qRound(cell.height())));
-        if (preventFitUpscale_)
-            scale = std::min(1.0, scale);
-        result.pixelsPerImagePixel = scale;
+    if (imageSize.isEmpty() || cell.isEmpty())
+        return 0.0;
+    const double scale = ViewTransform::fitScale(imageSize, cell.size().toSize());
+    return preventFitUpscale_ ? std::min(1.0, scale) : scale;
+}
+
+ViewState QmlImageCanvas::resolvedViewState(int slot, ViewState state) const {
+    if (state.fitMode == FitMode::Manual && !preventZoomBelowFit_)
+        return state;
+    const double fit = fitScaleForSlot(slot);
+    if (fit <= 0)
+        return state;
+    if (state.fitMode == FitMode::Manual) {
+        if (state.pixelsPerImagePixel > fit && !qFuzzyCompare(state.pixelsPerImagePixel, fit))
+            return state;
+        // Discard the cursor anchor at the limit and follow future window resizes.
+        state.fitMode = FitMode::Fit;
+        state.normalizedCenter = {0.5, 0.5};
     }
-    return result;
+    state.pixelsPerImagePixel = fit;
+    return state;
+}
+
+ViewState QmlImageCanvas::effectiveViewState(int slot) const {
+    return resolvedViewState(slot, viewStates_.value(slot));
 }
 
 qreal QmlImageCanvas::dividerPosition() const {
@@ -1571,6 +1595,8 @@ QVariantMap QmlImageCanvas::navigationState(int slot) const {
          ViewTransform::visibleNormalizedRect(cell.size(), imageSize, state)},
         {QStringLiteral("zoom"), zoom},
         {QStringLiteral("fit"), state.fitMode == FitMode::Fit},
+        {QStringLiteral("actualPixelsAllowed"),
+         !preventZoomBelowFit_ || fitScaleForSlot(sourceSlot) <= 1.0},
     };
 }
 
@@ -1617,7 +1643,10 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
     if (slot < 0 || slot >= viewStates_.size())
         return;
     const ViewState previousSource = effectiveViewState(slot);
-    viewStates_[slot] = state;
+    const ViewState next = resolvedViewState(slot, state);
+    viewStates_[slot] = next;
+    if (preventZoomBelowFit_ && next == previousSource)
+        return;
     const QSize sourceImageSize = logicalImageSize(slot);
     if (synchronized_ && synchronizeViews && !sourceImageSize.isEmpty()) {
         for (int target = 0; target < viewStates_.size(); ++target) {
@@ -1627,11 +1656,11 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
             if (targetImageSize.isEmpty())
                 continue;
             viewStates_[target] = syncGroup_.relativelySynchronizedState(
-                previousSource, state, sourceImageSize, effectiveViewState(target), targetImageSize);
+                previousSource, next, sourceImageSize, effectiveViewState(target), targetImageSize);
         }
     }
     if (notify)
-        emit viewStateChanged(slot, effectiveViewState(slot));
+        emit viewStateChanged(slot, next);
     emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
@@ -1672,10 +1701,13 @@ void QmlImageCanvas::fitAll() {
 
 void QmlImageCanvas::actualPixelsAll() {
     for (int slot = 0; slot < viewStates_.size(); ++slot) {
-        viewStates_[slot].fitMode = FitMode::Manual;
-        viewStates_[slot].pixelsPerImagePixel = 1.0;
-        viewStates_[slot].normalizedCenter = {0.5, 0.5};
-        emit viewStateChanged(slot, effectiveViewState(slot));
+        ViewState state = viewStates_.at(slot);
+        state.fitMode = FitMode::Manual;
+        state.pixelsPerImagePixel = 1.0;
+        state.normalizedCenter = {0.5, 0.5};
+        state = resolvedViewState(slot, state);
+        viewStates_[slot] = state;
+        emit viewStateChanged(slot, state);
     }
     emit dividerPositionChanged();
     notifyNavigationChanged();

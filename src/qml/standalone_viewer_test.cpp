@@ -22,6 +22,7 @@
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
+#include <QtTest/qtestwheel.h>
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,33 @@ QQuickWindow* workspaceWindow() {
             return qobject_cast<QQuickWindow*>(window);
     }
     return nullptr;
+}
+
+int testWindowedZoomRange(QQuickWindow* window, const QSize& imageSize) {
+    auto* canvas = qobject_cast<QmlImageCanvas*>(window->property("imageCanvas").value<QObject*>());
+    if (!canvas || canvas->logicalImageSize(0) != imageSize)
+        return fail("unexpected image for the windowed zoom test");
+    const double fit = ViewTransform::fitScale(imageSize, canvas->size().toSize());
+    const auto atFit = [&] {
+        const auto view = canvas->effectiveViewState(0);
+        return view.fitMode == FitMode::Fit && view.normalizedCenter == QPointF(0.5, 0.5) &&
+               qFuzzyCompare(view.pixelsPerImagePixel, fit);
+    };
+    if (!atFit()) return fail("windowed image did not fit the current window");
+    canvas->zoomBy(2.0);
+    canvas->zoomBy(0.75);
+    if (!qFuzzyCompare(canvas->effectiveViewState(0).pixelsPerImagePixel, fit * 1.5))
+        return fail("windowed image could not zoom partway back to fit");
+    canvas->zoomBy(0.5);
+    if (!atFit()) return fail("windowed zoom did not stop at the current fit scale");
+    auto* toggle = window->findChild<QQuickItem*>(QStringLiteral("viewerZoomToggleButton"));
+    if (!toggle || toggle->isEnabled() != (fit <= 1.0))
+        return fail("1:1 availability did not match the windowed zoom limit");
+    canvas->actualPixelsAll();
+    if (fit >= 1.0 ? !atFit() : canvas->effectiveViewState(0).pixelsPerImagePixel != 1.0)
+        return fail("1:1 did not respect the windowed zoom limit");
+    canvas->fitAll();
+    return 0;
 }
 
 #ifdef Q_OS_WIN
@@ -107,7 +135,7 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
         if (!targetWindow || !canvas) return false;
         canvas->zoomBy(8.0, 0);
         const QPoint start = canvas->mapToScene(canvas->boundingRect().center()).toPoint();
-        const QPoint end = start + QPoint(80, 60);
+        const QPoint end = start + QPoint(qRound(canvas->width() * 0.1), qRound(canvas->height() * 0.1));
         QTest::mousePress(targetWindow, Qt::LeftButton, Qt::NoModifier, start);
         QTest::mouseMove(targetWindow, end);
         QTest::mouseRelease(targetWindow, Qt::LeftButton, Qt::NoModifier, end);
@@ -119,6 +147,11 @@ int testWindowsViewerChrome(StandaloneViewer& viewer) {
     if (!clickCaption(69, HTMAXBUTTON) || !QTest::qWaitFor(maximized, 3000))
         return fail("maximize did not fill the native work area");
     auto* canvas = qobject_cast<QmlImageCanvas*>(window->property("imageCanvas").value<QObject*>());
+    if (!canvas) return fail("maximized viewer lost the canvas");
+    canvas->fitAll();
+    canvas->zoomBy(0.8);
+    if (canvas->effectiveViewState(0).fitMode != FitMode::Fit)
+        return fail("maximized viewer allowed zoom below fit");
     if (!zoomAndPanCanvas(window, canvas))
         return fail("could not zoom and pan canvas before maximized full-screen");
     auto* full = window->findChild<QQuickItem*>(QStringLiteral("viewerFullScreenButton"));
@@ -265,7 +298,34 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
         auto* canvas = qobject_cast<QmlImageCanvas*>(
             viewer.window()->property("imageCanvas").value<QObject*>());
         if (!canvas || !canvas->frameAt(0)) return fail("image canvas has no first frame");
+        const auto initialView = canvas->effectiveViewState(0);
+        if (initialView.fitMode != FitMode::Fit || initialView.pixelsPerImagePixel != 1.0)
+            return fail("small image did not start at its original size");
+        const QPointF anchor = canvas->mapToScene(canvas->boundingRect().center() + QPointF(70, 40));
+        QTest::wheelEvent(viewer.window(), anchor, {0, -120});
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("wheel shrank the windowed image below its initial size");
+        QTest::wheelEvent(viewer.window(), anchor, {0, 120});
+        if (canvas->effectiveViewState(0).pixelsPerImagePixel <= 1.0)
+            return fail("windowed wheel zoom in did not work");
+        QTest::wheelEvent(viewer.window(), anchor, {0, -240});
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("wheel overshoot did not restore the centered initial view");
+        if (!QTest::qWaitFor([&] { return viewer.window()->property("controlsItem").value<QObject*>(); }))
+            return fail("standalone viewer controls did not load");
+        QTest::keyClick(viewer.window(), Qt::Key_Equal);
+        if (canvas->effectiveViewState(0).pixelsPerImagePixel <= 1.0)
+            return fail("windowed keyboard zoom in did not work");
+        QTest::keyClick(viewer.window(), Qt::Key_Minus);
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("returning to the initial scale did not restore fit mode");
+        QTest::keyClick(viewer.window(), Qt::Key_Minus);
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("keyboard zoom did not stop at the initial view");
         controller->actualPixels();
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("1:1 left fit mode for a small image at its original size");
+        canvas->zoomBy(1.25);
         const auto frame = canvas->frameAt(0);
         const auto view = canvas->effectiveViewState(0);
         controller->replacePathsKeepingCurrent({fixtures.last(), initial, fixtures.first()});
@@ -329,7 +389,7 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
         const auto zoomAndPanCanvas = [&] {
             canvas->zoomBy(8.0, 0);
             const QPoint start = canvas->mapToScene(canvas->boundingRect().center()).toPoint();
-            const QPoint end = start + QPoint(80, 60);
+            const QPoint end = start + QPoint(qRound(canvas->width() * 0.1), qRound(canvas->height() * 0.1));
             QTest::mousePress(viewer.window(), Qt::LeftButton, Qt::NoModifier, start);
             QTest::mouseMove(viewer.window(), end);
             QTest::mouseRelease(viewer.window(), Qt::LeftButton, Qt::NoModifier, end);
@@ -366,6 +426,10 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
             return fail("standalone viewer did not enter full-screen mode");
         if (!isNormalFitView())
             return fail("entering full-screen did not reset zoom and pan");
+        canvas->zoomBy(0.01);
+        if (canvas->effectiveViewState(0).pixelsPerImagePixel >= 1.0)
+            return fail("windowed zoom limit leaked into full screen");
+        canvas->fitAll();
         if (!zoomAndPanCanvas())
             return fail("could not zoom and pan canvas in full-screen");
         QTest::keyClick(viewer.window(), Qt::Key_Escape);
@@ -378,8 +442,11 @@ int testStandaloneViewer(StandaloneViewer& viewer, const QStringList& fixtures, 
                         << "got" << viewer.window()->size();
             return fail("Escape in full-screen did not restore windowed mode and size");
         }
-        if (!isNormalFitView())
+        if (!isNormalFitView() || canvas->effectiveViewState(0) != initialView)
             return fail("exiting full-screen did not reset zoom and pan");
+        canvas->zoomBy(0.8);
+        if (canvas->effectiveViewState(0) != initialView)
+            return fail("leaving full screen did not restore the windowed zoom limit");
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == QStringLiteral("cocoa")) {
             // Verify macOS native Space full-screen (green traffic-light button / system full-screen)
@@ -520,6 +587,7 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
                    viewer.window()->isExposed() && !reopened.isEmpty();
         }, 5000) || viewer.currentPath() != sizedImage || workspaceWindow())
         return fail("a second system open did not reopen the viewer in process");
+    if (testWindowedZoomRange(viewer.window(), QSize(640, 480))) return 1;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (viewer.window()->geometry() != initial ||
         PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).isValid()) {
@@ -532,6 +600,7 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
     viewer.window()->setGeometry(custom);
     if (!QTest::qWaitFor([&] { return viewer.window()->geometry() == custom; }, 1500))
         return fail("could not move and resize the viewer");
+    if (testWindowedZoomRange(viewer.window(), QSize(640, 480))) return 1;
 #ifdef Q_OS_WIN
     if (viewer.windowChrome()->supported()) {
         SendMessageW(reinterpret_cast<HWND>(viewer.window()->winId()), WM_SYSCOMMAND, SC_MAXIMIZE, 0);
@@ -573,6 +642,7 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
             return viewer.isActive() && viewer.window() && viewer.window()->isExposed() && !portraitOpened.isEmpty();
         }, 5000))
         return fail("portrait viewer did not reopen from standby");
+    if (testWindowedZoomRange(viewer.window(), QSize(600, 900))) return 1;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (viewer.window()->visibility() != QWindow::Windowed || viewer.window()->geometry() != custom ||
         PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect() != custom)

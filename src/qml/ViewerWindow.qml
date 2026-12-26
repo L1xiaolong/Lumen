@@ -196,6 +196,7 @@ ApplicationWindow {
                     settingsController: AppRuntime.appSettings
                     dragWindowWhenFit: viewer.windowedMode
                     preventFitUpscale: viewer.windowedMode && viewer.isSmallImage
+                    preventZoomBelowFit: viewer.windowedMode
                     pixelValueEnabled: viewer.controlsItem ? viewer.controlsItem.pixelValueVisible : false
                     onImageFrameRendered: {
                         viewer.host.reportImageDrawn()
@@ -663,6 +664,7 @@ ApplicationWindow {
                     id: zoomToggleButton
                     objectName: "viewerZoomToggleButton"
                     enabled: viewer.viewerController.currentPath.length > 0
+                        && (!viewer.canvasInFitMode || viewer.canvasNavigation.actualPixelsAllowed === true)
                     Layout.preferredHeight: 26
                     Layout.preferredWidth: Math.max(48, zoomLabelText.implicitWidth + 14)
                     padding: 0

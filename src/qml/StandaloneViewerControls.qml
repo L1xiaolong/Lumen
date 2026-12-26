@@ -18,6 +18,7 @@ FullScreenPage {
     externalCanvas: viewerWindow.imageCanvas
     standaloneMode: true
     windowedMode: !viewerWindow.host.fullScreen
+    actualPixelsAllowed: !windowedMode || viewerWindow.canvasNavigation.actualPixelsAllowed === true
     canCompareSelection: !viewerWindow.host.includeSiblings
         && controller.paths.length >= 2 && controller.paths.length <= 4
     readonly property NativeFileDialog pickerDialog: picker.item as NativeFileDialog
