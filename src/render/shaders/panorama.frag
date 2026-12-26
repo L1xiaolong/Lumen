@@ -38,14 +38,14 @@ void main() {
             vec2 pixel = min(location * detail.xy, detail.xy - 0.001);
             ivec2 tile = ivec2(pixel / 512.0);
             vec2 entry = (vec2(tile) + vec2(0.5, detail.z + 0.5)) * panorama.lens.z;
-            vec3 slot = texture(pageTable, entry).rgb;
+            vec3 slot = textureLod(pageTable, entry, 0.0).rgb;
             if (slot.b > 0.5) {
                 vec2 atlasPixel = floor(slot.rg * 255.0 + 0.5) * 516.0
                     + pixel - vec2(tile) * 512.0 + 2.0;
-                color = vec4(texture(tileAtlas, atlasPixel * panorama.atlasInfo.xy).rgb, 1.0);
+                color = vec4(textureLod(tileAtlas, atlasPixel * panorama.atlasInfo.xy, 0.0).rgb, 1.0);
                 return;
             }
         }
     }
-    color = vec4(texture(previewTexture, location).rgb, 1.0);
+    color = vec4(textureLod(previewTexture, location, 0.0).rgb, 1.0);
 }
