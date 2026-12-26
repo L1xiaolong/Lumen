@@ -416,6 +416,16 @@ void FullScreenController::reload() {
         showIndex(currentIndex_);
 }
 
+void FullScreenController::retranslate() {
+    if (panorama_) {
+        panorama_->retranslate();
+        if (panoramaEnabled_ && !panorama_->errorText().isEmpty()) {
+            errorText_ = panorama_->errorText();
+        }
+    }
+    emit stateChanged();
+}
+
 void FullScreenController::copyCurrent(bool cut) {
     if (!currentPath().isEmpty()) FileClipboard::setPaths({currentPath()}, cut);
 }

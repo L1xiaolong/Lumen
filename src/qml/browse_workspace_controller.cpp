@@ -245,7 +245,7 @@ bool BrowseWorkspaceController::canCompare() const {
 
 QString BrowseWorkspaceController::statusText() const {
     const BrowseController* active = activeBrowsePane();
-    if (!active) return QCoreApplication::translate("BrowseWorkspaceController", "Choose a folder for this pane");
+    if (!active) return QCoreApplication::translate("mvpview::BrowseWorkspaceController", "Choose a folder for this pane");
     // Operational messages take precedence over the steady-state selection summary.
     if (panes_.size() <= 1 || (!active->currentDirectory().isEmpty() &&
                               active->statusText() != active->selectionStatusText()))
@@ -258,8 +258,8 @@ QString BrowseWorkspaceController::statusText() const {
     }
     if (selectedItems == 0) return active->statusText();
     if (selectedPanes == 1)
-        return QCoreApplication::translate("BrowseWorkspaceController", "%1 selected · from 1 pane").arg(selectedItems);
-    return QCoreApplication::translate("BrowseWorkspaceController", "%1 selected · from %2 panes")
+        return QCoreApplication::translate("mvpview::BrowseWorkspaceController", "%1 selected · from 1 pane").arg(selectedItems);
+    return QCoreApplication::translate("mvpview::BrowseWorkspaceController", "%1 selected · from %2 panes")
         .arg(selectedItems).arg(selectedPanes);
 }
 

@@ -1,5 +1,6 @@
 #include "core/display_color_space.h"
 
+#include <QCoreApplication>
 #include <QImage>
 #include <QList>
 
@@ -77,8 +78,8 @@ QString displayPrimariesName(DisplayPrimaries primaries) {
 
 QString displayTransferName(DisplayTransfer transfer) {
     switch (transfer) {
-    case DisplayTransfer::AdobeGamma1998: return QStringLiteral("Gamma 2.19921875");
-    case DisplayTransfer::Bt2020: return QStringLiteral("BT.2020 (gamma 2.2)");
+    case DisplayTransfer::AdobeGamma1998: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Gamma 2.19921875"));
+    case DisplayTransfer::Bt2020: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "BT.2020 (gamma 2.2)"));
     case DisplayTransfer::Srgb:
     default: return QStringLiteral("sRGB");
     }

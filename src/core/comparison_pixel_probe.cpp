@@ -1,4 +1,6 @@
 #include "core/comparison_pixel_probe.h"
+
+#include <QCoreApplication>
 #include "core/bayer_image_renderer.h"
 #include "core/color_conversion.h"
 
@@ -175,7 +177,7 @@ QString ComparisonPixelSample::sourceValueText() const {
     if (sourceSamplesPending) {
         // Mirrors the gallery probe: the exact samples need the full decode that the request
         // this sample triggered will deliver.
-        return QStringLiteral("Loading pixel data…");
+        return QCoreApplication::translate("FileOperations", "Loading pixel data…");
     }
     if (yuv) {
         QString text = QStringLiteral("YUV(%1,%2,%3)").arg(yuv->y).arg(yuv->u).arg(yuv->v);

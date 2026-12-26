@@ -5,6 +5,7 @@
 #include "io/qfile_exiv2_io.h"
 
 #include <QCache>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -253,21 +254,21 @@ QString firstNonEmpty(std::initializer_list<QString> candidates) {
 QString exposureProgramText(int value) {
     switch (value) {
     case 1:
-        return QStringLiteral("Manual");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Manual"));
     case 2:
-        return QStringLiteral("Normal program");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Normal program"));
     case 3:
-        return QStringLiteral("Aperture priority");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Aperture priority"));
     case 4:
-        return QStringLiteral("Shutter priority");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Shutter priority"));
     case 5:
-        return QStringLiteral("Creative program");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Creative program"));
     case 6:
-        return QStringLiteral("Action program");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Action program"));
     case 7:
-        return QStringLiteral("Portrait mode");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Portrait mode"));
     case 8:
-        return QStringLiteral("Landscape mode");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Landscape mode"));
     default:
         return value == 0 ? QString{} : QString::number(value);
     }
@@ -276,19 +277,19 @@ QString exposureProgramText(int value) {
 QString meteringModeText(int value) {
     switch (value) {
     case 1:
-        return QStringLiteral("Average");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Average"));
     case 2:
-        return QStringLiteral("Center-weighted average");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Center-weighted average"));
     case 3:
-        return QStringLiteral("Spot");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Spot"));
     case 4:
-        return QStringLiteral("Multi-spot");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Multi-spot"));
     case 5:
-        return QStringLiteral("Pattern");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Pattern"));
     case 6:
-        return QStringLiteral("Partial");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Partial"));
     case 255:
-        return QStringLiteral("Other");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Other"));
     default:
         return value == 0 ? QString{} : QString::number(value);
     }
@@ -299,16 +300,17 @@ QString flashText(int value) {
         return {};
     }
     QStringList parts;
-    parts << ((value & 0x1) ? QStringLiteral("Fired") : QStringLiteral("Did not fire"));
+    parts << ((value & 0x1) ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Fired"))
+                            : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Did not fire")));
     if ((value & 0x18) == 0x18) {
-        parts << QStringLiteral("Auto");
+        parts << QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Auto"));
     } else if ((value & 0x18) == 0x08) {
-        parts << QStringLiteral("Compulsory");
+        parts << QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Compulsory"));
     } else if ((value & 0x18) == 0x10) {
-        parts << QStringLiteral("Suppressed");
+        parts << QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Suppressed"));
     }
     if (value & 0x40) {
-        parts << QStringLiteral("Red-eye reduction");
+        parts << QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Red-eye reduction"));
     }
     return parts.join(QStringLiteral(", "));
 }
@@ -461,7 +463,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
         Exiv2::Image::UniquePtr image =
             Exiv2::ImageFactory::open(std::make_unique<QFileExiv2Io>(path));
         if (!image) {
-            throw std::runtime_error("unsupported metadata container");
+            throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Unsupported metadata container"));
         }
         image->readMetadata();
         const Exiv2::ExifData& exif = image->exifData();
@@ -492,7 +494,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
         metadata.metadataWarning =
             sanitized(metadataErrorText(error.what()), kMaximumWarningLength);
     } catch (...) {
-        metadata.metadataWarning = QStringLiteral("Unknown metadata parsing error");
+        metadata.metadataWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Unknown metadata parsing error"));
     }
     if (!nativeWarning.isEmpty() && !metadata.metadataWarning.startsWith(nativeWarning))
         metadata.metadataWarning.prepend(nativeWarning + QLatin1Char('\n'));

@@ -173,6 +173,11 @@ ${LUMEN_MACOS_MIN_VERSION_PLIST_ENTRY}${LUMEN_MACOS_COPYRIGHT_PLIST_ENTRY}
 
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh_CN</string>
+	</array>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
 

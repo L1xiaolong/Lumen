@@ -41,7 +41,7 @@ Column {
             readonly property var logLevels: ["Debug", "Info", "Warning", "Error", "Fatal"]
             width: parent.width
             model: [qsTr("Debug"), qsTr("Info"), qsTr("Warning"), qsTr("Error"), qsTr("Fatal")]
-            currentIndex: root.settingsController ? Math.max(0, logLevels.indexOf(root.settingsController.logLevel)) : 1
+            selectedIndex: root.settingsController ? Math.max(0, logLevels.indexOf(root.settingsController.logLevel)) : 1
             enabled: root.settingsController && root.settingsController.loggingEnabled
             onActivated: root.settingsController.logLevel = logLevels[currentIndex]
         }
@@ -100,7 +100,7 @@ Column {
         SettingsComboBox {
             width: parent.width
             model: [qsTr("Last 24 hours"), qsTr("Last 7 days"), qsTr("Last 30 days"), qsTr("All retained")]
-            currentIndex: root.exportRange
+            selectedIndex: root.exportRange
             enabled: !root.busy
             onActivated: root.exportRange = currentIndex
         }

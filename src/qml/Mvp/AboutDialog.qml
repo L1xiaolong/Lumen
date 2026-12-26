@@ -17,7 +17,7 @@ Dialog {
 
     modal: true
     focus: true
-    width: Math.min(360, parent ? parent.width - 48 : 360)
+    width: Math.min(396, parent ? parent.width - 48 : 396)
     height: contentColumn.implicitHeight + topPadding + bottomPadding
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
@@ -38,7 +38,7 @@ Dialog {
     background: ElevatedSurface {}
 
     contentItem: Item {
-        implicitWidth: 312
+        implicitWidth: 348
         implicitHeight: contentColumn.implicitHeight
 
         AppIconButton {

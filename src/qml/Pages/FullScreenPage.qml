@@ -22,7 +22,8 @@ Item {
                                  ? true : settingsController.smoothDisplay
     property string iconPrefix: Theme.iconPrefix
     readonly property string studioIconPrefix: "image://icons/dark/"
-    property string pixelText: qsTr("Move over the image")
+    property string hoveredPixelText: ""
+    readonly property string pixelText: hasPixelReadout ? hoveredPixelText : qsTr("Move over the image")
     property bool hasPixelReadout: false
     property string inspectedPath: ""
     property bool fileInformationVisible: true
@@ -36,7 +37,7 @@ Item {
     readonly property int frameIndex: root.controller.frameIndex
     readonly property int frameCount: root.controller.frameCount
     onFrameIndexChanged: {
-        pixelText = qsTr("Move over the image")
+        hoveredPixelText = ""
         hasPixelReadout = false
     }
     readonly property string imageError: panoramaActive
@@ -117,7 +118,7 @@ Item {
             frameExportDialog.dismissIfIdle()
             if (rawDialog) rawDialog.close()
         }
-        pixelText = qsTr("Move over the image")
+        hoveredPixelText = ""
         hasPixelReadout = false
         inspectedPath = ""
         fileInformationVisible = true
@@ -397,12 +398,12 @@ Item {
         ignoreUnknownSignals: true
         function onPixelHovered(sourceSlot, pixel, valueText, valid) {
             if (!valid) {
-                root.pixelText = qsTr("Move over the image")
+                root.hoveredPixelText = ""
                 root.hasPixelReadout = false
                 return
             }
             root.hasPixelReadout = true
-            root.pixelText = "(" + pixel.x + "," + pixel.y + ") " + valueText
+            root.hoveredPixelText = "(" + pixel.x + "," + pixel.y + ") " + valueText
         }
         function onContextMenuRequested(position) {
             root.showContextMenuAt(position)

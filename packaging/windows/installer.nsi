@@ -45,7 +45,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) Lumen contributors"
 !define MUI_ICON "${APP_ICON}"
 !define MUI_UNICON "${APP_ICON}"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "Run ${APP_NAME}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(FinishPageRunText)"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -66,6 +66,8 @@ Var updateUnsafeTree
 Var skipDesktopShortcut
 Var skipImageAssociations
 
+LangString FinishPageRunText ${LANG_ENGLISH} "Run ${APP_NAME}"
+LangString FinishPageRunText ${LANG_SIMPCHINESE} "运行 ${APP_NAME}"
 LangString InstallOptionsTitle ${LANG_ENGLISH} "Installation Options"
 LangString InstallOptionsTitle ${LANG_SIMPCHINESE} "安装选项"
 LangString InstallOptionsSubtitle ${LANG_ENGLISH} "Choose your preferences before installing ${APP_NAME}."

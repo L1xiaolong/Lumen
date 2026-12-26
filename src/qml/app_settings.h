@@ -206,6 +206,7 @@ class AppSettings final : public QObject {
     QString logLevel_ = QStringLiteral("Info");
     QGuiApplication* application_ = nullptr;
     QTranslator translator_;
+    QTranslator qtTranslator_;
     QString language_;
     QString theme_;
     bool restoreLastDirectory_ = true;

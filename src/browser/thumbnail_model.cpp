@@ -49,7 +49,9 @@ QPixmap folderPlaceholder() {
     const QIcon icon = QIcon::fromTheme(QStringLiteral("folder"));
     if (!icon.isNull()) return icon.pixmap(120, 96);
     const QPixmap bundled(QStringLiteral(":/icons/ui/%1").arg(platformFolderIconName()));
-    return bundled.isNull() ? textPlaceholder(QStringLiteral("Folder")) : bundled;
+    return bundled.isNull()
+        ? textPlaceholder(QCoreApplication::translate("ThumbnailTile", "Folder"))
+        : bundled;
 }
 
 QString normalizedSuffixLower(const ImageFileRecord& file) {
@@ -173,12 +175,14 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const {
             if (folderPlaceholder_.isNull()) folderPlaceholder_ = folderPlaceholder();
             return folderPlaceholder_;
         }
-        if (placeholder_.isNull()) placeholder_ = textPlaceholder(QStringLiteral("Loading…"));
+        if (placeholder_.isNull()) {
+            placeholder_ = textPlaceholder(QCoreApplication::translate("ThumbnailTile", "Loading…"));
+        }
         return placeholder_;
     case Qt::ToolTipRole:
         return file.isDirectory
-                   ? QStringLiteral("%1\nFolder").arg(file.path)
-                   : QStringLiteral("%1\n%2\nModified %3")
+                   ? QCoreApplication::translate("ThumbnailTile", "%1\nFolder").arg(file.path)
+                   : QCoreApplication::translate("ThumbnailTile", "%1\n%2\nModified %3")
                          .arg(file.path, formattedFileSize(file.fileSize),
                               file.modifiedAt.toString(Qt::ISODate));
     case PathRole:
@@ -287,6 +291,15 @@ QHash<int, QByteArray> ThumbnailModel::roleNames() const {
     roles.insert(FormatBadgeRole, "formatBadge");
     roles.insert(IsRawFileRole, "isRawFile");
     return roles;
+}
+
+void ThumbnailModel::retranslate() {
+    placeholder_ = QPixmap{};
+    folderPlaceholder_ = QPixmap{};
+    if (!files_.isEmpty()) {
+        emit dataChanged(index(0), index(rowCount() - 1),
+                         {TechnicalLabelRole, Qt::ToolTipRole});
+    }
 }
 
 void ThumbnailModel::setSelectedPaths(const QStringList& paths) {

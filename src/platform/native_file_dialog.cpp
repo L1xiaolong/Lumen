@@ -36,7 +36,8 @@ struct ParsedFilter {
 };
 
 std::vector<ParsedFilter> parseNameFilters(const QStringList& rawFilters) {
-    static const QRegularExpression parensRe(QStringLiteral(R"(\(([^()]*)\)\s*$)"));
+    static const QRegularExpression parensRe(
+        QStringLiteral(R"([(\x{FF08}]([^()\x{FF08}\x{FF09}]*)[)\x{FF09}]\s*$)"));
     std::vector<ParsedFilter> result;
     result.reserve(static_cast<std::size_t>(rawFilters.size()));
     for (const QString& entry : rawFilters) {

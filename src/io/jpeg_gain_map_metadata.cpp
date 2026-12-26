@@ -145,10 +145,6 @@ struct Rational {
     }
 };
 
-QString translated(const char* text) {
-    return QCoreApplication::translate("ImageProperties", text);
-}
-
 bool parseMetadata(const QByteArray& bytes, const JpegHeader& header,
                    ImageRange range, ImageMetadata::PropertyGroup& group) {
     if (bytes.size() < 5 || qFromBigEndian<quint16>(bytes.constData()) != 0) return false;
@@ -205,8 +201,8 @@ bool parseMetadata(const QByteArray& bytes, const JpegHeader& header,
         channels == 1 ? QStringLiteral("1") : QStringLiteral("3 (RGB)"));
     add(QT_TRANSLATE_NOOP("ImageProperties", "Gain map application color space"),
         (flags & useBaselineColorSpaceFlag)
-            ? translated(QT_TRANSLATE_NOOP("ImageProperties", "Baseline image"))
-            : translated(QT_TRANSLATE_NOOP("ImageProperties", "Alternate image")));
+            ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Baseline image"))
+            : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Alternate image")));
     add(QT_TRANSLATE_NOOP("ImageProperties", "Baseline HDR headroom (log₂)"), headroom[0].display());
     add(QT_TRANSLATE_NOOP("ImageProperties", "Alternate HDR headroom (log₂)"), headroom[1].display());
     constexpr std::array names{
@@ -228,7 +224,7 @@ void readJpegGainMapMetadata(QFile& file, ImageMetadata& metadata) {
     if (!baseline.isoMetadata) return;
     if (baseline.isoMetadata->size() >= 4 &&
         qFromBigEndian<quint16>(baseline.isoMetadata->constData()) != 0) {
-        metadata.metadataWarning = translated(QT_TRANSLATE_NOOP("ImageProperties",
+        metadata.metadataWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties",
             "This ISO 21496-1 gain map requires a newer metadata reader."));
         return;
     }
@@ -247,7 +243,7 @@ void readJpegGainMapMetadata(QFile& file, ImageMetadata& metadata) {
             }
         }
     }
-    metadata.metadataWarning = translated(QT_TRANSLATE_NOOP("ImageProperties",
+    metadata.metadataWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties",
         "The embedded ISO 21496-1 gain map or its metadata could not be read."));
 }
 

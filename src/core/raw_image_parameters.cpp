@@ -3,6 +3,7 @@
 
 #include <QtEndian>
 #include <QColorSpace>
+#include <QCoreApplication>
 #include <QTransform>
 
 #include <algorithm>
@@ -295,11 +296,11 @@ QString bayerPatternName(BayerPattern pattern) {
 QString bayerSamplingName(BayerSampling sampling) {
     switch (sampling) {
     case BayerSampling::Standard2x2:
-        return QStringLiteral("2x2 Bayer");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "2 × 2 Bayer"));
     case BayerSampling::QuadBayer4x4:
-        return QStringLiteral("4x4 Quad Bayer");
+        return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "4 × 4 Quad Bayer"));
     }
-    return QStringLiteral("Unknown");
+    return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Unknown"));
 }
 
 int bayerSampleBlockSize(BayerSampling sampling) {
@@ -332,15 +333,15 @@ QString yuvTransferName(YuvTransfer transfer) {
     switch (transfer) {
     case YuvTransfer::BT709: return QStringLiteral("BT.709");
     case YuvTransfer::SRgb: return QStringLiteral("sRGB");
-    case YuvTransfer::Linear: return QStringLiteral("Linear");
+    case YuvTransfer::Linear: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear"));
     }
     return {};
 }
 
 QString chromaLocationName(ChromaLocation location) {
     switch (location) {
-    case ChromaLocation::Center: return QStringLiteral("Center");
-    case ChromaLocation::Left: return QStringLiteral("Left / cosited");
+    case ChromaLocation::Center: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Center"));
+    case ChromaLocation::Left: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Left / cosited"));
     }
     return {};
 }

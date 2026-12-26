@@ -37,9 +37,14 @@ Popup {
     property string recordingAction: ""
     property string candidateSequence: ""
     property string candidateLabel: ""
-    property string shortcutError: ""
-    property string shortcutMessage: ""
-    property string generalMessage: ""
+    property string shortcutValidationResult: ""
+    property string shortcutMessageKind: ""
+    property string generalMessageKind: ""
+    readonly property string shortcutError: shortcutValidationMessage(shortcutValidationResult)
+    readonly property string shortcutMessage: shortcutMessageKind === "saved" ? qsTr("Shortcut saved.")
+        : shortcutMessageKind === "resetOne" ? qsTr("Shortcut reset to default.")
+        : shortcutMessageKind === "resetAll" ? qsTr("Default shortcuts restored.") : ""
+    readonly property string generalMessage: generalMessageKind === "restored" ? qsTr("Default settings restored.") : ""
     readonly property var sections: [
         { label: qsTr("General"), description: qsTr("Language, startup, file operations, and updates.") },
         { label: qsTr("Display"), description: qsTr("Theme, canvas background, color management, and image presentation.") },
@@ -121,7 +126,7 @@ Popup {
         root.recordingAction = action
         root.candidateSequence = ""
         root.candidateLabel = ""
-        root.shortcutError = ""
+        root.shortcutValidationResult = ""
         shortcutRecorder.open()
         captureArea.forceActiveFocus()
     }
@@ -138,11 +143,9 @@ Popup {
         if (!root.settingsController || root.candidateSequence.length === 0)
             return
         const result = root.settingsController.setShortcut(root.recordingAction, root.candidateSequence)
-        const error = root.shortcutValidationMessage(result)
-        if (error.length > 0) {
-            root.shortcutError = error
-        } else {
-            root.shortcutMessage = qsTr("Shortcut saved.")
+        root.shortcutValidationResult = result
+        if (result.length === 0) {
+            root.shortcutMessageKind = "saved"
             shortcutRecorder.close()
         }
     }
@@ -173,8 +176,8 @@ Popup {
     onAboutToShow: {
         scrollPositions = [0, 0, 0, 0]
         loadedSection = -1
-        shortcutMessage = ""
-        generalMessage = ""
+        shortcutMessageKind = ""
+        generalMessageKind = ""
         pageFlickable.contentY = 0
     }
     onClosed: {
@@ -208,7 +211,7 @@ Popup {
         id: sidebar
         x: Theme.popupBorderWidth
         y: Theme.popupBorderWidth
-        width: 183
+        width: 214
         height: parent.height - 2 * Theme.popupBorderWidth
         radius: 13
         color: Theme.shellSurface
@@ -357,7 +360,7 @@ Popup {
                         objectName: "settingsLanguage"
                         width: parent.width
                         model: [qsTr("Use system language"), "简体中文", "English"]
-                        currentIndex: !root.settingsController || root.settingsController.language === "system" ? 0 : root.settingsController.language === "zh_CN" ? 1 : 2
+                        selectedIndex: !root.settingsController || root.settingsController.language === "system" ? 0 : root.settingsController.language === "zh_CN" ? 1 : 2
                         onActivated: if (root.settingsController) root.settingsController.language = ["system", "zh_CN", "en"][currentIndex]
                     }
                 }
@@ -485,7 +488,7 @@ Popup {
                         objectName: "settingsTheme"
                         width: parent.width
                         model: [qsTr("System"), qsTr("Light"), qsTr("Dark")]
-                        currentIndex: root.settingsController ? Math.max(0, ["system", "light", "dark"].indexOf(root.settingsController.theme)) : 0
+                        selectedIndex: root.settingsController ? Math.max(0, ["system", "light", "dark"].indexOf(root.settingsController.theme)) : 0
                         onActivated: if (root.settingsController) root.settingsController.theme = ["system", "light", "dark"][currentIndex]
                     }
                 }
@@ -496,7 +499,7 @@ Popup {
                         objectName: "settingsCanvasBackground"
                         width: parent.width
                         model: [qsTr("Neutral gray"), qsTr("Dark gray"), qsTr("Black"), qsTr("White")]
-                        currentIndex: root.settingsController ? Math.max(0, ["neutral", "dark", "black", "white"].indexOf(root.settingsController.canvasBackground)) : 0
+                        selectedIndex: root.settingsController ? Math.max(0, ["neutral", "dark", "black", "white"].indexOf(root.settingsController.canvasBackground)) : 0
                         onActivated: if (root.settingsController) root.settingsController.canvasBackground = ["neutral", "dark", "black", "white"][currentIndex]
                     }
                 }
@@ -510,7 +513,7 @@ Popup {
                         objectName: "settingsDisplayColorSpace"
                         width: parent.width
                         model: [qsTr("Auto (follow display)"), "sRGB", "Display P3", "Adobe RGB (1998)", "BT.2020"]
-                        currentIndex: root.settingsController ? Math.max(0, ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"].indexOf(root.settingsController.displayColorSpace)) : 0
+                        selectedIndex: root.settingsController ? Math.max(0, ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"].indexOf(root.settingsController.displayColorSpace)) : 0
                         onActivated: if (root.settingsController) root.settingsController.displayColorSpace = ["auto", "srgb", "display-p3", "adobe-rgb", "bt2020"][currentIndex]
                     }
                 }
@@ -550,7 +553,7 @@ Popup {
                         width: parent.width
                         Accessible.name: qsTr("Thumbnail presentation")
                         model: [qsTr("Complete image"), qsTr("Fill preview frame")]
-                        currentIndex: root.settingsController && root.settingsController.thumbnailPresentation === "fill" ? 1 : 0
+                        selectedIndex: root.settingsController && root.settingsController.thumbnailPresentation === "fill" ? 1 : 0
                         onActivated: if (root.settingsController) root.settingsController.thumbnailPresentation = currentIndex === 1 ? "fill" : "fit"
                     }
                 }
@@ -634,7 +637,7 @@ Popup {
                             onClicked: {
                                 if (root.settingsController) {
                                     root.settingsController.resetShortcut(shortcutRow.modelData.id)
-                                    root.shortcutMessage = qsTr("Shortcut reset to default.")
+                                    root.shortcutMessageKind = "resetOne"
                                 }
                             }
                         }
@@ -752,7 +755,7 @@ Popup {
                     root.candidateSequence = candidate.sequence
                     root.candidateLabel = candidate.nativeSequence
                     const validation = root.settingsController.validateShortcut(root.recordingAction, candidate.sequence)
-                    root.shortcutError = root.shortcutValidationMessage(validation)
+                    root.shortcutValidationResult = validation
                 }
             }
             SettingsNotice { text: root.shortcutError; severity: "error" }
@@ -779,7 +782,7 @@ Popup {
         confirmText: qsTr("Restore")
         onConfirmed: {
             if (root.settingsController) root.settingsController.resetShortcuts()
-            root.shortcutMessage = qsTr("Default shortcuts restored.")
+            root.shortcutMessageKind = "resetAll"
             close()
         }
     }
@@ -792,7 +795,7 @@ Popup {
         confirmText: qsTr("Restore")
         onConfirmed: {
             if (root.settingsController) root.settingsController.restoreDefaults()
-            root.generalMessage = qsTr("Default settings restored.")
+            root.generalMessageKind = "restored"
             close()
         }
     }

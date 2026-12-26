@@ -167,7 +167,7 @@ bool QtImageDecoder::seekFrame(QImageReader& reader, int index, const DecodeRequ
 DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     if (!canDecode(request.path)) {
-        return {{}, QStringLiteral("Unsupported image format")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Unsupported image format")};
     }
 
     const QString suffix = QFileInfo(request.path).suffix().toLower();
@@ -192,7 +192,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     const auto sequence = regional ? std::optional<SequenceImage>{} : readSequenceImage(request);
     if (sequence) {
         if (sequence->pixels.isNull()) return {{}, sequence->error.isEmpty()
-            ? QStringLiteral("Could not decode the requested image frame") : sequence->error};
+            ? QCoreApplication::translate("ImageDecoder", "Could not decode the requested image frame") : sequence->error};
         image = sequence->pixels;
         sourceSize = sequence->sourceSize.isEmpty() ? image.size() : sequence->sourceSize;
         mappedPixels.tiles = sequence->raster;
@@ -210,7 +210,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
                          !QRect(QPoint{}, sourceSize).contains(request.sourceRegion) ||
                          !reader.supportsOption(QImageIOHandler::ClipRect) ||
                          (reader.autoTransform() && reader.transformation() != QImageIOHandler::TransformationNone))) {
-            return {{}, QStringLiteral("Regional JPEG decode unavailable")};
+            return {{}, QCoreApplication::translate("ImageDecoder", "Regional JPEG decode unavailable")};
         }
 
         const auto prepareReader = [&request, regional, &streamedPng](QImageReader& reader, QSize source) {
@@ -238,7 +238,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
         if (!regional) {
             frameCount = std::max(1, reader.imageCount());
             if (frameIndex < 0 || frameIndex >= frameCount || !seekFrame(reader, frameIndex, request))
-                return {{}, QStringLiteral("Could not locate the requested image frame")};
+                return {{}, QCoreApplication::translate("ImageDecoder", "Could not locate the requested image frame")};
             if (frameIndex != 0 && reader.size().isValid()) {
                 sourceSize = reader.size();
                 swapAxes = swapsImageAxes(reader);
@@ -259,12 +259,12 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
         if (!fromStripes) image = readPixels(reader, sourceSize);
         if (image.isNull()) {
             if (streamedPng) return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
-                : QStringLiteral("Could not decode the PNG preview")};
+                : QCoreApplication::translate("ImageDecoder", "Could not decode the PNG preview")};
             if (regional || frameIndex != 0) return {{}, reader.errorString()};
             // Some camera exports keep an old extension when replacing a damaged file. Let Qt
             // inspect the signature if the suffix-selected decoder could not read its contents.
             const auto detectedFormat = QImageReader::imageFormat(request.path);
-            if (isDisabledFormat(detectedFormat)) return {{}, QStringLiteral("Unsupported image format")};
+            if (isDisabledFormat(detectedFormat)) return {{}, QCoreApplication::translate("ImageDecoder", "Unsupported image format")};
             QImageReader contentReader(request.path);
             contentReader.setAutoTransform(autoOrientationEnabled());
             contentReader.setDecideFormatFromContent(true);
@@ -273,7 +273,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
             if (!prepareReader(contentReader, sourceSize)) return {{}, QStringLiteral("Cancelled")};
             image = readPixels(contentReader, sourceSize);
             if (image.isNull()) return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
-                : streamedPng ? QStringLiteral("Could not decode the PNG preview")
+                : streamedPng ? QCoreApplication::translate("ImageDecoder", "Could not decode the PNG preview")
                               : contentReader.errorString()};
             fileFormat = QString::fromLatin1(detectedFormat).toUpper();
             frameCount = std::max(1, contentReader.imageCount());
@@ -282,7 +282,7 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
 
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     if (regional && image.size() != request.sourceRegion.size()) {
-        return {{}, QStringLiteral("JPEG decoder did not return the requested region")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "JPEG decoder did not return the requested region")};
     }
     const bool sourceHighBitDepth = image.depth() > 32 || image.format() == QImage::Format_Grayscale16;
     const bool highBitDepth = sourceHighBitDepth && preserveHighBitDepth();
@@ -349,8 +349,8 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     if (frame->metadata.colorProfile) {
         frame->descriptor.sourceColor.colorSpace =
             frame->metadata.colorProfile->sourceDescription;
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Defined by ICC");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Defined by ICC");
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Defined by ICC"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Defined by ICC"));
         if (!frame->metadata.colorProfile->converted) {
             frame->descriptor.displayColor = frame->descriptor.sourceColor;
         }

@@ -65,6 +65,7 @@ class ThumbnailModel final : public QAbstractListModel {
     void updateFiles(const QVector<ImageFileRecord>& files);
     void ensureSortKeys();
     void invalidateThumbnail(const QString& path);
+    void retranslate();
     void setSelectedPaths(const QStringList& paths);
     [[nodiscard]] QString pathAt(int row) const;
     [[nodiscard]] int rowForPath(const QString& path) const { return pathToRow_.value(path, -1); }

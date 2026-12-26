@@ -92,6 +92,7 @@ class FullScreenController final : public QObject {
     Q_INVOKABLE void fitImage();
     Q_INVOKABLE void actualPixels();
     Q_INVOKABLE void reload();
+    void retranslate();
     Q_INVOKABLE void copyCurrent(bool cut = false);
     Q_INVOKABLE QString renameCurrentTo(const QString& requestedName);
     Q_INVOKABLE QString moveCurrentToTrash();

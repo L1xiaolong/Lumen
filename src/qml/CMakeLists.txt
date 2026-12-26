@@ -168,6 +168,9 @@ qt_add_translations(lumen_app
     IMMEDIATE_CALL
     SOURCE_TARGETS
         lumen_app
+        mvpview_core
+        mvpview_platform
+        mvpview_browser_backend
         mvpview_render_backend
         mvpview_diagnostics
         mvpview_io

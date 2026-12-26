@@ -2,6 +2,7 @@
 
 #include "diagnostics/diagnostics.h"
 
+#include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -85,7 +86,7 @@ DecodeResult ImageDecoderRegistry::decode(const DecodeRequest& request) const {
               context, breadcrumb);
         return result;
     }
-    return {{}, QStringLiteral("Unsupported image format")};
+    return {{}, QCoreApplication::translate("ImageDecoder", "Unsupported image format")};
 }
 
 } // namespace mvpview

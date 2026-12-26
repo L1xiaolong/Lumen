@@ -67,7 +67,7 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
     if (!histogram.isValid()) return {{QStringLiteral("valid"), false}, {QStringLiteral("summary"), QCoreApplication::translate("ImageProperties", "Display histogram unavailable")}};
     QVariantList channels;
     const quint64 samples = static_cast<quint64>(std::max<qint64>(0, histogram.sampledPixelCount));
-    channels << histogramChannel(QStringLiteral("Luma"), QStringLiteral("#F4F5F2"),
+    channels << histogramChannel(QCoreApplication::translate("ImageProperties", "Luma"), QStringLiteral("#F4F5F2"),
                                  histogram.luma.bins, samples, histogram.luma.mean,
                                  histogram.luma.standardDeviation, histogram.luma.minimum,
                                  histogram.luma.maximum);
@@ -230,6 +230,41 @@ void CompareController::reload() {
     const QStringList currentPaths = paths_;
     paths_.clear();
     setPaths(currentPaths);
+}
+
+void CompareController::retranslate() {
+    bool histogramUpdated = false;
+    for (int slot = 0; slot < displayHistograms_.size(); ++slot) {
+        QVariantMap& entry = displayHistograms_[slot];
+        if (entry.isEmpty()) continue;
+        if (entry.value(QStringLiteral("valid")).toBool()) {
+            QVariantList channels = entry.value(QStringLiteral("channels")).toList();
+            for (QVariant& item : channels) {
+                QVariantMap channel = item.toMap();
+                channel.insert(QStringLiteral("name"),
+                               QCoreApplication::translate("ImageProperties", "Luma"));
+                item = channel;
+            }
+            entry.insert(QStringLiteral("channels"), channels);
+            histogramUpdated = true;
+            emit histogramChanged(slot);
+        } else if (!entry.value(QStringLiteral("loading")).toBool() &&
+                   entry.contains(QStringLiteral("summary"))) {
+            entry.insert(QStringLiteral("summary"),
+                         QCoreApplication::translate("ImageProperties", "Display histogram unavailable"));
+            histogramUpdated = true;
+            emit histogramChanged(slot);
+        }
+    }
+    if (histogramUpdated) {
+        ++histogramRevision_;
+        emit histogramRevisionChanged();
+    }
+    ++revision_;
+    emit revisionChanged();
+    if (pixelSourceSlot_ >= 0) {
+        emit pixelTextsChanged(pixelSourceSlot_, pixelSourcePoint_);
+    }
 }
 
 void CompareController::reloadImage(const QString& path) {

@@ -494,7 +494,7 @@ Rectangle {
             controlSize: 30
             renderedIconSize: 16
             iconSource: root.iconPrefix + "sidebar.svg"
-            toolTipText: qsTranslate("TopToolbar.ui", "Hide sidebar")
+            toolTipText: qsTranslate("TopToolbar", "Hide sidebar")
             shortcutText: root.navigatorShortcutText
             onClicked: root.toggleSidebarRequested()
         }
@@ -1178,7 +1178,7 @@ Rectangle {
             padding: 0
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
-            text: qsTranslate("TopToolbar.ui", "Settings")
+            text: qsTranslate("TopToolbar", "Settings")
             Accessible.name: text
             onClicked: root.settingsRequested(0)
             background: Rectangle {
@@ -1286,7 +1286,7 @@ Rectangle {
         AppMenuItem {
             iconName: "folder-pane-plus"
             text: qsTr("Open in split pane")
-            shortcutText: root.macOS ? "⌥+Click" : "Alt+Click"
+            shortcutText: root.macOS ? qsTr("⌥+Click") : qsTr("Alt+Click")
             enabled: root.canAddPane || root.paneCount > 1
             onTriggered: root.openFolder(root.contextPath, true)
         }
@@ -1307,7 +1307,8 @@ Rectangle {
         }
         AppMenuItem {
             iconName: "folder-open"
-            text: root.macOS ? qsTr("Reveal in Finder") : qsTr("Reveal in File Explorer")
+            text: PlatformInfo.isMacOS ? qsTr("Reveal in Finder")
+                : (PlatformInfo.isWindows ? qsTr("Reveal in File Explorer") : qsTr("Show in File Manager"))
             onTriggered: {
                 if (root.workspaceController && root.workspaceController.revealProjectInFileManager !== undefined)
                     root.workspaceController.revealProjectInFileManager(root.contextPath)

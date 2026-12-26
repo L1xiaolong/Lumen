@@ -11,6 +11,7 @@
 #include "io/qt_image_decoder.h"
 
 #include <QColorSpace>
+#include <QCoreApplication>
 #include <QFileInfo>
 
 #include <atomic>
@@ -24,7 +25,7 @@ bool hostReadJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
     const auto fn = reinterpret_cast<JxlReadNativeMetadataFn>(
         resolveCodecPluginSymbol("lumen_codec_jxl_exr", "lumen_jxl_read_native_metadata"));
     if (!fn) {
-        metadata.metadataWarning = QStringLiteral("JPEG XL metadata plugin is unavailable");
+        metadata.metadataWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL metadata plugin is unavailable"));
         return true;
     }
     return fn(path, metadata);
@@ -72,12 +73,12 @@ bool CameraRawDecoder::canDecode(const QString& path) const {
 
 DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
     if (!canDecode(request.path)) {
-        return {{}, QStringLiteral("Camera RAW support is unavailable or the format is unsupported")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Camera RAW support is unavailable or the format is unsupported")};
     }
     const auto fn = reinterpret_cast<LibRawDecodeFn>(
         resolveCodecPluginSymbol("lumen_codec_libraw", "lumen_libraw_decode"));
     if (!fn) {
-        return {{}, QStringLiteral("Could not load Camera RAW codec plugin")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Could not load Camera RAW codec plugin")};
     }
     DecodeResult result;
     fn(hostApi(), request, &result);
@@ -116,11 +117,11 @@ bool JxlExrDecoder::canDecode(const QString& path) const {
 
 DecodeResult JxlExrDecoder::decode(const DecodeRequest& request) const {
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-    if (!canDecode(request.path)) return {{}, QStringLiteral("Unsupported image format")};
+    if (!canDecode(request.path)) return {{}, QCoreApplication::translate("ImageDecoder", "Unsupported image format")};
     const auto fn = reinterpret_cast<JxlExrDecodeFn>(
         resolveCodecPluginSymbol("lumen_codec_jxl_exr", "lumen_jxl_exr_decode"));
     if (!fn) {
-        return {{}, QStringLiteral("Could not load JPEG XL / OpenEXR codec plugin")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Could not load JPEG XL / OpenEXR codec plugin")};
     }
     DecodeResult result;
     fn(hostApi(), request, &result);
@@ -164,7 +165,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     if (fn) {
         fn(hostApi(), path, metadata);
     } else {
-        metadata.metadataWarning = QStringLiteral("Metadata plugin is unavailable");
+        metadata.metadataWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Metadata plugin is unavailable"));
     }
 }
 
@@ -194,7 +195,7 @@ QString MetadataWriter::copyForImageTransform(const QString& sourcePath,
     const auto fn = reinterpret_cast<Exiv2CopyTransformFn>(
         resolveCodecPluginSymbol("lumen_metadata_exiv2", "lumen_exiv2_copy_transform"));
     if (!fn) {
-        return QStringLiteral("Metadata plugin is unavailable");
+        return QCoreApplication::translate("ImageProperties", "Metadata plugin is unavailable");
     }
     QString result;
     fn(sourcePath, encodedImage, pixelSize, &result);

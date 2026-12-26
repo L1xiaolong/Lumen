@@ -6,6 +6,17 @@ import MvpViewQml
 
 ComboBox {
     id: root
+    // Keep selection intact when QQmlEngine::retranslate() replaces a translated JS array model,
+    // which otherwise causes QQuickComboBox to reset currentIndex to 0.
+    property int selectedIndex: -1
+    function syncSelectedIndex() {
+        if (selectedIndex >= 0 && selectedIndex < count && currentIndex !== selectedIndex)
+            currentIndex = selectedIndex
+    }
+    onSelectedIndexChanged: syncSelectedIndex()
+    onModelChanged: syncSelectedIndex()
+    onCountChanged: syncSelectedIndex()
+    Component.onCompleted: syncSelectedIndex()
     implicitHeight: 32
     implicitWidth: 200
     leftPadding: 10

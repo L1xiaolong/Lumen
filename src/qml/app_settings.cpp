@@ -19,6 +19,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeySequence>
+#include <QLibraryInfo>
 #include <QLocale>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -1168,9 +1169,29 @@ void AppSettings::applyLanguage() {
     if (!application_)
         return;
     application_->removeTranslator(&translator_);
-    if (effectiveLanguage() == QStringLiteral("zh_CN") &&
-        translator_.load(QStringLiteral(":/i18n/lumen_zh_CN.qm"))) {
-        application_->installTranslator(&translator_);
+    application_->removeTranslator(&qtTranslator_);
+    if (language_ == QStringLiteral("zh_CN")) {
+        QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+    } else if (language_ == QStringLiteral("en")) {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+    } else {
+        QLocale::setDefault(QLocale::system());
+    }
+    if (effectiveLanguage() == QStringLiteral("zh_CN")) {
+        const QStringList qtTranslationDirs = {
+            QLibraryInfo::path(QLibraryInfo::TranslationsPath),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/translations"),
+            QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/translations"),
+        };
+        for (const QString& dir : qtTranslationDirs) {
+            if (!dir.isEmpty() && qtTranslator_.load(QStringLiteral("qtbase_zh_CN"), dir)) {
+                application_->installTranslator(&qtTranslator_);
+                break;
+            }
+        }
+        if (translator_.load(QStringLiteral(":/i18n/lumen_zh_CN.qm"))) {
+            application_->installTranslator(&translator_);
+        }
     }
 }
 

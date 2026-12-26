@@ -5,6 +5,7 @@
 #include <QBuffer>
 #include <QCache>
 #include <QColorSpace>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -39,7 +40,7 @@ namespace mvpview {
 namespace {
 
 SequenceImage invalid(const QString& format) {
-    return {{}, 1, format, QStringLiteral("Could not decode the requested image frame")};
+    return {{}, 1, format, QCoreApplication::translate("ImageDecoder", "Could not decode the requested image frame")};
 }
 
 bool prepare(const DecodeRequest& request, QSize size, qsizetype bytesPerPixel) {
@@ -1041,11 +1042,11 @@ QString writeSequenceImage(QIODevice& file, const QImage& image, const QString& 
 #ifdef LUMEN_MULTIFRAME_GIF_WRITE
     else if (format == QStringLiteral("gif")) okay = writeGif(file, image);
 #endif
-    return okay ? QString{} : QStringLiteral("Could not encode the image as %1").arg(format.toUpper());
+    return okay ? QString{} : QCoreApplication::translate("ImageDecoder", "Could not encode the image as %1").arg(format.toUpper());
 }
 
 QString copyMpoFrame(QIODevice& output, const QString& path, int index) {
-    const QString error = QStringLiteral("Could not extract the embedded JPEG frame");
+    const QString error = QCoreApplication::translate("ImageDecoder", "Could not extract the embedded JPEG frame");
     QFile file(path);
     const auto frame = mpoFrame(file, {path, DecodePurpose::Full, {}, {}, index});
     if (!frame || !frame->jpeg.startsWith("\xff\xd8") || !frame->jpeg.endsWith("\xff\xd9")) return error;

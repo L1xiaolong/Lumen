@@ -172,7 +172,7 @@ QByteArray exrName(QFile& file, int maximumLength) {
         if (name.size() == maximumLength) break;
         name.append(c);
     }
-    throw std::runtime_error("Invalid OpenEXR header field name");
+    throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Invalid OpenEXR header field name"));
 }
 
 void addExrOverview(const Group& group, ImageMetadata& metadata) {
@@ -209,7 +209,7 @@ void addExrOverview(const Group& group, ImageMetadata& metadata) {
 void readExr(QFile& file, ImageMetadata& metadata) {
     const QByteArray prefix = file.read(8);
     if (prefix.size() != 8 || little<quint32>(prefix) != 0x01312f76)
-        throw std::runtime_error("Invalid OpenEXR file signature");
+        throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Invalid OpenEXR file signature"));
     const auto version = little<quint32>(prefix, 4);
     const bool multipart = (version & 0x1000) != 0;
     const int maxName = (version & 0x400) ? 255 : 31;
@@ -223,7 +223,7 @@ void readExr(QFile& file, ImageMetadata& metadata) {
     int parts = 0;
     for (;;) {
         if (parts >= kMaximumExrParts)
-            throw std::runtime_error("OpenEXR part count exceeds the metadata read limit");
+            throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR part count exceeds the metadata read limit"));
         auto name = exrName(file, maxName);
         if (multipart && name.isEmpty()) break;
         Group part{QStringLiteral("exr-part-%1").arg(parts), QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR header")), {}, {}, parts > 0};
@@ -232,17 +232,17 @@ void readExr(QFile& file, ImageMetadata& metadata) {
         int attributeCount = 0;
         while (!name.isEmpty()) {
             if (++attributeCount > kMaximumExrAttributesPerPart)
-                throw std::runtime_error("OpenEXR attribute count exceeds the metadata read limit");
+                throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR attribute count exceeds the metadata read limit"));
             const auto type = exrName(file, maxName);
             const auto length = file.read(4);
-            if (type.isEmpty() || length.size() != 4) throw std::runtime_error("Incomplete OpenEXR attribute");
+            if (type.isEmpty() || length.size() != 4) throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Incomplete OpenEXR attribute"));
             const qint64 size = little<qint32>(length);
             if (size < 0 || size > file.size() - file.pos())
-                throw std::runtime_error("Invalid OpenEXR attribute size");
+                throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Invalid OpenEXR attribute size"));
             const auto count = std::min<qint64>(size, maximumValueBytes);
             const auto data = file.read(count);
             if (data.size() != count || !file.seek(file.pos() + size - count))
-                throw std::runtime_error("Incomplete OpenEXR attribute value");
+                throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Incomplete OpenEXR attribute value"));
             auto value = exrValue(type, data, size, channels.properties);
             if (name == "name" && type == "string") partName = value;
             if (value.isEmpty()) value = QStringLiteral("0 B");
@@ -277,7 +277,7 @@ bool readNativeMetadata(const QString& path, ImageMetadata& metadata) {
     }
     QFile file(path);
     try {
-        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("Could not open image metadata");
+        if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not open image metadata"));
         if (jpeg) {
             readJpegGainMapMetadata(file, metadata);
             return true;

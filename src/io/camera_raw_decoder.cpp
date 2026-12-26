@@ -6,6 +6,7 @@
 
 #include <QBuffer>
 #include <QColorSpace>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -39,7 +40,8 @@ using ProcessedImage = std::unique_ptr<libraw_processed_image_t, ProcessedImageD
 
 QString libRawError(int code) {
     const char* message = libraw_strerror(code);
-    return message ? QString::fromLocal8Bit(message) : QStringLiteral("Unknown LibRaw error");
+    return message ? QString::fromLocal8Bit(message)
+                   : QCoreApplication::translate("ImageDecoder", "Unknown LibRaw error");
 }
 
 int openFile(LibRaw& processor, const QString& path) {
@@ -60,7 +62,7 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
     if (processed.type == LIBRAW_IMAGE_JPEG) {
         if (processed.data_size > static_cast<unsigned int>(std::numeric_limits<int>::max())) {
             if (error) {
-                *error = QStringLiteral("LibRaw embedded JPEG is too large");
+                *error = QCoreApplication::translate("ImageDecoder", "LibRaw embedded JPEG is too large");
             }
             return {};
         }
@@ -87,7 +89,7 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
             return {};
         }
         if (image.isNull() && error) {
-            *error = QStringLiteral("Invalid LibRaw embedded JPEG preview: %1")
+            *error = QCoreApplication::translate("ImageDecoder", "Invalid LibRaw embedded JPEG preview: %1")
                          .arg(reader.errorString());
         }
         return image;
@@ -96,7 +98,7 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
         (processed.bits != 8 && processed.bits != 16) ||
         (processed.colors != 3 && processed.colors != 4)) {
         if (error) {
-            *error = QStringLiteral("Unsupported LibRaw output: type %1, %2-bit, %3 channels")
+            *error = QCoreApplication::translate("ImageDecoder", "Unsupported LibRaw output: type %1, %2-bit, %3 channels")
                          .arg(static_cast<int>(processed.type))
                          .arg(processed.bits)
                          .arg(processed.colors);
@@ -110,7 +112,7 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
                                bytesPerPixel;
     if (expected <= 0 || expected > processed.data_size) {
         if (error) {
-            *error = QStringLiteral("LibRaw returned a truncated bitmap");
+            *error = QCoreApplication::translate("ImageDecoder", "LibRaw returned a truncated bitmap");
         }
         return {};
     }
@@ -122,7 +124,7 @@ QImage processedImageToQImage(const libraw_processed_image_t& processed, QString
     QImage result(processed.width, processed.height,
                   highBitDepth ? QImage::Format_RGBA64 : QImage::Format_RGBA8888);
     if (result.isNull()) {
-        if (error) *error = QStringLiteral("Could not allocate the LibRaw display image");
+        if (error) *error = QCoreApplication::translate("ImageDecoder", "Could not allocate the LibRaw display image");
         return {};
     }
     const qsizetype sourceStride = static_cast<qsizetype>(processed.width) * bytesPerPixel;
@@ -436,7 +438,7 @@ DecodeResult frameFromImage(QImage image, ImageMetadata metadata,
                             bool sourceSamplesPending = false,
                             bool applicationDeveloped = false) {
     if (image.isNull()) {
-        return {{}, QStringLiteral("LibRaw produced an empty image")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw produced an empty image")};
     }
     const QSize sensorLimit = orientedImageSize(maximumSize, orientation);
     if (!sensorLimit.isEmpty() &&
@@ -467,31 +469,31 @@ DecodeResult frameFromImage(QImage image, ImageMetadata metadata,
     const bool rendersSensorMosaic = frame->rawParameters && !frame->rawParameters->demosaic;
     const bool rendersApplicationRgb = applicationDeveloped;
     if (rendersSensorMosaic) {
-        frame->descriptor.sourceColor.colorSpace = QStringLiteral("CFA sensor samples");
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Sensor CFA");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
-        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("None");
+        frame->descriptor.sourceColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA sensor samples"));
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Sensor CFA"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sensor values"));
+        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "None"));
         applyDisplayColor(frame->descriptor.displayColor, true);
         frame->descriptor.displayColor.matrixCoefficients =
-            QStringLiteral("CFA false-colour channel mapping");
+            QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA false-color channel mapping"));
     } else if (rendersApplicationRgb) {
-        frame->descriptor.sourceColor.colorSpace = QStringLiteral("CFA sensor samples");
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Sensor CFA");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
-        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("None");
+        frame->descriptor.sourceColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA sensor samples"));
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Sensor CFA"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sensor values"));
+        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "None"));
         // User-defined develop transform: CCM contract primaries with the requested gamma.
-        frame->descriptor.displayColor.colorSpace = QStringLiteral("User-defined RGB");
-        frame->descriptor.displayColor.primaries = QStringLiteral("sRGB / BT.709 (CCM contract)");
+        frame->descriptor.displayColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "User-defined RGB"));
+        frame->descriptor.displayColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "sRGB / BT.709 (CCM contract)"));
         frame->descriptor.displayColor.transferFunction = QStringLiteral("Power %1")
             .arg(frame->rawParameters->displayGamma, 0, 'g', 6);
         frame->descriptor.displayColor.matrixCoefficients = QStringLiteral("RGB");
     } else {
-        frame->descriptor.sourceColor.colorSpace = QStringLiteral("Camera RAW");
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Camera native");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
-        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("Camera matrix");
+        frame->descriptor.sourceColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Camera RAW"));
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Camera native"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sensor values"));
+        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Camera matrix"));
         applyDisplayColor(frame->descriptor.displayColor);
-        frame->descriptor.displayColor.matrixCoefficients = QStringLiteral("Camera matrix");
+        frame->descriptor.displayColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Camera matrix"));
     }
     frame->sourceSamplesPending = sourceSamplesPending;
     if (mosaic) {
@@ -603,7 +605,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
     };
     const int opened = openForDevelopment();
     if (opened != LIBRAW_SUCCESS) {
-        return {{}, QStringLiteral("LibRaw could not open %1: %2")
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw could not open %1: %2")
                         .arg(sourceInfo.fileName(), libRawError(opened))};
     }
     ImageMetadata metadata = metadataFor(request.path, *processor, request.purpose != DecodePurpose::Thumbnail);
@@ -667,7 +669,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
         processor->recycle();
         const int reopened = openForDevelopment();
         if (reopened != LIBRAW_SUCCESS) {
-            return {{}, QStringLiteral("LibRaw could not reopen the RAW file: %1")
+            return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw could not reopen the RAW file: %1")
                             .arg(libRawError(reopened))};
         }
         processor->imgdata.params.half_size = 1;
@@ -689,7 +691,7 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
         return {{}, QStringLiteral("Cancelled")};
     int code = processor->unpack();
     if (code != LIBRAW_SUCCESS) {
-        return {{}, QStringLiteral("LibRaw decode failed for %1: %2")
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw decode failed for %1: %2")
                         .arg(sourceInfo.fileName(), libRawError(code))};
     }
     // LibRaw can measure the black level from masked pixels only after unpacking.
@@ -771,14 +773,14 @@ DecodeResult decodeWithLibRaw(const DecodeRequest& request) {
 
     code = processor->dcraw_process();
     if (code != LIBRAW_SUCCESS) {
-        return {{}, QStringLiteral("LibRaw decode failed for %1: %2")
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw decode failed for %1: %2")
                         .arg(QFileInfo(request.path).fileName(), libRawError(code))};
     }
 
     int imageError = LIBRAW_SUCCESS;
     ProcessedImage processed(processor->dcraw_make_mem_image(&imageError));
     if (!processed || imageError != LIBRAW_SUCCESS) {
-        return {{}, QStringLiteral("LibRaw image conversion failed: %1")
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw image conversion failed: %1")
                         .arg(libRawError(imageError))};
     }
     QString conversionError;
@@ -824,7 +826,7 @@ bool CameraRawDecoder::canDecode(const QString& path) const {
 DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
     if (!canDecode(request.path)) {
         return {{},
-                QStringLiteral("Camera RAW support is unavailable or the format is unsupported")};
+                QCoreApplication::translate("ImageDecoder", "Camera RAW support is unavailable or the format is unsupported")};
     }
     // Separate lightweight embedded thumbnail extraction from heavy full-sensor RAW development
     // so thumbnail browsing never stalls behind a slow full demosaic.
@@ -836,12 +838,12 @@ DecodeResult CameraRawDecoder::decode(const DecodeRequest& request) const {
     try {
         return decodeWithLibRaw(request);
     } catch (const std::bad_alloc&) {
-        return {{}, QStringLiteral("LibRaw could not allocate enough memory")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw could not allocate enough memory")};
     } catch (const std::exception& exception) {
-        return {{}, QStringLiteral("LibRaw exception: %1")
+        return {{}, QCoreApplication::translate("ImageDecoder", "LibRaw exception: %1")
                         .arg(QString::fromLocal8Bit(exception.what()))};
     } catch (...) {
-        return {{}, QStringLiteral("Unknown LibRaw exception")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Unknown LibRaw exception")};
     }
 }
 

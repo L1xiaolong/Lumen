@@ -32,6 +32,132 @@ QString text(const char* source) {
     return QCoreApplication::translate("ImageProperties", source);
 }
 
+QString translateKey(const QString& value) {
+    if (value.isEmpty()) return {};
+    return QCoreApplication::translate("ImageProperties", value.toUtf8().constData());
+}
+
+QString translateColorValue(const QString& value) {
+    if (value.isEmpty()) return {};
+    constexpr QLatin1StringView kVisualizationSuffix(" visualization");
+    if (value.endsWith(kVisualizationSuffix)) {
+        const QString base = value.chopped(kVisualizationSuffix.size());
+        return text(QT_TRANSLATE_NOOP("ImageProperties", "%1 visualization")).arg(translateKey(base));
+    }
+    constexpr QLatin1StringView kPowerPrefix("Power ");
+    if (value.startsWith(kPowerPrefix)) {
+        return text(QT_TRANSLATE_NOOP("ImageProperties", "Power %1")).arg(value.mid(kPowerPrefix.size()));
+    }
+    return translateKey(value);
+}
+
+QString translateFlashText(const QString& value) {
+    if (value.isEmpty()) return {};
+    const QStringList parts = value.split(QStringLiteral(", "), Qt::SkipEmptyParts);
+    QStringList translated;
+    translated.reserve(parts.size());
+    for (const QString& part : parts) {
+        translated.append(translateKey(part));
+    }
+    return translated.join(text(QT_TRANSLATE_NOOP("ImageProperties", ", ")));
+}
+
+QString translateGpsText(const QString& value) {
+    if (value.isEmpty()) return {};
+    const QStringList parts = value.split(QStringLiteral(", "), Qt::SkipEmptyParts);
+    QStringList translated;
+    translated.reserve(parts.size());
+    constexpr QLatin1StringView kAltitudePrefix("Altitude ");
+    for (const QString& part : parts) {
+        if (part.startsWith(kAltitudePrefix)) {
+            translated.append(text(QT_TRANSLATE_NOOP("ImageProperties", "Altitude %1"))
+                                  .arg(part.mid(kAltitudePrefix.size())));
+        } else {
+            translated.append(part);
+        }
+    }
+    return translated.join(QStringLiteral(", "));
+}
+
+QString translateWarning(const QString& warning) {
+    if (warning.isEmpty()) return {};
+    const QStringList lines = warning.split(QLatin1Char('\n'));
+    QStringList translated;
+    translated.reserve(lines.size());
+    for (const QString& line : lines) {
+        translated.append(translateKey(line));
+    }
+    return translated.join(QLatin1Char('\n'));
+}
+
+QString translateNativePropertyValue(const QString& groupId, const QString& value) {
+    if (value.isEmpty()) return {};
+    if (groupId == QStringLiteral("jxl-extra")) {
+        const qsizetype separator = value.indexOf(QStringLiteral(" · "));
+        if (separator > 0) {
+            return translateKey(value.left(separator)) + value.mid(separator);
+        }
+    }
+    return translateKey(value);
+}
+
+QString histogramMessageForKey(const QString& key) {
+    if (key == QStringLiteral("display_unavailable"))
+        return QCoreApplication::translate("ImageProperties", "Display histogram unavailable");
+    if (key == QStringLiteral("source_unavailable"))
+        return QCoreApplication::translate("ImageProperties", "Source-plane histogram unavailable");
+    if (key == QStringLiteral("source_planes_unavailable"))
+        return QCoreApplication::translate("ImageProperties", "Source planes are unavailable for this image");
+    if (key == QStringLiteral("analyzing"))
+        return QCoreApplication::translate("ImageProperties", "Analyzing histogram…");
+    return {};
+}
+
+bool retranslateHistogramMap(QVariantMap& map) {
+    if (map.isEmpty()) return false;
+    bool updated = false;
+    const QString messageKey = map.value(QStringLiteral("messageKey")).toString();
+    if (!messageKey.isEmpty()) {
+        map.insert(QStringLiteral("message"), histogramMessageForKey(messageKey));
+        updated = true;
+    }
+    if (map.value(QStringLiteral("valid")).toBool()) {
+        QVariantList channels = map.value(QStringLiteral("channels")).toList();
+        for (QVariant& item : channels) {
+            QVariantMap channel = item.toMap();
+            const QString id = channel.value(QStringLiteral("id")).toString();
+            if (id == QStringLiteral("luma")) channel.insert(QStringLiteral("name"), text("Luma"));
+            else if (id == QStringLiteral("red")) channel.insert(QStringLiteral("name"), text("Red"));
+            else if (id == QStringLiteral("green")) channel.insert(QStringLiteral("name"), text("Green"));
+            else if (id == QStringLiteral("blue")) channel.insert(QStringLiteral("name"), text("Blue"));
+            item = channel;
+        }
+        map.insert(QStringLiteral("channels"), channels);
+        const QString kind = map.value(QStringLiteral("kind")).toString();
+        if (kind == QStringLiteral("display")) {
+            QString summary = QCoreApplication::translate("ImageProperties", "%1 × %2 analysis · %3 samples")
+                                  .arg(map.value(QStringLiteral("analysisWidth")).toInt())
+                                  .arg(map.value(QStringLiteral("analysisHeight")).toInt())
+                                  .arg(QLocale().toString(map.value(QStringLiteral("sampleCount")).toLongLong()));
+            if (map.value(QStringLiteral("usesDisplayProxy")).toBool()) {
+                summary += QCoreApplication::translate("ImageProperties", " · source %1 × %2")
+                               .arg(map.value(QStringLiteral("sourceWidth")).toInt())
+                               .arg(map.value(QStringLiteral("sourceHeight")).toInt());
+            }
+            map.insert(QStringLiteral("summary"), summary);
+        } else if (kind == QStringLiteral("raw")) {
+            const QString summary = QCoreApplication::translate("ImageProperties", "Source %1 · %2-bit · %3 × %4")
+                                        .arg(map.value(QStringLiteral("domain")).toString())
+                                        .arg(map.value(QStringLiteral("validBits")).toInt())
+                                        .arg(map.value(QStringLiteral("sourceWidth")).toInt())
+                                        .arg(map.value(QStringLiteral("sourceHeight")).toInt());
+            map.insert(QStringLiteral("summary"), summary);
+        }
+        updated = true;
+    }
+    return updated;
+}
+
 QVariantMap field(const QString& id, const char* label, const QString& value, bool mono = false) {
     return {{QStringLiteral("id"), id}, {QStringLiteral("label"), text(label)},
             {QStringLiteral("value"), value}, {QStringLiteral("mono"), mono}};
@@ -55,8 +181,11 @@ void appendNativeProperties(QVariantList& groups, const ImageMetadata& metadata)
             QVariantList fields;
             for (const auto& property : group.properties) {
                 const QString label = property.type.isEmpty() ? text(property.name.toUtf8().constData()) : property.name;
+                const QString value = property.type.isEmpty()
+                    ? translateNativePropertyValue(group.id, property.value)
+                    : property.value;
                 fields.append(QVariantMap{{QStringLiteral("id"), QString::number(fields.size())},
-                    {QStringLiteral("label"), label}, {QStringLiteral("value"), property.value},
+                    {QStringLiteral("label"), label}, {QStringLiteral("value"), value},
                     {QStringLiteral("type"), property.type}, {QStringLiteral("mono"), true}});
             }
             QString title = text(group.title.toUtf8().constData());
@@ -137,13 +266,13 @@ QVariantList rawFieldRows(const RawImageParameters& p) {
         add("chroma-stride", QT_TRANSLATE_NOOP("ImageProperties", "Chroma stride (bytes; 0 = auto)"), QString::number(p.chromaStride));
         add("yuv-matrix", QT_TRANSLATE_NOOP("ImageProperties", "YUV matrix"), yuvMatrixName(p.yuvMatrix), false);
         add("yuv-primaries", QT_TRANSLATE_NOOP("ImageProperties", "Color primaries"), yuvPrimariesName(p.yuvPrimaries), false);
-        add("yuv-transfer", QT_TRANSLATE_NOOP("ImageProperties", "Transfer function"), yuvTransferName(p.yuvTransfer), false);
-        add("yuv-chroma", QT_TRANSLATE_NOOP("ImageProperties", "Chroma location"), chromaLocationName(p.chromaLocation), false);
+        add("yuv-transfer", QT_TRANSLATE_NOOP("ImageProperties", "Transfer function"), translateColorValue(yuvTransferName(p.yuvTransfer)), false);
+        add("yuv-chroma", QT_TRANSLATE_NOOP("ImageProperties", "Chroma location"), translateColorValue(chromaLocationName(p.chromaLocation)), false);
         add("yuv-range", QT_TRANSLATE_NOOP("ImageProperties", "YUV range"), text(p.range == QuantizationRange::Full ? QT_TRANSLATE_NOOP("ImageProperties", "Full") : QT_TRANSLATE_NOOP("ImageProperties", "Limited")), false);
     } else {
         add("raw-bits", QT_TRANSLATE_NOOP("ImageProperties", "Valid bits"), QString::number(p.validBits()));
         add("bayer-pattern", QT_TRANSLATE_NOOP("ImageProperties", "Bayer pattern"), bayerPatternName(p.bayerPattern));
-        add("cfa-sampling", QT_TRANSLATE_NOOP("ImageProperties", "CFA sampling"), bayerSamplingName(p.bayerSampling));
+        add("cfa-sampling", QT_TRANSLATE_NOOP("ImageProperties", "CFA sampling"), translateKey(bayerSamplingName(p.bayerSampling)));
         add("demosaic", QT_TRANSLATE_NOOP("ImageProperties", "Demosaic"), text(p.demosaic ? QT_TRANSLATE_NOOP("ImageProperties", "Yes") : QT_TRANSLATE_NOOP("ImageProperties", "No")), false);
         add("black-level", QT_TRANSLATE_NOOP("ImageProperties", "Black level"), QString::number(p.blackLevel));
         add("white-level", QT_TRANSLATE_NOOP("ImageProperties", "White level (0 = maximum)"), QString::number(p.whiteLevel));
@@ -205,6 +334,7 @@ QVariantMap channelMap(const QString& id, const QString& name, const QString& co
 QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
     if (!histogram.isValid())
         return {{QStringLiteral("valid"), false},
+                {QStringLiteral("messageKey"), QStringLiteral("display_unavailable")},
                 {QStringLiteral("message"), QCoreApplication::translate("ImageProperties", "Display histogram unavailable")}};
     const quint64 samples = static_cast<quint64>(std::max<qint64>(0, histogram.sampledPixelCount));
     QVariantList channels;
@@ -231,6 +361,8 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
         summary += QCoreApplication::translate("ImageProperties", " · source %1 × %2")
                        .arg(histogram.logicalSize.width()).arg(histogram.logicalSize.height());
     return {{QStringLiteral("valid"), true}, {QStringLiteral("loading"), false},
+            {QStringLiteral("kind"), QStringLiteral("display")},
+            {QStringLiteral("usesDisplayProxy"), histogram.usesDisplayProxy()},
             {QStringLiteral("maximumValue"), histogram.maximumValue},
             {QStringLiteral("channels"), channels},
             {QStringLiteral("summary"), summary},
@@ -268,6 +400,7 @@ QVariantMap nativeFileHistogramMap(const ImageFrame& frame, const std::function<
                 {QStringLiteral("median"), channel.median}, {QStringLiteral("sampleCount"), channel.sampleCount}});
         }
         return {{QStringLiteral("valid"), !channels.isEmpty()}, {QStringLiteral("loading"), false},
+                {QStringLiteral("kind"), QStringLiteral("exr")},
                 {QStringLiteral("floatingPoint"), true}, {QStringLiteral("channels"), channels}};
     }
     QImage image;
@@ -358,6 +491,7 @@ QString rawChannelColor(RawHistogramChannelId id) {
 QVariantMap rawHistogramMap(const RawPlaneHistogram& histogram) {
     if (!histogram.isValid())
         return {{QStringLiteral("valid"), false},
+                {QStringLiteral("messageKey"), QStringLiteral("source_unavailable")},
                 {QStringLiteral("message"), QCoreApplication::translate("ImageProperties", "Source-plane histogram unavailable")}};
     QVariantList channels;
     for (const RawHistogramChannel& channel : histogram.channels) {
@@ -375,6 +509,7 @@ QVariantMap rawHistogramMap(const RawPlaneHistogram& histogram) {
                                 .arg(histogram.validBits).arg(histogram.logicalSize.width())
                                 .arg(histogram.logicalSize.height());
     return {{QStringLiteral("valid"), true}, {QStringLiteral("loading"), false},
+            {QStringLiteral("kind"), QStringLiteral("raw")},
             {QStringLiteral("maximumValue"), histogram.maximumValue},
             {QStringLiteral("channels"), channels}, {QStringLiteral("summary"), summary},
             {QStringLiteral("domain"), histogram.domain == RawHistogramDomain::Yuv ? QStringLiteral("YUV") : QStringLiteral("Bayer")},
@@ -449,6 +584,14 @@ void ImagePropertiesController::reload() {
 void ImagePropertiesController::retranslate() {
     rebuildFields();
     emit stateChanged();
+    const bool displayUpdated = retranslateHistogramMap(displayHistogram_);
+    const bool sourceUpdated = retranslateHistogramMap(sourceHistogram_);
+    if (displayUpdated || sourceUpdated) {
+        ++histogramRevision_;
+        if (displayUpdated) emit histogramChanged(0);
+        if (sourceUpdated) emit histogramChanged(1);
+        emit histogramRevisionChanged();
+    }
 }
 
 ImageFramePtr mergeEnrichedMetadata(ImageFramePtr base, const ImageFramePtr& enriched) {
@@ -565,9 +708,9 @@ void ImagePropertiesController::rebuildFields() {
             appendGroup(advancedGroups_, QStringLiteral("raw"), QT_TRANSLATE_NOOP("ImageProperties", "RAW / YUV parameters"), rawFieldRows(*parameters));
         if (metadataOnly_) {
             appendNativeProperties(advancedGroups_, metadataOnly_->metadata);
-            if (!metadataOnly_->metadata.metadataWarning.isEmpty()) warnings_.append(metadataOnly_->metadata.metadataWarning);
+            if (!metadataOnly_->metadata.metadataWarning.isEmpty()) warnings_.append(translateWarning(metadataOnly_->metadata.metadataWarning));
         }
-        if (!metadataError_.isEmpty()) warnings_.append(metadataError_);
+        if (!metadataError_.isEmpty()) warnings_.append(translateWarning(metadataError_));
         return;
     }
     const auto& m = frame_->metadata;
@@ -579,29 +722,29 @@ void ImagePropertiesController::rebuildFields() {
     appendField(image, QStringLiteral("bit-depth"), QT_TRANSLATE_NOOP("ImageProperties", "Bit depth"), text(QT_TRANSLATE_NOOP("ImageProperties", "%1-bit valid / %2-bit storage")).arg(d.validBits).arg(d.storageBits), true);
     appendField(image, QStringLiteral("source-color-space"), m.format == QStringLiteral("EXR")
         ? QT_TRANSLATE_NOOP("ImageProperties", "Viewer color interpretation")
-        : QT_TRANSLATE_NOOP("ImageProperties", "Source color space"), d.sourceColor.colorSpace);
-    appendField(image, QStringLiteral("display-color-space"), QT_TRANSLATE_NOOP("ImageProperties", "Display color space"), d.displayColor.colorSpace);
+        : QT_TRANSLATE_NOOP("ImageProperties", "Source color space"), translateColorValue(d.sourceColor.colorSpace));
+    appendField(image, QStringLiteral("display-color-space"), QT_TRANSLATE_NOOP("ImageProperties", "Display color space"), translateColorValue(d.displayColor.colorSpace));
     overviewGroups_.prepend(QVariantMap{{QStringLiteral("id"), QStringLiteral("image")},
         {QStringLiteral("title"), text(QT_TRANSLATE_NOOP("ImageProperties", "Image"))}, {QStringLiteral("fields"), image}});
 
     appendNativeProperties(advancedGroups_, m);
     QVariantList color;
-    appendField(color, QStringLiteral("source-primaries"), QT_TRANSLATE_NOOP("ImageProperties", "Source primaries"), d.sourceColor.primaries);
-    appendField(color, QStringLiteral("source-transfer"), QT_TRANSLATE_NOOP("ImageProperties", "Source transfer"), d.sourceColor.transferFunction);
-    appendField(color, QStringLiteral("source-matrix"), QT_TRANSLATE_NOOP("ImageProperties", "Source matrix"), d.sourceColor.matrixCoefficients);
+    appendField(color, QStringLiteral("source-primaries"), QT_TRANSLATE_NOOP("ImageProperties", "Source primaries"), translateColorValue(d.sourceColor.primaries));
+    appendField(color, QStringLiteral("source-transfer"), QT_TRANSLATE_NOOP("ImageProperties", "Source transfer"), translateColorValue(d.sourceColor.transferFunction));
+    appendField(color, QStringLiteral("source-matrix"), QT_TRANSLATE_NOOP("ImageProperties", "Source matrix"), translateColorValue(d.sourceColor.matrixCoefficients));
     appendField(color, QStringLiteral("source-range"), QT_TRANSLATE_NOOP("ImageProperties", "Source range"), text(d.sourceColor.fullRange ? QT_TRANSLATE_NOOP("ImageProperties", "Full") : QT_TRANSLATE_NOOP("ImageProperties", "Limited")));
-    appendField(color, QStringLiteral("chroma-location"), QT_TRANSLATE_NOOP("ImageProperties", "Chroma location"), d.sourceColor.chromaLocation);
-    appendField(color, QStringLiteral("display-primaries"), QT_TRANSLATE_NOOP("ImageProperties", "Display primaries"), d.displayColor.primaries);
-    appendField(color, QStringLiteral("display-transfer"), QT_TRANSLATE_NOOP("ImageProperties", "Display transfer"), d.displayColor.transferFunction);
+    appendField(color, QStringLiteral("chroma-location"), QT_TRANSLATE_NOOP("ImageProperties", "Chroma location"), translateColorValue(d.sourceColor.chromaLocation));
+    appendField(color, QStringLiteral("display-primaries"), QT_TRANSLATE_NOOP("ImageProperties", "Display primaries"), translateColorValue(d.displayColor.primaries));
+    appendField(color, QStringLiteral("display-transfer"), QT_TRANSLATE_NOOP("ImageProperties", "Display transfer"), translateColorValue(d.displayColor.transferFunction));
     appendGroup(advancedGroups_, QStringLiteral("color"), QT_TRANSLATE_NOOP("ImageProperties", "Color"), color);
     if (m.colorProfile) {
         const auto& p = *m.colorProfile;
         QVariantList icc;
-        appendField(icc, QStringLiteral("icc-description"), QT_TRANSLATE_NOOP("ImageProperties", "Source profile"), p.sourceDescription);
+        appendField(icc, QStringLiteral("icc-description"), QT_TRANSLATE_NOOP("ImageProperties", "Source profile"), translateKey(p.sourceDescription));
         appendField(icc, QStringLiteral("icc-fingerprint"), QT_TRANSLATE_NOOP("ImageProperties", "Profile fingerprint"), p.sourceFingerprint, true);
-        appendField(icc, QStringLiteral("icc-destination"), QT_TRANSLATE_NOOP("ImageProperties", "Profile destination"), p.destinationColorSpace);
-        appendField(icc, QStringLiteral("icc-engine"), QT_TRANSLATE_NOOP("ImageProperties", "Transform engine"), p.transformEngine);
-        appendField(icc, QStringLiteral("icc-intent"), QT_TRANSLATE_NOOP("ImageProperties", "Rendering intent"), p.renderingIntent);
+        appendField(icc, QStringLiteral("icc-destination"), QT_TRANSLATE_NOOP("ImageProperties", "Profile destination"), translateKey(p.destinationColorSpace));
+        appendField(icc, QStringLiteral("icc-engine"), QT_TRANSLATE_NOOP("ImageProperties", "Transform engine"), translateKey(p.transformEngine));
+        appendField(icc, QStringLiteral("icc-intent"), QT_TRANSLATE_NOOP("ImageProperties", "Rendering intent"), translateKey(p.renderingIntent));
         appendField(icc, QStringLiteral("icc-status"), QT_TRANSLATE_NOOP("ImageProperties", "Conversion status"), text(p.converted ? QT_TRANSLATE_NOOP("ImageProperties", "Converted") : QT_TRANSLATE_NOOP("ImageProperties", "Not converted")));
         appendGroup(advancedGroups_, QStringLiteral("icc"), QT_TRANSLATE_NOOP("ImageProperties", "ICC profile"), icc);
     }
@@ -618,11 +761,11 @@ void ImagePropertiesController::rebuildFields() {
         appendField(metadata, QStringLiteral("make"), QT_TRANSLATE_NOOP("ImageProperties", "Make"), c.make);
         appendField(metadata, QStringLiteral("model"), QT_TRANSLATE_NOOP("ImageProperties", "Model"), c.model);
         appendField(metadata, QStringLiteral("software"), QT_TRANSLATE_NOOP("ImageProperties", "Software"), c.software);
-        appendField(metadata, QStringLiteral("exposure-program"), QT_TRANSLATE_NOOP("ImageProperties", "Exposure program"), c.exposureProgram);
-        appendField(metadata, QStringLiteral("metering"), QT_TRANSLATE_NOOP("ImageProperties", "Metering mode"), c.meteringMode);
+        appendField(metadata, QStringLiteral("exposure-program"), QT_TRANSLATE_NOOP("ImageProperties", "Exposure program"), translateKey(c.exposureProgram));
+        appendField(metadata, QStringLiteral("metering"), QT_TRANSLATE_NOOP("ImageProperties", "Metering mode"), translateKey(c.meteringMode));
         appendField(metadata, QStringLiteral("exposure-compensation"), QT_TRANSLATE_NOOP("ImageProperties", "Exposure compensation"), c.exposureCompensation);
-        appendField(metadata, QStringLiteral("flash"), QT_TRANSLATE_NOOP("ImageProperties", "Flash"), c.flash);
-        appendField(metadata, QStringLiteral("gps"), QT_TRANSLATE_NOOP("ImageProperties", "GPS"), c.gps);
+        appendField(metadata, QStringLiteral("flash"), QT_TRANSLATE_NOOP("ImageProperties", "Flash"), translateFlashText(c.flash));
+        appendField(metadata, QStringLiteral("gps"), QT_TRANSLATE_NOOP("ImageProperties", "GPS"), translateGpsText(c.gps));
         if (c.sensorSize.isValid()) appendField(metadata, QStringLiteral("sensor-size"), QT_TRANSLATE_NOOP("ImageProperties", "Raw sensor dimensions (px)"), QStringLiteral("%1 × %2").arg(c.sensorSize.width()).arg(c.sensorSize.height()), true);
     }
     appendGroup(overviewGroups_, QStringLiteral("capture"), QT_TRANSLATE_NOOP("ImageProperties", "Capture"), capture);
@@ -638,9 +781,9 @@ void ImagePropertiesController::rebuildFields() {
     appendGroup(advancedGroups_, QStringLiteral("metadata"), QT_TRANSLATE_NOOP("ImageProperties", "Metadata"), metadata);
     if (frame_->rawParameters) appendGroup(advancedGroups_, QStringLiteral("raw"), QT_TRANSLATE_NOOP("ImageProperties", "RAW / YUV parameters"), rawFieldRows(*frame_->rawParameters));
     else if (auto parameters = loader_->rawParameters(path_)) appendGroup(advancedGroups_, QStringLiteral("raw"), QT_TRANSLATE_NOOP("ImageProperties", "RAW / YUV parameters"), rawFieldRows(*parameters));
-    if (!m.colorWarning.isEmpty()) warnings_.append(m.colorWarning);
-    if (!m.metadataWarning.isEmpty()) warnings_.append(m.metadataWarning);
-    if (!metadataError_.isEmpty()) warnings_.append(metadataError_);
+    if (!m.colorWarning.isEmpty()) warnings_.append(translateWarning(m.colorWarning));
+    if (!m.metadataWarning.isEmpty()) warnings_.append(translateWarning(m.metadataWarning));
+    if (!metadataError_.isEmpty()) warnings_.append(translateWarning(metadataError_));
 }
 
 bool ImagePropertiesController::hasHistogramSource() const {
@@ -656,6 +799,7 @@ void ImagePropertiesController::requestHistogram(int source) {
     }
     if (source == 1 && !hasHistogramSource()) {
         sourceHistogram_ = {{QStringLiteral("valid"), false}, {QStringLiteral("loading"), false},
+                            {QStringLiteral("messageKey"), QStringLiteral("source_planes_unavailable")},
                             {QStringLiteral("message"),
                              QCoreApplication::translate("ImageProperties", "Source planes are unavailable for this image")}};
         ++histogramRevision_;
@@ -671,6 +815,7 @@ void ImagePropertiesController::requestHistogram(int source) {
     const quint64 requestedGeneration = generation;
     QVariantMap& destination = source == 0 ? displayHistogram_ : sourceHistogram_;
     destination = {{QStringLiteral("valid"), false}, {QStringLiteral("loading"), true},
+                   {QStringLiteral("messageKey"), QStringLiteral("analyzing")},
                    {QStringLiteral("message"), QCoreApplication::translate("ImageProperties", "Analyzing histogram…")}};
     ++histogramRevision_;
     emit histogramChanged(source);

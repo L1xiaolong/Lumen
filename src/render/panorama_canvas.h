@@ -58,6 +58,7 @@ public:
     Q_INVOKABLE void lookAtSource(double u, double v);
     Q_INVOKABLE void inspectPixel(const QPointF& position);
     Q_INVOKABLE void clearPixelInspection();
+    void retranslate();
 
 signals:
     void lensChanged();
@@ -96,9 +97,14 @@ private:
     void accountPixels();
     QElapsedTimer firstFrameTimer_;
     QElapsedTimer cameraInput_;
+    enum class ErrorKind { None, MultipleScans, LoadFailed, GraphicsFailed };
+    enum class DetailKind { None, Preparing, PreviewOnly };
+
     QImage preview_;
     QString errorText_;
     QString detailMessage_;
+    ErrorKind errorKind_ = ErrorKind::None;
+    DetailKind detailKind_ = DetailKind::None;
     QColor backgroundColor_{QStringLiteral("#17191d")};
     quint64 generation_ = 0;
     double yaw_ = 0;
@@ -119,6 +125,7 @@ private:
     [[nodiscard]] QPointF lensTangents() const;
     [[nodiscard]] QQuaternion cameraRotation() const;
     void viewChanged();
+    void updateLocalizedMessages();
     void refreshPixelInspection();
     void setPixelReadout(const QString& text);
     void changeDirection(double yaw, double pitch);

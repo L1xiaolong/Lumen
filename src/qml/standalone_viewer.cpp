@@ -166,6 +166,8 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
     FileOperationsService::instance().addHistoryObserver(this, [this] { emit undoStateChanged(); });
     connect(&settings, &AppSettings::languageChanged,
             &properties_, &ImagePropertiesController::retranslate);
+    connect(&settings, &AppSettings::languageChanged,
+            &controller_, &FullScreenController::retranslate);
     connect(&settings, &AppSettings::colorDisplayChanged, &controller_, &FullScreenController::reload);
     auto& bus = FileCatalogBus::instance();
     connect(&bus, &FileCatalogBus::fileMoved, this, &StandaloneViewer::applyFileMove);

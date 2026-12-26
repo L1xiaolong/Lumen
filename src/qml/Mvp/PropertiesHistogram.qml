@@ -121,7 +121,7 @@ Item {
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 model: root.channels.map(function(channel) { return root.channelName(channel) })
-                currentIndex: root.channels.length > 0 ? root.selectedChannel : -1
+                selectedIndex: root.channels.length > 0 ? root.selectedChannel : -1
                 enabled: root.histogramData.valid === true && root.channels.length > 0
                 Accessible.name: channelLabel.text
                 onActivated: function(index) { root.selectedChannel = index }

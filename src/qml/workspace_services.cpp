@@ -31,6 +31,8 @@ QObject* WorkspaceServices::compareController() {
         if (settings_) {
             connect(settings_, &AppSettings::colorDisplayChanged,
                     compareController_, &CompareController::reload);
+            connect(settings_, &AppSettings::languageChanged,
+                    compareController_, &CompareController::retranslate);
         }
     }
     return compareController_;
@@ -60,6 +62,8 @@ QObject* WorkspaceServices::fullScreenController() {
         if (settings_) {
             connect(settings_, &AppSettings::colorDisplayChanged,
                     fullScreenController_, &FullScreenController::reload);
+            connect(settings_, &AppSettings::languageChanged,
+                    fullScreenController_, &FullScreenController::retranslate);
         }
         if (browseController_) {
             connect(fullScreenController_, &FullScreenController::filesystemChanged,

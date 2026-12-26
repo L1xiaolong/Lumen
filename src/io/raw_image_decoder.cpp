@@ -3,9 +3,10 @@
 #include "core/color_conversion.h"
 #include "core/raw_plane_access.h"
 
+#include <QColorSpace>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
-#include <QColorSpace>
 #include <QSaveFile>
 #include <QStringList>
 #include <QtEndian>
@@ -46,7 +47,7 @@ bool readRockchipFrame(QFile& file, const DecodeRequest& request, RockchipFrame&
     constexpr int infoLength = 83;
     std::array<RockchipBlock, 4> rawBlocks{};
     QByteArray info;
-    error = QStringLiteral("Invalid or incomplete RKRAW container");
+    error = QCoreApplication::translate("ImageDecoder", "Invalid or incomplete RKRAW container");
     const auto start = file.read(2);
     if (start.size() != 2 || qFromLittleEndian<quint16>(start.constData()) != startTag)
         return false;
@@ -93,7 +94,7 @@ bool readRockchipFrame(QFile& file, const DecodeRequest& request, RockchipFrame&
     const auto byteOrder = uchar(data[82]);
     constexpr std::array patterns{BayerPattern::BGGR, BayerPattern::GBRG,
                                   BayerPattern::GRBG, BayerPattern::RGGB};
-    error = QStringLiteral("Unsupported RKRAW version or pixel layout");
+    error = QCoreApplication::translate("ImageDecoder", "Unsupported RKRAW version or pixel layout");
     if ((version != 0x0100 && version != 0x0200) || width == 0 || height == 0 ||
         bits < 8 || bits > 16 || pattern >= patterns.size() || storage > 1 ||
         byteOrder > 1 || count < 1 || count > 3)
@@ -110,7 +111,7 @@ bool readRockchipFrame(QFile& file, const DecodeRequest& request, RockchipFrame&
 
     const int index = request.frameIndex.value_or(0);
     if (index < 0 || index >= count) {
-        error = QStringLiteral("RKRAW frame index is out of range");
+        error = QCoreApplication::translate("ImageDecoder", "RKRAW frame index is out of range");
         return false;
     }
     const int firstBlock = count == 1 ? 0 : 1;
@@ -118,7 +119,7 @@ bool readRockchipFrame(QFile& file, const DecodeRequest& request, RockchipFrame&
         const auto& block = rawBlocks[static_cast<std::size_t>(firstBlock + i)];
         if (block.length != qint64(stride) * height ||
             block.offset > std::numeric_limits<qsizetype>::max()) {
-            error = QStringLiteral("RKRAW pixel block does not match the declared row stride and height");
+            error = QCoreApplication::translate("ImageDecoder", "RKRAW pixel block does not match the declared row stride and height");
             return false;
         }
         frame.exposures[static_cast<std::size_t>(i)] = block;
@@ -252,7 +253,7 @@ class YuvSampleSource final {
                                                  : minimumChromaRowStride(parameters_);
                 row.bytes.resize(count);
                 if (!file_->seek(frameOffset_ + planeOffset + y * stride)) {
-                    error_ = QStringLiteral("Could not seek to a YUV source row");
+                    error_ = QCoreApplication::translate("ImageDecoder", "Could not seek to a YUV source row");
                 } else {
                     qsizetype read = 0;
                     while (read < count) {
@@ -260,7 +261,7 @@ class YuvSampleSource final {
                         if (received <= 0) break;
                         read += received;
                     }
-                    if (read != count) error_ = QStringLiteral("Could not read a complete YUV source row");
+                    if (read != count) error_ = QCoreApplication::translate("ImageDecoder", "Could not read a complete YUV source row");
                     else { row.index = y; data = row.bytes.constData(); }
                 }
             }
@@ -471,7 +472,7 @@ QString RawImageDecoder::rewriteRockchipRaw(const QString& path, std::optional<Q
 
     const QSize size = resize.value_or(frame.parameters.size.transposed());
     if (frame.parameters.size.width() < 2 || frame.parameters.size.height() < 2)
-        return QStringLiteral("RKRAW editing requires a complete Bayer tile");
+        return QCoreApplication::translate("ImageDecoder", "RKRAW editing requires a complete Bayer tile");
     RawImageParameters target = frame.parameters;
     target.size = size;
     target.rowStride = qsizetype(size.width()) * 2;
@@ -480,12 +481,12 @@ QString RawImageDecoder::rewriteRockchipRaw(const QString& path, std::optional<Q
     const auto bytes = frameByteSize(target);
     if (size.width() < 2 || size.height() < 2 || target.rowStride > 0xffff ||
         size.height() > 0xffff || bytes <= 0 || bytes > std::numeric_limits<quint32>::max())
-        return QStringLiteral("RKRAW output dimensions exceed the supported Bayer layout");
+        return QCoreApplication::translate("ImageDecoder", "RKRAW output dimensions exceed the supported Bayer layout");
 
     // Stage the complete container so a failed edit leaves every exposure intact.
     QSaveFile output(path);
     if (!output.open(QIODevice::WriteOnly)) return output.errorString();
-    const QString writeError = QStringLiteral("Could not write the edited RKRAW container");
+    const QString writeError = QCoreApplication::translate("ImageDecoder", "Could not write the edited RKRAW container");
     // Exposures can appear in any order. Copy the blocks in their original file order.
     const auto exposureEnd = frame.exposures.begin() + frame.count;
     std::sort(frame.exposures.begin(), exposureEnd, [](const auto& left, const auto& right) {
@@ -504,11 +505,11 @@ QString RawImageDecoder::rewriteRockchipRaw(const QString& path, std::optional<Q
         if (frame.packedStride > 0) {
             pixels.resize(frameByteSize(frame.parameters));
             if (!readCompactRockchipPixels(source, frame, pixels, {}))
-                return QStringLiteral("Could not read a complete RKRAW frame");
+                return QCoreApplication::translate("ImageDecoder", "Could not read a complete RKRAW frame");
         } else {
             pixels = source.read(exposure.length);
             if (pixels.size() != exposure.length)
-                return QStringLiteral("Could not read a complete RKRAW frame");
+                return QCoreApplication::translate("ImageDecoder", "Could not read a complete RKRAW frame");
         }
         const auto edited = transform(pixels, frame.parameters, target);
         if (edited.size() != bytes || output.write(edited) != bytes) return writeError;
@@ -547,25 +548,25 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
         parameters = *request.rawParameters;
         if (request.frameIndex) parameters.frameIndex = *request.frameIndex;
     } else {
-        return {{}, QStringLiteral("RAW/YUV parameters are required")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "RAW/YUV parameters are required")};
     }
     if (!parameters.hasValidBitLayout()) {
         return {{},
-                QStringLiteral("Valid-bit override is supported only for RAW16 and must be "
+                QCoreApplication::translate("ImageDecoder", "Valid-bit override is supported only for RAW16 and must be "
                                "between 1 and 16 (or 0 for the format default)")};
     }
     const int formatMaximum = parameters.maximumSampleValue();
     if (parameters.blackLevel < 0 || parameters.blackLevel >= formatMaximum ||
         (parameters.whiteLevel > 0 && (parameters.whiteLevel <= parameters.blackLevel ||
                                        parameters.whiteLevel > formatMaximum))) {
-        return {{}, QStringLiteral("Black/white levels must fit the effective sample bit depth")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Black/white levels must fit the effective sample bit depth")};
     }
     if (!parameters.hasValidDisplayTransform() || !parameters.hasValidBayerSampling() ||
         !parameters.hasValidYuvColorDescription()) {
-        return {{}, QStringLiteral("White balance, CCM, or display gamma is invalid")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "White balance, CCM, or display gamma is invalid")};
     }
     if (!parameters.hasValidOrientation()) {
-        return {{}, QStringLiteral("RAW/YUV orientation is invalid")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "RAW/YUV orientation is invalid")};
     }
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     const qsizetype frameSize = frameByteSize(parameters);
@@ -573,7 +574,7 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     qsizetype offset = parameters.headerOffset;
     if (frameSize <= 0 ||
         (!rockchip && !checkedFrameOffset(parameters, frameSize, sourceInfo.size(), offset))) {
-        return {{}, QStringLiteral("RAW/YUV parameters exceed the file bounds")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "RAW/YUV parameters exceed the file bounds")};
     }
     // Source identity describes storage, not the display transform. Colour, white
     // balance and orientation edits reuse bytes; another frame/layout is independent.
@@ -608,19 +609,19 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
         qsizetype currentOffset = 0;
         if ((!rockchip && (!checkedFrameOffset(parameters, frameSize, file.size(), currentOffset) ||
                            currentOffset != offset)) || !file.seek(offset))
-            return {{}, QStringLiteral("RAW/YUV parameters exceed the file bounds")};
+            return {{}, QCoreApplication::translate("ImageDecoder", "RAW/YUV parameters exceed the file bounds")};
         if (!streamYuv) {
             bytes.resize(frameSize);
             if (rockchipFrame.packedStride > 0) {
                 if (!readCompactRockchipPixels(file, rockchipFrame, bytes, request))
                     return {{}, request.isCancelled() ? QStringLiteral("Cancelled")
-                                 : QStringLiteral("Could not read a complete RKRAW frame")};
+                                 : QCoreApplication::translate("ImageDecoder", "Could not read a complete RKRAW frame")};
             } else {
                 for (qsizetype read = 0; read < frameSize;) {
                     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
                     const qint64 count = file.read(bytes.data() + read,
                         std::min<qsizetype>(1024 * 1024, frameSize - read));
-                    if (count <= 0) return {{}, QStringLiteral("Could not read a complete RAW/YUV frame")};
+                    if (count <= 0) return {{}, QCoreApplication::translate("ImageDecoder", "Could not read a complete RAW/YUV frame")};
                     read += count;
                 }
             }
@@ -631,7 +632,7 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
         }
     }
     if (!streamYuv && bytes.size() != frameSize) {
-        return {{}, QStringLiteral("Could not read a complete RAW/YUV frame")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Could not read a complete RAW/YUV frame")};
     }
 
     const QSize logicalDisplaySize = orientedImageSize(parameters.size, parameters.orientation);
@@ -651,7 +652,7 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
     display = orientedImage(std::move(display), parameters.orientation);
     if (display.isNull()) {
         return {{}, request.isCancelled() ? QStringLiteral("Cancelled") :
-            !yuvSource.error().isEmpty() ? yuvSource.error() : QStringLiteral("RAW/YUV conversion failed")};
+            !yuvSource.error().isEmpty() ? yuvSource.error() : QCoreApplication::translate("ImageDecoder", "RAW/YUV conversion failed")};
     }
     const QFileInfo info(request.path);
     auto frame = std::make_shared<ImageFrame>();
@@ -677,26 +678,26 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
         applyDisplayColor(frame->descriptor.displayColor);
         frame->descriptor.displayColor.matrixCoefficients = QStringLiteral("RGB");
     } else if (parameters.demosaic) {
-        frame->descriptor.sourceColor.colorSpace = QStringLiteral("CFA sensor samples");
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Sensor CFA");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
-        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("None");
+        frame->descriptor.sourceColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA sensor samples"));
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Sensor CFA"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sensor values"));
+        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "None"));
         // The developed mosaic is a user-defined transform (CCM contract plus the user's display
         // gamma), so it deliberately does not claim to be the application display space.
-        frame->descriptor.displayColor.colorSpace = QStringLiteral("User-defined RGB");
-        frame->descriptor.displayColor.primaries = QStringLiteral("sRGB / BT.709 (CCM contract)");
+        frame->descriptor.displayColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "User-defined RGB"));
+        frame->descriptor.displayColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "sRGB / BT.709 (CCM contract)"));
         frame->descriptor.displayColor.transferFunction =
             QStringLiteral("Power %1").arg(parameters.displayGamma, 0, 'g', 6);
         frame->descriptor.displayColor.matrixCoefficients = QStringLiteral("RGB");
     } else {
-        frame->descriptor.sourceColor.colorSpace = QStringLiteral("CFA sensor samples");
-        frame->descriptor.sourceColor.primaries = QStringLiteral("Sensor CFA");
-        frame->descriptor.sourceColor.transferFunction = QStringLiteral("Linear sensor values");
-        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral("None");
+        frame->descriptor.sourceColor.colorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA sensor samples"));
+        frame->descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Sensor CFA"));
+        frame->descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sensor values"));
+        frame->descriptor.sourceColor.matrixCoefficients = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "None"));
         applyDisplayColor(frame->descriptor.displayColor, true);
         frame->descriptor.displayColor.matrixCoefficients = parameters.colorRendering
-            ? QStringLiteral("CFA false-colour channel mapping")
-            : QStringLiteral("CFA grayscale mapping");
+            ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA false-color channel mapping"))
+            : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "CFA grayscale mapping"));
     }
     frame->metadata.path = info.absoluteFilePath();
     frame->metadata.fileName = info.fileName();
@@ -740,7 +741,7 @@ DecodeResult RawImageDecoder::decode(const DecodeRequest& request) const try {
 } catch (const std::bad_alloc&) {
     // QByteArray and source-cache allocations may throw rather than return null.
     // Let the loader deliver a failed image instead of terminating its worker.
-    return {{}, QStringLiteral("Not enough memory to decode RAW/YUV frame")};
+    return {{}, QCoreApplication::translate("ImageDecoder", "Not enough memory to decode RAW/YUV frame")};
 }
 
 std::optional<quint16> RawImageDecoder::bayerValueAt(const ImageFrame& frame, int x, int y) {

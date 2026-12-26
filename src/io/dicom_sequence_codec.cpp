@@ -182,7 +182,7 @@ bool isDicomFrameFormat(const QString& format) {
 }
 
 SequenceImage readDicomFrame(const DecodeRequest& request, const QString& format) {
-    const SequenceImage invalid{{}, 1, format, QStringLiteral("Could not decode the requested DICOM frame")};
+    const SequenceImage invalid{{}, 1, format, QCoreApplication::translate("ImageDecoder", "Could not decode the requested DICOM frame")};
     DcmFileFormat file;
     if (!readDicom(file, request.path)) return invalid;
     auto& dataset = *file.getDataset();
@@ -212,7 +212,7 @@ SequenceImage readDicomFrame(const DecodeRequest& request, const QString& format
 }
 
 QString copyDicomFrame(QIODevice& output, const QString& source, int index) {
-    const auto error = QStringLiteral("Could not extract the original DICOM frame");
+    const auto error = QCoreApplication::translate("ImageDecoder", "Could not extract the original DICOM frame");
     DcmFileFormat file;
     if (!readDicom(file, source)) return error;
     auto& dataset = *file.getDataset();

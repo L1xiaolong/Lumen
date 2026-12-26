@@ -263,18 +263,18 @@ struct Service::Impl {
         if (storageInitialized) return;
         const bool needSession = forceSession || enabled.load() || options.crashEnabled;
         if (!needSession) return;
-        if (!QDir().mkpath(dir)) fail(QStringLiteral("Cannot create diagnostics directory"));
+        if (!QDir().mkpath(dir)) fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot create diagnostics directory")));
         QFile::setPermissions(options.root, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         sessionLock = std::make_unique<QLockFile>(dir + QStringLiteral("/active.lock"));
         sessionLock->setStaleLockTime(0);
-        if (!sessionLock->tryLock()) fail(QStringLiteral("Cannot lock diagnostics session"));
+        if (!sessionLock->tryLock()) fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot lock diagnostics session")));
         const QString sessionPath = dir + QStringLiteral("/session.json");
         if (!save(sessionPath, json({{"session", id}, {"started", now()},
                   {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID},
                   {"os", QSysInfo::prettyProductName()}, {"architecture", QSysInfo::currentCpuArchitecture()},
                   {"qt", QT_VERSION_STR}}))) {
-            fail(QStringLiteral("Cannot save diagnostic session"));
+            fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot save diagnostic session")));
         }
         QFile::setPermissions(sessionPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         if (options.crashEnabled && !mapped) {
@@ -293,14 +293,14 @@ struct Service::Impl {
                     memoryCrumbs.squeeze();
                 }
             }
-            if (!mapped) fail(QStringLiteral("Cannot initialize crash breadcrumbs"));
+            if (!mapped) fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot initialize crash breadcrumbs")));
         }
         storageInitialized = true;
     }
     bool openLog() {
         ensureStorageInitialized(true);
         log.setFileName(dir + QStringLiteral("/log-%1.jsonl").arg(part++, 4, 10, QLatin1Char('0')));
-        if (!log.open(QIODevice::WriteOnly | QIODevice::Append)) { fail(QStringLiteral("Cannot write diagnostic log")); return false; }
+        if (!log.open(QIODevice::WriteOnly | QIODevice::Append)) { fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot write diagnostic log"))); return false; }
         QFile::setPermissions(log.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner);
         return true;
     }
@@ -318,7 +318,7 @@ struct Service::Impl {
                 if (QFile::remove(p.absoluteFilePath())) total -= p.size();
             }
         }
-        if (log.write(bytes) != bytes.size()) fail(QStringLiteral("Diagnostic log write failed (disk full or unavailable)"));
+        if (log.write(bytes) != bytes.size()) fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Diagnostic log write failed (disk full or unavailable)")));
     }
     void run() {
         bool firstWait = true;
@@ -341,7 +341,7 @@ struct Service::Impl {
                 for (const auto& entry : batch) write(entry.bytes);
                 if (lost) write(json({{"timestamp", now()}, {"level", "Warning"}, {"category", "isp.startup"},
                                      {"session", id}, {"event", "log.dropped"}, {"count", static_cast<double>(lost)}}));
-                if (log.isOpen() && !log.flush()) fail(QStringLiteral("Diagnostic log flush failed"));
+                if (log.isOpen() && !log.flush()) fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Diagnostic log flush failed")));
             }
             { std::lock_guard lock(queueMutex); completed = watermark; }
             drained.notify_all();
@@ -446,7 +446,7 @@ void Service::markCleanExit() {
     flush();
     std::lock_guard lock(impl_->ioMutex);
     if (impl_->sessionLock && !save(impl_->dir + QStringLiteral("/closed.json"), json({{"ended", now()}})))
-        impl_->fail(QStringLiteral("Cannot save clean shutdown marker"));
+        impl_->fail(QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot save clean shutdown marker")));
 }
 void Service::startCrashCapture(const QString& executableDirectory) {
     auto& d = *impl_;
@@ -483,7 +483,7 @@ QString Service::crashStatus() const {
     // A helper that exited after startup must not keep reporting an active crash capture.
     if (d.crashStatus == QStringLiteral("active") && !d.crash.alive()) {
         d.crashStatus = QStringLiteral("unavailable");
-        d.error = QStringLiteral("Crash helper stopped; restart the application");
+        d.error = QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Crash helper stopped; restart the application"));
     }
     return d.crashStatus;
 }
@@ -513,7 +513,7 @@ QString Service::maintain(bool clearHistory) {
     auto& d = *impl_;
     if (!QDir(root()).exists()) return {};
     QLockFile rootLock(root() + QStringLiteral("/maintenance.lock")); rootLock.setStaleLockTime(0);
-    if (!rootLock.tryLock()) return clearHistory ? QStringLiteral("Diagnostic files are in use; try again") : QString{};
+    if (!rootLock.tryLock()) return clearHistory ? QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Diagnostic files are in use; try again")) : QString{};
     auto sessions = QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name | QDir::Reversed);
     qint64 normalBytes = sizeOf(d.dir), crashBytes = 0; int crashes = 0; bool failed = false;
     // maintain() may run on a worker thread; the notice decision is computed locally and only
@@ -563,7 +563,7 @@ QString Service::maintain(bool clearHistory) {
         std::lock_guard lock(d.statusMutex);
         if (d.previous.isEmpty()) d.previous = pendingPrevious;
     }
-    return failed ? QStringLiteral("Some diagnostic files could not be removed") : QString{};
+    return failed ? QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Some diagnostic files could not be removed")) : QString{};
 }
 QString Service::snapshot(const QString& destination, int days, bool includeDumps,
                           const std::function<bool()>& isCancelled) {
@@ -577,15 +577,15 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
         std::lock_guard lock(d.ioMutex);
         d.ensureStorageInitialized();
     }
-    if (!QDir(root()).exists()) return QStringLiteral("No diagnostic records are available");
-    if (!flush()) return QStringLiteral("Timed out flushing diagnostics");
+    if (!QDir(root()).exists()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "No diagnostic records are available"));
+    if (!flush()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Timed out flushing diagnostics"));
     QLockFile rootLock(root() + QStringLiteral("/maintenance.lock")); rootLock.setStaleLockTime(0);
-    if (!rootLock.tryLock(5000)) return QStringLiteral("Diagnostics are in use; try again");
+    if (!rootLock.tryLock(5000)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Diagnostics are in use; try again"));
     // Log files are copied without holding ioMutex, so the writer keeps draining during an
     // export; only the breadcrumb mapping needs its own lock and is read in one short section.
     const auto sessions = QDir(root()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
     for (const auto& info : sessions) {
-        if (cancelled()) return QStringLiteral("Export cancelled");
+        if (cancelled()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Export cancelled"));
         if (!sessionName(info.fileName())) continue;
         const bool currentSession = info.absoluteFilePath() == d.dir;
         std::unique_ptr<QLockFile> lock;
@@ -615,10 +615,10 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
             && !(capturedAt.isValid() && capturedAt >= cutoff)) continue;
         int partialRecords = 0;
         const QString dest = destination + QLatin1Char('/') + info.fileName();
-        if (!QDir().mkpath(dest)) return QStringLiteral("Cannot create export snapshot");
+        if (!QDir().mkpath(dest)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot create export snapshot"));
         const QDir sessionDir(info.absoluteFilePath());
         for (const auto& path : paths) {
-            if (cancelled()) return QStringLiteral("Export cancelled");
+            if (cancelled()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Export cancelled"));
             const QString name = QFileInfo(path).fileName();
             const bool dump = validDumpPaths.contains(path);
             if (name == QStringLiteral("breadcrumbs.bin")) {
@@ -631,7 +631,7 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
                     std::memcpy(bytes.data(), d.mapped, static_cast<size_t>(bytes.size()));
                 } else {
                     QFile file(path);
-                    if (!file.open(QIODevice::ReadOnly)) return QStringLiteral("Cannot read breadcrumbs");
+                    if (!file.open(QIODevice::ReadOnly)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot read breadcrumbs"));
                     bytes = file.readAll();
                 }
                 QList<QJsonObject> records;
@@ -643,27 +643,27 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
                 }
                 std::sort(records.begin(), records.end(), [](const auto& a, const auto& b) { return a.value("sequence").toDouble() < b.value("sequence").toDouble(); });
                 QByteArray lines; for (const auto& record : records) lines += json(record);
-                if (!saveSnapshot(dest + QStringLiteral("/breadcrumbs.jsonl"), lines)) return QStringLiteral("Cannot save breadcrumbs snapshot");
+                if (!saveSnapshot(dest + QStringLiteral("/breadcrumbs.jsonl"), lines)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot save breadcrumbs snapshot"));
             } else if (name.startsWith(QStringLiteral("log-")) && name.endsWith(QStringLiteral(".jsonl"))) {
                 QFile input(path); QFile output(dest + QLatin1Char('/') + name);
                 // Rotation can remove an older part between listing and reading it.
                 if (!input.open(QIODevice::ReadOnly)) continue;
-                if (!output.open(QIODevice::WriteOnly)) return QStringLiteral("Cannot snapshot diagnostic log");
+                if (!output.open(QIODevice::WriteOnly)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot snapshot diagnostic log"));
                 while (!input.atEnd()) {
                     const QByteArray line = input.readLine();
                     const auto object = QJsonDocument::fromJson(line).object();
                     if (object.isEmpty()) { ++partialRecords; continue; }
                     const auto time = QDateTime::fromString(object.value(QStringLiteral("timestamp")).toString(), Qt::ISODateWithMs);
-                    if ((!cutoff.isValid() || time >= cutoff) && output.write(line) != line.size()) return QStringLiteral("Cannot write log snapshot");
+                    if ((!cutoff.isValid() || time >= cutoff) && output.write(line) != line.size()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot write log snapshot"));
                 }
-                if (input.error() != QFileDevice::NoError || !output.flush()) return QStringLiteral("Cannot complete log snapshot");
+                if (input.error() != QFileDevice::NoError || !output.flush()) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot complete log snapshot"));
                 output.close();
-                if (output.error() != QFileDevice::NoError) return QStringLiteral("Cannot complete log snapshot");
+                if (output.error() != QFileDevice::NoError) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot complete log snapshot"));
             } else if (name == QStringLiteral("session.json") || name == QStringLiteral("closed.json") || (includeDumps && dump && dumpInRange)) {
                 const QString relative = sessionDir.relativeFilePath(path);
                 const QString targetPath = dest + QLatin1Char('/') + relative;
                 if (!QDir().mkpath(QFileInfo(targetPath).absolutePath()) ||
-                    !QFile::copy(path, targetPath)) return QStringLiteral("Cannot copy diagnostic snapshot");
+                    !QFile::copy(path, targetPath)) return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot copy diagnostic snapshot"));
             }
         }
         const bool crashDumpAvailable = !validDumpPaths.isEmpty();
@@ -677,7 +677,7 @@ QString Service::snapshot(const QString& destination, int days, bool includeDump
         // The snapshot is private until export finishes, so these files need no
         // atomic rename or temporary sibling for every retained session.
         if (!saveSnapshot(dest + QStringLiteral("/summary.json"), summaryBytes))
-            return QStringLiteral("Cannot save diagnostic summary");
+            return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot save diagnostic summary"));
     }
     return {};
 }

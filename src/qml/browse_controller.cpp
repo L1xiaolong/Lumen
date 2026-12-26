@@ -238,7 +238,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                 pendingScanBatchEnds_.push_back(pendingScanFiles_.size());
                 if (!scanBatchTimer_->isActive()) scanBatchTimer_->start(0);
 
-                setStatusText(QCoreApplication::translate("BrowseController", "Scanning %1… %2 items")
+                setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Scanning %1… %2 items")
                                   .arg(QDir::toNativeSeparators(currentDirectory_))
                                   .arg(thumbnailModel_->rowCount()));
                 rememberRecentImageFolder(files);
@@ -344,7 +344,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     });
 
     if (startEmpty) {
-        statusText_ = QCoreApplication::translate("BrowseController", "Choose a folder for this pane");
+        statusText_ = QCoreApplication::translate("mvpview::BrowseController", "Choose a folder for this pane");
         return;
     }
 
@@ -536,7 +536,7 @@ void BrowseController::clearDirectory() {
     }
     clearSelection();
     thumbnailModel_->setFiles({});
-    setStatusText(QCoreApplication::translate("BrowseController", "Choose a folder for this pane"));
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Choose a folder for this pane"));
     emit currentDirectoryChanged();
     emit navigationStateChanged();
     emit availableFormatFiltersChanged();
@@ -711,7 +711,7 @@ void BrowseController::restoreInitialDirectoryAsync(const QString& initialDirect
         return;
     }
     const quint64 requestGeneration = ++directoryRequestGeneration_;
-    setStatusText(QCoreApplication::translate("BrowseController", "Restoring the previous folder…"));
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Restoring the previous folder…"));
     DirectorySessionService::runAccessTask(this,
         [startupDirectory, snapshotStore = snapshotStore_] {
             InitialDirectoryResult result;
@@ -1125,7 +1125,7 @@ void BrowseController::refresh() {
     if (currentDirectory_.isEmpty()) {
         return;
     }
-    setStatusText(QCoreApplication::translate("BrowseController", "Refreshing %1…")
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Refreshing %1…")
                       .arg(QDir::toNativeSeparators(currentDirectory_)));
     rescanCurrentDirectory();
 }
@@ -1146,7 +1146,7 @@ void BrowseController::openCurrentDirectoryInFileManager() {
         return;
     }
     if (!PlatformServices::openDirectoryInFileManager(currentDirectory_)) {
-        setStatusText(QCoreApplication::translate("BrowseController", "Could not open the system file manager"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Could not open the system file manager"));
     }
 }
 
@@ -1155,15 +1155,15 @@ void BrowseController::copySelected(bool cut) {
         return;
     }
     FileClipboard::setPaths(selectedPaths_, cut);
-    setStatusText(QCoreApplication::translate("BrowseController", "%1 %2 item(s) to the clipboard")
-                      .arg(cut ? QCoreApplication::translate("BrowseController", "Cut") : QCoreApplication::translate("BrowseController", "Copied"))
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "%1 %2 item(s) to the clipboard")
+                      .arg(cut ? QCoreApplication::translate("mvpview::BrowseController", "Cut") : QCoreApplication::translate("mvpview::BrowseController", "Copied"))
                       .arg(selectedPaths_.size()));
 }
 
 void BrowseController::pasteItems(bool move) {
     const FileClipboardContents clipboard = FileClipboard::contents();
     if (clipboard.paths.isEmpty()) {
-        setStatusText(QCoreApplication::translate("BrowseController", "The clipboard does not contain files"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "The clipboard does not contain files"));
         return;
     }
     transferPaths(clipboard.paths, move || clipboard.cut, currentDirectory_, true);
@@ -1172,7 +1172,7 @@ void BrowseController::pasteItems(bool move) {
 void BrowseController::pasteItemsInto(const QString& directory, bool move) {
     const FileClipboardContents clipboard = FileClipboard::contents();
     if (clipboard.paths.isEmpty()) {
-        setStatusText(QCoreApplication::translate("BrowseController", "The clipboard does not contain files"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "The clipboard does not contain files"));
         return;
     }
     transferPaths(clipboard.paths, move || clipboard.cut, directory, true);
@@ -1406,7 +1406,7 @@ QString BrowseController::renameSelectedTo(const QString& requestedName) {
     else FileCatalogBus::instance().publishMoved(source.absoluteFilePath(), destination);
     updateSelection({destination});
     rescanCurrentDirectory();
-    setStatusText(QCoreApplication::translate("BrowseController", "Renamed to %1").arg(newName));
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Renamed to %1").arg(newName));
     return {};
 }
 
@@ -1449,7 +1449,7 @@ QString BrowseController::moveSelectedToTrashConfirmed() {
         return message;
     }
     diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("trash.complete"), {{"operation", operation}, {"count", requestedCount}}, true);
-    setStatusText(QCoreApplication::translate("BrowseController", "Moved %1 item(s) to Trash").arg(trashed));
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Moved %1 item(s) to Trash").arg(trashed));
     return {};
 }
 
@@ -1460,7 +1460,7 @@ int BrowseController::trashFilesWithUndo(const QStringList& paths, QStringList& 
 void BrowseController::revealSelected() {
     if (!selectedPaths_.isEmpty() &&
         !PlatformServices::revealInFileManager(selectedPaths_.first())) {
-        setStatusText(QCoreApplication::translate("BrowseController", "Could not open the system file manager"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Could not open the system file manager"));
     }
 }
 
@@ -1481,7 +1481,7 @@ void BrowseController::openSelected() {
 void BrowseController::compareSelected() {
     const QStringList paths = selectedImagePaths();
     if (paths.size() < 2 || paths.size() > 4) {
-        setStatusText(QCoreApplication::translate("BrowseController", "Select 2–4 images to compare"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Select 2–4 images to compare"));
         return;
     }
     emit compareRequested(paths);
@@ -1948,7 +1948,7 @@ void BrowseController::applyGalleryFrame(const ImageFramePtr& frame, bool fullRe
         const QSize nativeSize = galleryHasPresentationSize() ? frame->metadata.sourceSize : galleryImageSize_;
         const int bits = std::max(1, frame->descriptor.validBits);
         galleryInfoText_ =
-            QStringLiteral("%1 × %2  %3-bit  %4  %5")
+            tr("%1 × %2  %3-bit  %4  %5")
                 .arg(nativeSize.width())
                 .arg(nativeSize.height())
                 .arg(bits)
@@ -2013,7 +2013,7 @@ void BrowseController::failNetworkDirectory(bool timedOut) {
 }
 
 QString BrowseController::directoryAccessDeniedMessage(const QString& path) {
-    return QCoreApplication::translate("BrowseController", "macOS denied access to %1.")
+    return QCoreApplication::translate("mvpview::BrowseController", "macOS denied access to %1.")
         .arg(QDir::toNativeSeparators(path));
 }
 
@@ -2062,7 +2062,7 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
         return;
     }
 #ifdef Q_OS_MACOS
-    setStatusText(QCoreApplication::translate("BrowseController", "Opening %1…")
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Opening %1…")
                       .arg(QDir::toNativeSeparators(path)));
     DirectorySessionService::runAccessTask(this,
         [path] { return DirectorySessionService::checkDirectoryAccess(path); },
@@ -2090,7 +2090,7 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
             }
             const QString displayPath = QDir::toNativeSeparators(path);
             QString message = QCoreApplication::translate(
-                "BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(displayPath);
+                "mvpview::BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(displayPath);
             if (access == DirectoryAccess::Missing)
                 message = QCoreApplication::translate("FileOperations", "Folder does not exist: %1").arg(displayPath);
             else if (access == DirectoryAccess::NotDirectory)
@@ -2105,7 +2105,7 @@ void BrowseController::openDirectoryInternal(const QString& path, bool addToHist
         return;
     }
     if (!info.exists() || !info.isDir() || !DirectoryScanner::isBrowsableEntry(info)) {
-        setStatusText(QCoreApplication::translate("BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(path));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Folder is hidden, unreadable, or unavailable: %1").arg(path));
         return;
     }
     applyDirectory(path, addToHistory, std::nullopt, std::nullopt, initialSelection);
@@ -2178,7 +2178,7 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     incrementalScan_ = true;
     snapshotReconcilePending_ = false;
     rescanAfterDrain_ = false;
-    setStatusText(QCoreApplication::translate("BrowseController", "Scanning %1…").arg(QDir::toNativeSeparators(currentDirectory_)));
+    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Scanning %1…").arg(QDir::toNativeSeparators(currentDirectory_)));
     confirmedHistoryIndex_ = navigationHistoryIndex_;
     if (preparedFiles) {
         scanner_->cancel();
@@ -2255,14 +2255,29 @@ void BrowseController::registerPendingDirectoryWatcher() {
 }
 
 QString BrowseController::selectionStatusText() const {
-    return QCoreApplication::translate("BrowseController", "%1 items · %2 selected")
+    return QCoreApplication::translate("mvpview::BrowseController", "%1 items · %2 selected")
         .arg(filterModel_->rowCount()).arg(selectedPaths_.size());
 }
 
 void BrowseController::retranslate() {
+    thumbnailModel_->retranslate();
+    emit availableFormatFiltersChanged();
+    if (galleryFrame_) {
+        const QSize nativeSize =
+            galleryHasPresentationSize() ? galleryFrame_->metadata.sourceSize : galleryImageSize_;
+        const int bits = std::max(1, galleryFrame_->descriptor.validBits);
+        galleryInfoText_ =
+            tr("%1 × %2  %3-bit  %4  %5")
+                .arg(nativeSize.width())
+                .arg(nativeSize.height())
+                .arg(bits)
+                .arg(galleryFrame_->metadata.format.toUpper())
+                .arg(formatFileSizeDecimal(galleryFrame_->metadata.fileSize));
+        emit galleryImageChanged();
+    }
     if (showingSelectionStatus_) setStatusText(selectionStatusText());
     else if (currentDirectory_.isEmpty())
-        setStatusText(QCoreApplication::translate("BrowseController", "Choose a folder for this pane"));
+        setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Choose a folder for this pane"));
 }
 
 void BrowseController::rememberViewportScroll(qreal offset) {

@@ -1,4 +1,5 @@
 #include "diagnostics/diagnostics_controller.h"
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -43,7 +44,10 @@ DiagnosticsController::~DiagnosticsController() {
 }
 QString DiagnosticsController::directory() const { return service_.root(); }
 QString DiagnosticsController::status() const { return service_.crashStatus(); }
-QString DiagnosticsController::error() const { return error_.isEmpty() ? service_.error() : error_; }
+QString DiagnosticsController::error() const {
+    const QString raw = error_.isEmpty() ? service_.error() : error_;
+    return raw.isEmpty() ? QString{} : QCoreApplication::translate("mvpview::DiagnosticsController", raw.toUtf8().constData());
+}
 QString DiagnosticsController::previousExit() const { return service_.previousExit(); }
 bool DiagnosticsController::crashActive() const { return service_.crashCaptureAlive(); }
 QString DiagnosticsController::retentionSummary() const {
@@ -89,7 +93,9 @@ QString DiagnosticsController::clearHistory() {
     // Deliberately synchronous: this is an explicit destructive action, the dialog reports its
     // result, and retention has to be applied before the UI claims success. Periodic scans use
     // scheduleScan() instead so ordinary refreshes never block the UI thread.
-    error_ = service_.maintain(true); refresh(); return error_;
+    error_ = service_.maintain(true);
+    refresh();
+    return error();
 }
 void DiagnosticsController::cancelExport() { cancelled_.store(true); }
 void DiagnosticsController::exportLogs(const QUrl& destination, int days, bool includeDumps) {

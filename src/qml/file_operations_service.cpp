@@ -212,8 +212,8 @@ bool FileOperationsService::applyHistory(HistoryApplyOptions options) {
     const QString name = undoOperationName(operation.kind);
     if (options.onStarted) {
         const QString status = (options.redo
-                                    ? QCoreApplication::translate("BrowseController", "Redoing %1…")
-                                    : QCoreApplication::translate("BrowseController", "Undoing %1…"))
+                                    ? QCoreApplication::translate("mvpview::BrowseController", "Redoing %1…")
+                                    : QCoreApplication::translate("mvpview::BrowseController", "Undoing %1…"))
                                    .arg(name);
         options.onStarted(paths, status);
     } else {
@@ -256,7 +256,7 @@ bool FileOperationsService::applyHistory(HistoryApplyOptions options) {
             try {
                 error = item.reverse();
             } catch (const std::exception&) {
-                error = QCoreApplication::translate("BrowseController",
+                error = QCoreApplication::translate("mvpview::BrowseController",
                                                     "The operation could not be undone.");
             }
             if (error.isEmpty()) {
@@ -385,15 +385,15 @@ bool FileOperationsService::applyHistory(HistoryApplyOptions options) {
                 }
 
                 const QString summary =
-                    redo ? QCoreApplication::translate("BrowseController",
+                    redo ? QCoreApplication::translate("mvpview::BrowseController",
                                                        "Redid %1 for %n item(s)", nullptr, count)
                                .arg(name)
-                         : QCoreApplication::translate("BrowseController",
+                         : QCoreApplication::translate("mvpview::BrowseController",
                                                        "Undid %1 for %n item(s)", nullptr, count)
                                .arg(name);
                 result.message = errors.isEmpty()
                                      ? summary
-                                     : QCoreApplication::translate("BrowseController",
+                                     : QCoreApplication::translate("mvpview::BrowseController",
                                                                    "%1 · %2 failed · %3")
                                            .arg(summary)
                                            .arg(errors.size())
@@ -502,17 +502,17 @@ QString FileOperationsService::rawParametersRequiredError() {
 QString FileOperationsService::undoOperationName(FileUndoKind kind) {
     switch (kind) {
     case FileUndoKind::ImageEdit:
-        return QCoreApplication::translate("BrowseController", "Image edit");
+        return QCoreApplication::translate("mvpview::BrowseController", "Image edit");
     case FileUndoKind::Rename:
-        return QCoreApplication::translate("BrowseController", "Rename");
+        return QCoreApplication::translate("mvpview::BrowseController", "Rename");
     case FileUndoKind::Move:
-        return QCoreApplication::translate("BrowseController", "Move");
+        return QCoreApplication::translate("mvpview::BrowseController", "Move");
     case FileUndoKind::Copy:
-        return QCoreApplication::translate("BrowseController", "Copy");
+        return QCoreApplication::translate("mvpview::BrowseController", "Copy");
     case FileUndoKind::NewFolder:
-        return QCoreApplication::translate("BrowseController", "New folder");
+        return QCoreApplication::translate("mvpview::BrowseController", "New folder");
     case FileUndoKind::Trash:
-        return QCoreApplication::translate("BrowseController", "Move to Trash");
+        return QCoreApplication::translate("mvpview::BrowseController", "Move to Trash");
     }
     return {};
 }

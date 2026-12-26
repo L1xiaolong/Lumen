@@ -21,6 +21,7 @@
 #include <jxl/decode_cxx.h>
 
 #include <QColorSpace>
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QTransform>
@@ -93,7 +94,7 @@ ImageFrame makeFrame(const DecodeRequest& request, QSize source, const QString& 
 DecodeResult finishFrame(const DecodeRequest& request, ImageFrame frame, QImage image,
                          int sourceBits) {
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-    if (image.isNull()) return {{}, QStringLiteral("Could not allocate decoded image")};
+    if (image.isNull()) return {{}, QCoreApplication::translate("ImageDecoder", "Could not allocate decoded image")};
     auto& descriptor = frame.descriptor;
     descriptor.size = image.size();
     descriptor.sampleType = image.format() == QImage::Format_RGBA32FPx4
@@ -222,7 +223,7 @@ DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
     constexpr qsizetype kMaximumJxlInputBuffer = 16 * 1024 * 1024;
     QByteArray input(64 * 1024, Qt::Uninitialized);
     const auto decoder = JxlDecoderMake(nullptr);
-    const QString invalid = QStringLiteral("Could not decode JPEG XL image");
+    const QString invalid = QCoreApplication::translate("ImageDecoder", "Could not decode JPEG XL image");
     if (!decoder ||
         JxlDecoderSetKeepOrientation(decoder.get(), JXL_TRUE) != JXL_DEC_SUCCESS ||
         JxlDecoderSetUnpremultiplyAlpha(decoder.get(), JXL_TRUE) != JXL_DEC_SUCCESS ||
@@ -325,7 +326,7 @@ DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
             const auto format = pixels.data_type == JXL_TYPE_FLOAT ? QImage::Format_RGBA32FPx4 :
                 pixels.data_type == JXL_TYPE_UINT16 ? QImage::Format_RGBA64 : QImage::Format_RGBA8888;
             image = QImage(encoded, format);
-            if (image.isNull()) return {{}, QStringLiteral("Could not allocate JPEG XL image")};
+            if (image.isNull()) return {{}, QCoreApplication::translate("ImageDecoder", "Could not allocate JPEG XL image")};
             if (JxlDecoderSetImageOutBuffer(decoder.get(), &pixels, image.bits(),
                     static_cast<size_t>(image.sizeInBytes())) != JXL_DEC_SUCCESS) {
                 return {{}, invalid};
@@ -347,8 +348,8 @@ DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
             if (!hdr) EncodedColorManagement::normalizeToDisplay(image, frame.metadata);
             if (frame.metadata.colorProfile) {
                 frame.descriptor.sourceColor.colorSpace = frame.metadata.colorProfile->sourceDescription;
-                frame.descriptor.sourceColor.primaries = QStringLiteral("Defined by ICC");
-                frame.descriptor.sourceColor.transferFunction = QStringLiteral("Defined by ICC");
+                frame.descriptor.sourceColor.primaries = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Defined by ICC"));
+                frame.descriptor.sourceColor.transferFunction = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Defined by ICC"));
                 if (!frame.metadata.colorProfile->converted)
                     frame.descriptor.displayColor = frame.descriptor.sourceColor;
             }
@@ -374,7 +375,7 @@ class ExrStream final : public Exr::IStream {
 #endif
     void seekg(uint64_t offset) override {
         if (offset > static_cast<uint64_t>(size_) || !file_.seek(static_cast<qint64>(offset)))
-            throw std::runtime_error("Invalid OpenEXR file offset");
+            throw std::runtime_error(QT_TRANSLATE_NOOP("ImageDecoder", "Invalid OpenEXR file offset"));
     }
 
   private:
@@ -479,7 +480,7 @@ struct ExrColor {
     Chromaticities chroma;
     Imath::V2f neutral = chroma.white;
     float whiteScale = 1.0f;
-    QString label = QStringLiteral("Linear sRGB");
+    QString label = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear sRGB"));
     bool data = false;
 };
 
@@ -492,7 +493,7 @@ ExrColor exrColor(const Exr::Header& part, const Exr::Header& first, ImageMetada
     const bool acesContainer = aces && aces->value() == 1;
     if (!acesContainer && ((id && id->value() == "data") || (firstId && firstId->value() == "data"))) {
         result.data = true;
-        result.label = QStringLiteral("OpenEXR data channels");
+        result.label = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR data channels"));
         return result;
     }
     if (!useEmbeddedColor) return result;
@@ -505,15 +506,15 @@ ExrColor exrColor(const Exr::Header& part, const Exr::Header& first, ImageMetada
         result.label = QString::fromStdString(id->value());
     } else {
         if (id && id->value() != "unknown")
-            metadata.colorWarning = QStringLiteral("Unrecognized OpenEXR colorInteropID; using available chromaticities or linear sRGB");
+            metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Unrecognized OpenEXR colorInteropID; using available chromaticities or linear sRGB"));
         if (const Exr::Header* tagged = Exr::hasChromaticities(part) ? &part :
                                        Exr::hasChromaticities(first) ? &first : nullptr) {
             const auto& chroma = Exr::chromaticities(*tagged);
             if (validXy(chroma.red) && validXy(chroma.green) && validXy(chroma.blue) && validXy(chroma.white)) {
                 result.chroma = chroma;
-                result.label = QStringLiteral("OpenEXR chromaticities");
+                result.label = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "OpenEXR chromaticities"));
             } else {
-                metadata.colorWarning = QStringLiteral("Invalid OpenEXR chromaticities; assuming linear sRGB");
+                metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Invalid OpenEXR chromaticities; assuming linear sRGB"));
             }
         }
     }
@@ -577,7 +578,7 @@ void applyExrColor(QImage& image, ExrColor color, const ExrChannels& channels,
             color = {};
             transform = Exr::RGBtoXYZ(color.chroma, 1.0f) *
                         adaptWhite(color.neutral, targetChroma.white) * toTarget;
-            frame.metadata.colorWarning = QStringLiteral("Invalid OpenEXR color transform; assuming linear sRGB");
+            frame.metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Invalid OpenEXR color transform; assuming linear sRGB"));
         }
         convert = color.chroma != targetChroma || color.neutral != targetChroma.white || color.whiteScale != 1.0f;
     }
@@ -599,7 +600,7 @@ void applyExrColor(QImage& image, ExrColor color, const ExrChannels& channels,
     }
     auto& source = frame.descriptor.sourceColor;
     source.colorSpace = color.label;
-    source.transferFunction = color.data ? QString{} : QStringLiteral("Linear");
+    source.transferFunction = color.data ? QString{} : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear"));
     source.primaries = color.data ? QString{} : color.label;
     image.setColorSpace(color.data ? targetSpace : targetSpace.withTransferFunction(QColorSpace::TransferFunction::Linear));
 }
@@ -639,7 +640,7 @@ DecodeResult decodeExr(QFile& file, const DecodeRequest& request) {
     // The image loader already runs several independent decode workers.
     Exr::MultiPartInputFile input(stream, 0);
     const auto part = findExrImage(input);
-    if (!part) return {{}, QStringLiteral("No flat RGB or luminance OpenEXR image")};
+    if (!part) return {{}, QCoreApplication::translate("ImageDecoder", "No flat RGB or luminance OpenEXR image")};
     const auto& channels = part->channels;
 
     const auto& header = input.header(part->index);
@@ -647,7 +648,7 @@ DecodeResult decodeExr(QFile& file, const DecodeRequest& request) {
     const auto& displayWindow = header.displayWindow();
     const QSize data = exrSize(window);
     const QSize source = exrSize(displayWindow);
-    if (data.isEmpty() || source.isEmpty()) return {{}, QStringLiteral("Invalid OpenEXR dimensions")};
+    if (data.isEmpty() || source.isEmpty()) return {{}, QCoreApplication::translate("ImageDecoder", "Invalid OpenEXR dimensions")};
     QSize presentation = source;
     const double width = double(source.width()) * header.pixelAspectRatio();
     if (std::isfinite(width) && width > 0 && width <= std::numeric_limits<int>::max()) {
@@ -662,7 +663,7 @@ DecodeResult decodeExr(QFile& file, const DecodeRequest& request) {
     }
 
     QImage image(data, QImage::Format_RGBA32FPx4);
-    if (image.isNull()) return {{}, QStringLiteral("Could not allocate OpenEXR image")};
+    if (image.isNull()) return {{}, QCoreApplication::translate("ImageDecoder", "Could not allocate OpenEXR image")};
     Exr::FrameBuffer buffer;
     for (size_t index = 0; index < channels.names.size(); ++index) {
         buffer.insert(channels.names[index], Exr::Slice::Make(Exr::FLOAT,
@@ -686,7 +687,7 @@ DecodeResult decodeExr(QFile& file, const DecodeRequest& request) {
 
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
     image = exrDisplayWindow(image, window, displayWindow, request);
-    if (image.isNull()) return {{}, QStringLiteral("Could not allocate OpenEXR display window")};
+    if (image.isNull()) return {{}, QCoreApplication::translate("ImageDecoder", "Could not allocate OpenEXR display window")};
     auto frame = makeFrame(request, source, QStringLiteral("EXR"), QStringLiteral("OpenEXR"),
                            QStringLiteral(OPENEXR_VERSION_STRING));
     if (presentation != source) frame.descriptor.presentationSize = presentation;
@@ -882,9 +883,9 @@ bool JxlExrDecoder::canDecode(const QString& path) const {
 
 DecodeResult JxlExrDecoder::decode(const DecodeRequest& request) const {
     if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
-    if (!canDecode(request.path)) return {{}, QStringLiteral("Unsupported image format")};
+    if (!canDecode(request.path)) return {{}, QCoreApplication::translate("ImageDecoder", "Unsupported image format")};
     if (request.purpose == DecodePurpose::Region)
-        return {{}, QStringLiteral("Regional decoding is unavailable for this format")};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Regional decoding is unavailable for this format")};
     QFile file(request.path);
     if (!file.open(QIODevice::ReadOnly)) return {{}, file.errorString()};
     if (QFileInfo(request.path).suffix().compare(kJxlSuffix, Qt::CaseInsensitive) == 0)
@@ -892,7 +893,8 @@ DecodeResult JxlExrDecoder::decode(const DecodeRequest& request) const {
     try {
         return decodeExr(file, request);
     } catch (const std::exception& error) {
-        return {{}, QStringLiteral("Could not decode OpenEXR image: %1").arg(QString::fromUtf8(error.what()))};
+        return {{}, QCoreApplication::translate("ImageDecoder", "Could not decode OpenEXR image: %1")
+                        .arg(QCoreApplication::translate("ImageDecoder", error.what()))};
     }
 }
 

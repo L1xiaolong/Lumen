@@ -34,7 +34,7 @@ Rectangle {
     readonly property var bayerSamplingNames: [qsTr("2 × 2 Bayer"), qsTr("4 × 4 Quad Bayer")]
     readonly property var matrixNames: ["BT.601", "BT.709", "BT.2020"]
     readonly property var primariesNames: ["BT.709 / sRGB", "BT.2020", "BT.601 625-line / BT.470 BG", "BT.601 525-line / SMPTE-C"]
-    readonly property var transferNames: ["BT.709", "sRGB", "Linear"]
+    readonly property var transferNames: ["BT.709", "sRGB", qsTr("Linear")]
     readonly property var chromaLocationNames: [qsTr("Center"), qsTr("Left / cosited")]
     readonly property var rangeNames: [qsTr("Full"), qsTr("Limited")]
     readonly property var orientationNames: [qsTr("Normal"), qsTr("Rotate 90° clockwise"), qsTr("Rotate 180°"), qsTr("Rotate 270° clockwise")]
@@ -150,7 +150,7 @@ Rectangle {
                     width: parent.width
                     Accessible.name: qsTr("Preset")
                     model: [qsTr("None")].concat(root.controller ? root.controller.presetNames : [])
-                    currentIndex: root.controller && root.controller.selectedPreset.length > 0
+                    selectedIndex: root.controller && root.controller.selectedPreset.length > 0
                         ? Math.max(0, model.indexOf(root.controller.selectedPreset)) : 0
                     onActivated: function(index) { root.finishEditing(); root.controller.selectPreset(index > 0 ? currentText : "") }
                 }
@@ -218,7 +218,7 @@ Column {
             id: layoutFields
             width: parent.width
 RawParameterRow { label: qsTr("Format"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-format"; model: root.formatNames; currentIndex: Number(root.value("format", 0)); onActivated: function(index) { root.controller.setValue("format", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-format"; model: root.formatNames; selectedIndex: Number(root.value("format", 0)); onActivated: function(index) { root.controller.setValue("format", index) } }
 }
 RawParameterRow { label: qsTr("Width (px)"); separator: true
     editor: RawNumberField { objectName: "rawField-width"; controller: root.controller; parameterKey: "width"; parameterValue: root.value("width", 0); minimumValue: 1 }
@@ -239,7 +239,7 @@ RawParameterRow { visible: root.controller && root.controller.raw16Format; label
     editor: RawNumberField { objectName: "rawField-validBits"; controller: root.controller; parameterKey: "validBits"; parameterValue: root.value("validBits", 0); maximumValue: 16 }
 }
 RawParameterRow { label: qsTr("Orientation"); separator: false
-    editor: RawParameterComboBox { objectName: "rawField-orientation"; model: root.orientationNames; currentIndex: Number(root.value("orientation", 0)); onActivated: function(index) { root.controller.setValue("orientation", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-orientation"; model: root.orientationNames; selectedIndex: Number(root.value("orientation", 0)); onActivated: function(index) { root.controller.setValue("orientation", index) } }
 }
         }
     }
@@ -260,10 +260,10 @@ Column {
             id: storageFields
             width: parent.width
 RawParameterRow { label: qsTr("Byte order"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-littleEndian"; model: root.byteOrderNames; currentIndex: root.value("littleEndian", true) ? 0 : 1; onActivated: function(index) { root.controller.setValue("littleEndian", index === 0) } }
+    editor: RawParameterComboBox { objectName: "rawField-littleEndian"; model: root.byteOrderNames; selectedIndex: root.value("littleEndian", true) ? 0 : 1; onActivated: function(index) { root.controller.setValue("littleEndian", index === 0) } }
 }
 RawParameterRow { label: qsTr("Bit alignment"); separator: false
-    editor: RawParameterComboBox { objectName: "rawField-msbAligned"; model: root.bitAlignmentNames; currentIndex: root.value("msbAligned", false) ? 1 : 0; onActivated: function(index) { root.controller.setValue("msbAligned", index === 1) } }
+    editor: RawParameterComboBox { objectName: "rawField-msbAligned"; model: root.bitAlignmentNames; selectedIndex: root.value("msbAligned", false) ? 1 : 0; onActivated: function(index) { root.controller.setValue("msbAligned", index === 1) } }
 }
         }
     }
@@ -289,19 +289,19 @@ Column {
             id: yuvFields
             width: parent.width
 RawParameterRow { label: qsTr("Color matrix"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-yuvMatrix"; model: root.matrixNames; currentIndex: Number(root.value("yuvMatrix", 1)); onActivated: function(index) { root.controller.setValue("yuvMatrix", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-yuvMatrix"; model: root.matrixNames; selectedIndex: Number(root.value("yuvMatrix", 1)); onActivated: function(index) { root.controller.setValue("yuvMatrix", index) } }
 }
 RawParameterRow { label: qsTr("Color primaries"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-yuvPrimaries"; model: root.primariesNames; currentIndex: Number(root.value("yuvPrimaries", 0)); onActivated: function(index) { root.controller.setValue("yuvPrimaries", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-yuvPrimaries"; model: root.primariesNames; selectedIndex: Number(root.value("yuvPrimaries", 0)); onActivated: function(index) { root.controller.setValue("yuvPrimaries", index) } }
 }
 RawParameterRow { label: qsTr("Transfer function"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-yuvTransfer"; model: root.transferNames; currentIndex: Number(root.value("yuvTransfer", 0)); onActivated: function(index) { root.controller.setValue("yuvTransfer", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-yuvTransfer"; model: root.transferNames; selectedIndex: Number(root.value("yuvTransfer", 0)); onActivated: function(index) { root.controller.setValue("yuvTransfer", index) } }
 }
 RawParameterRow { label: qsTr("Chroma location"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-chromaLocation"; model: root.chromaLocationNames; currentIndex: Number(root.value("chromaLocation", 0)); onActivated: function(index) { root.controller.setValue("chromaLocation", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-chromaLocation"; model: root.chromaLocationNames; selectedIndex: Number(root.value("chromaLocation", 0)); onActivated: function(index) { root.controller.setValue("chromaLocation", index) } }
 }
 RawParameterRow { label: qsTr("Quantization range"); separator: false
-    editor: RawParameterComboBox { objectName: "rawField-range"; model: root.rangeNames; currentIndex: Number(root.value("range", 1)); onActivated: function(index) { root.controller.setValue("range", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-range"; model: root.rangeNames; selectedIndex: Number(root.value("range", 1)); onActivated: function(index) { root.controller.setValue("range", index) } }
 }
         }
     }
@@ -322,10 +322,10 @@ Column {
             id: bayerFields
             width: parent.width
 RawParameterRow { enabled: !root.rockchipRaw; label: qsTr("Bayer pattern"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-bayerPattern"; model: root.bayerNames; currentIndex: Number(root.value("bayerPattern", 0)); onActivated: function(index) { root.controller.setValue("bayerPattern", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-bayerPattern"; model: root.bayerNames; selectedIndex: Number(root.value("bayerPattern", 0)); onActivated: function(index) { root.controller.setValue("bayerPattern", index) } }
 }
 RawParameterRow { enabled: !root.rockchipRaw; label: qsTr("CFA sampling"); separator: true
-    editor: RawParameterComboBox { objectName: "rawField-bayerSampling"; model: root.bayerSamplingNames; currentIndex: Number(root.value("bayerSampling", 0)); onActivated: function(index) { root.controller.setValue("bayerSampling", index) } }
+    editor: RawParameterComboBox { objectName: "rawField-bayerSampling"; model: root.bayerSamplingNames; selectedIndex: Number(root.value("bayerSampling", 0)); onActivated: function(index) { root.controller.setValue("bayerSampling", index) } }
 }
 RawParameterRow { label: qsTr("Demosaic"); separator: true
     editor: SettingsToggle { font.family: Theme.uiFont; font.pixelSize: 12; objectName: "rawField-demosaic"; checked: root.demosaicEnabled; Accessible.name: qsTr("Demosaic"); onToggled: root.controller.setValue("demosaic", checked) }

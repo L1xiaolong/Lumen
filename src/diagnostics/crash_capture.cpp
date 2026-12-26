@@ -147,13 +147,13 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     if (!d.mapping || !d.request || !d.done || !d.ready || !duplicated || !parentProcess) {
         if (parentProcess) CloseHandle(parentProcess);
         d.reset(false);
-        return QStringLiteral("Cannot allocate crash handler IPC");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot allocate crash handler IPC"));
     }
     d.data = static_cast<CrashShared*>(MapViewOfFile(d.mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CrashShared)));
     if (!d.data) {
         CloseHandle(parentProcess);
         d.reset(false);
-        return QStringLiteral("Cannot map crash handler IPC");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot map crash handler IPC"));
     }
     *d.data = {}; d.data->processId = GetCurrentProcessId();
     QString command = QStringLiteral("\"%1\" %2 %3 %4 %5 %6 \"%7\"").arg(executable)
@@ -170,7 +170,7 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attributeBytes)) {
         CloseHandle(parentProcess);
         d.reset(false);
-        return QStringLiteral("Cannot initialize crash helper handle list");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot initialize crash helper handle list"));
     }
     HANDLE inherited[]{d.mapping, d.request, d.done, d.ready, parentProcess};
     const bool attributesReady = UpdateProcThreadAttribute(startup.lpAttributeList, 0,
@@ -185,12 +185,12 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     CloseHandle(parentProcess);
     if (!created) {
         d.reset(false);
-        return QStringLiteral("Crash helper could not start (error %1)").arg(startError);
+        return QCoreApplication::translate("mvpview::DiagnosticsController", "Crash helper could not start (error %1)").arg(startError);
     }
     d.process = pi.hProcess; CloseHandle(pi.hThread);
     if (WaitForSingleObject(d.ready, 5000) != WAIT_OBJECT_0 || d.data->result != ERROR_SUCCESS) {
         d.reset(true);
-        return QStringLiteral("Crash helper failed to initialize");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Crash helper failed to initialize"));
     }
     shared = d.data; requestEvent = d.request; doneEvent = d.done; crashingThreadId = 0;
     d.previous = SetUnhandledExceptionFilter(capture);
@@ -203,24 +203,25 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
     if (bin.isEmpty()) {
         uint32_t size = 0; _NSGetExecutablePath(nullptr, &size);
         QByteArray path(static_cast<qsizetype>(size), '\0');
-        if (_NSGetExecutablePath(path.data(), &size) != 0) return QStringLiteral("Cannot resolve crash handler path");
+        if (_NSGetExecutablePath(path.data(), &size) != 0)
+            return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot resolve crash handler path"));
         bin = QFileInfo(QString::fromUtf8(path.constData())).absolutePath();
     }
     const base::FilePath database(directory.toStdString() + "/crashpad");
     auto db = crashpad::CrashReportDatabase::Initialize(database);
     if (!db || !db->GetSettings()->SetUploadsEnabled(false))
-        return QCoreApplication::translate("mvpview::DiagnosticsController", "Cannot initialize local crash database");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Cannot initialize local crash database"));
     const base::FilePath handler((bin + QStringLiteral("/../Helpers/crashpad_handler")).toStdString());
     std::map<std::string, std::string> annotations{{"session", session.toStdString()},
         {"version", MVPVIEW_PROJECT_VERSION}, {"build", MVPVIEW_BUILD_ID}};
     if (!impl_->client.StartHandler(handler, database, database, "", annotations,
                                    {"--no-rate-limit"}, true, false))
-        return QCoreApplication::translate("mvpview::DiagnosticsController", "Crashpad helper failed to initialize");
+        return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Crashpad helper failed to initialize"));
     impl_->started.store(true, std::memory_order_release);
     return {};
 #else
     Q_UNUSED(directory); Q_UNUSED(executableDirectory); Q_UNUSED(session);
-    return QCoreApplication::translate("mvpview::DiagnosticsController", "Crash capture is unavailable in this platform or build");
+    return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Crash capture is unavailable in this platform or build"));
 #endif
 }
 bool CrashCapture::alive() const {

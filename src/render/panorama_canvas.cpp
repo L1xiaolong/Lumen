@@ -596,8 +596,9 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
     pendingTileRead_ = false;
     targetLevel_ = -1;
     loading_ = !path.isEmpty();
-    errorText_.clear();
-    detailMessage_.clear();
+    errorKind_ = ErrorKind::None;
+    detailKind_ = DetailKind::None;
+    updateLocalizedMessages();
     resetView();
     cameraInput_.invalidate();
     emit statusChanged();
@@ -648,12 +649,13 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
             self->accountPixels();
             self->loading_ = false;
             if (preview.isNull()) {
-                self->errorText_ = self->info_.multipleScans
-                    ? tr("This JPEG needs more memory to open in 360°. Convert it to a single-scan JPEG.")
-                    : tr("Could not load the panorama.");
+                self->errorKind_ = self->info_.multipleScans
+                    ? ErrorKind::MultipleScans
+                    : ErrorKind::LoadFailed;
             } else if (needsTiles) {
-                self->detailMessage_ = tr("Preparing full detail…");
+                self->detailKind_ = DetailKind::Preparing;
             }
+            self->updateLocalizedMessages();
             emit self->statusChanged();
             self->refreshPixelInspection();
             self->selectTiles();
@@ -685,7 +687,8 @@ void PanoramaCanvas::open(const QString& path, const PanoramaInfo& info) {
                 self->unreadable_.clear();
             }
             self->buildingTiles_ = false;
-            self->detailMessage_ = built ? QString{} : tr("Preview only · Full detail unavailable");
+            self->detailKind_ = built ? DetailKind::None : DetailKind::PreviewOnly;
+            self->updateLocalizedMessages();
             diagnostics::event(diagnostics::Level::Info, diagnostics::render(), QStringLiteral("panorama.cache_build"),
                 {{QStringLiteral("complete"), built}, {QStringLiteral("elapsedMs"), elapsed},
                  {QStringLiteral("rows"), self->availableRows_.size()}});
@@ -1098,8 +1101,43 @@ void PanoramaCanvas::frameReady(quint64 generation) {
 
 void PanoramaCanvas::graphicsFailed(quint64 generation) {
     if (generation != generation_) return;
-    errorText_ = tr("The graphics device could not display this panorama.");
+    errorKind_ = ErrorKind::GraphicsFailed;
+    updateLocalizedMessages();
     emit statusChanged();
+}
+
+void PanoramaCanvas::updateLocalizedMessages() {
+    switch (errorKind_) {
+    case ErrorKind::None:
+        errorText_.clear();
+        break;
+    case ErrorKind::MultipleScans:
+        errorText_ = tr("This JPEG needs more memory to open in 360°. Convert it to a single-scan JPEG.");
+        break;
+    case ErrorKind::LoadFailed:
+        errorText_ = tr("Could not load the panorama.");
+        break;
+    case ErrorKind::GraphicsFailed:
+        errorText_ = tr("The graphics device could not display this panorama.");
+        break;
+    }
+    switch (detailKind_) {
+    case DetailKind::None:
+        detailMessage_.clear();
+        break;
+    case DetailKind::Preparing:
+        detailMessage_ = tr("Preparing full detail…");
+        break;
+    case DetailKind::PreviewOnly:
+        detailMessage_ = tr("Preview only · Full detail unavailable");
+        break;
+    }
+}
+
+void PanoramaCanvas::retranslate() {
+    updateLocalizedMessages();
+    emit statusChanged();
+    refreshPixelInspection();
 }
 
 QQuickRhiItemRenderer* PanoramaCanvas::createRenderer() { return new PanoramaRenderer; }

@@ -1,5 +1,7 @@
 #include "io/encoded_color_management.h"
 
+#include <QCoreApplication>
+
 #include <QByteArray>
 #include <QColorSpace>
 #include <QCryptographicHash>
@@ -126,14 +128,16 @@ cmsHPROFILE createDestinationProfile(cmsContext context, DisplayColorSpace targe
     const QByteArray profile = displayQColorSpace(target).iccProfile();
     if (profile.isEmpty()) {
         errorState.message =
-            QStringLiteral("No ICC profile is available for %1").arg(displayColorSpaceName(target));
+            QCoreApplication::translate("ImageProperties", "No ICC profile is available for %1")
+                .arg(displayColorSpaceName(target));
         return nullptr;
     }
     cmsHPROFILE opened = cmsOpenProfileFromMemTHR(
         context, profile.constData(), static_cast<cmsUInt32Number>(profile.size()));
     if (!opened) {
-        errorState.message = QStringLiteral("LittleCMS rejected the %1 display profile")
-                                 .arg(displayColorSpaceName(target));
+        errorState.message =
+            QCoreApplication::translate("ImageProperties", "LittleCMS rejected the %1 display profile")
+                .arg(displayColorSpaceName(target));
     }
     return opened;
 }
@@ -145,7 +149,7 @@ std::shared_ptr<LcmsTransform> createTransform(const QByteArray& profile,
     auto result = std::make_shared<LcmsTransform>();
     result->context = cmsCreateContext(nullptr, &result->errorState);
     if (!result->context) {
-        result->creationError = QStringLiteral("LittleCMS could not create a conversion context");
+        result->creationError = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "LittleCMS could not create a conversion context"));
         return result;
     }
     cmsSetLogErrorHandlerTHR(result->context, lcmsErrorHandler);
@@ -154,21 +158,21 @@ std::shared_ptr<LcmsTransform> createTransform(const QByteArray& profile,
     if (!result->sourceProfile) {
         result->creationError =
             result->errorState.message.isEmpty()
-                ? QStringLiteral("LittleCMS rejected the embedded ICC profile")
+                ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "LittleCMS rejected the embedded ICC profile"))
                 : result->errorState.message;
         return result;
     }
     result->sourceDescription =
         profileDescription(result->sourceProfile, fallbackDescription);
     if (cmsGetColorSpace(result->sourceProfile) != cmsSigRgbData) {
-        result->creationError = QStringLiteral("Only embedded RGB ICC profiles are supported");
+        result->creationError = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Only embedded RGB ICC profiles are supported"));
         return result;
     }
     result->destinationProfile = createDestinationProfile(result->context, target, result->errorState);
     if (!result->destinationProfile) {
         result->creationError =
             result->errorState.message.isEmpty()
-                ? QStringLiteral("LittleCMS could not create the display profile")
+                ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "LittleCMS could not create the display profile"))
                 : result->errorState.message;
         return result;
     }
@@ -179,7 +183,7 @@ std::shared_ptr<LcmsTransform> createTransform(const QByteArray& profile,
     if (!result->transform) {
         result->creationError =
             result->errorState.message.isEmpty()
-                ? QStringLiteral("LittleCMS could not create the ICC transform")
+                ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "LittleCMS could not create the ICC transform"))
                 : result->errorState.message;
     }
     return result;
@@ -281,19 +285,19 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
 
     ImageMetadata::ColorProfile colorProfile;
     colorProfile.sourceDescription = tagged ? boundedProfileText(sourceColorSpace.description())
-                                            : QStringLiteral("Assumed sRGB (no embedded profile)");
+                                            : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Assumed sRGB (no embedded profile)"));
     if (colorProfile.sourceDescription.isEmpty()) {
-        colorProfile.sourceDescription = QStringLiteral("Embedded ICC profile");
+        colorProfile.sourceDescription = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Embedded ICC profile"));
     }
-    colorProfile.destinationColorSpace = QStringLiteral("Unchanged");
+    colorProfile.destinationColorSpace = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Unchanged"));
     if (embeddedProfile.size() > kMaximumIccProfileBytes) {
-        metadata.colorWarning = QStringLiteral("Embedded ICC profile exceeds the 64 MiB limit");
+        metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Embedded ICC profile exceeds the 64 MiB limit"));
         metadata.colorProfile = std::move(colorProfile);
         return;
     }
     colorProfile.sourceFingerprint = profileFingerprint(embeddedProfile);
     if (!isEnabled()) {
-        colorProfile.transformEngine = QStringLiteral("Disabled in settings");
+        colorProfile.transformEngine = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Disabled in settings"));
         metadata.colorProfile = std::move(colorProfile);
         return;
     }
@@ -326,9 +330,9 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
     colorProfile.sourceDescription = transform->sourceDescription;
     if (!tagged) {
         // Say that the source space is an assumption rather than the profile's own description.
-        colorProfile.sourceDescription = QStringLiteral("Assumed sRGB (no embedded profile)");
+        colorProfile.sourceDescription = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Assumed sRGB (no embedded profile)"));
     }
-    colorProfile.renderingIntent = QStringLiteral("Relative colorimetric");
+    colorProfile.renderingIntent = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Relative colorimetric"));
 
     if (image.format() != targetFormat) {
         image = image.convertToFormat(targetFormat);
@@ -336,7 +340,7 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
     image.detach();
     const qsizetype rowBytes = static_cast<qsizetype>(image.width()) * bytesPerPixel;
     if (image.bytesPerLine() < rowBytes) {
-        metadata.colorWarning = QStringLiteral("Invalid scanline stride for ICC transform");
+        metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Invalid scanline stride for ICC transform"));
         metadata.colorProfile = std::move(colorProfile);
         return;
     }
@@ -360,7 +364,7 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
     colorProfile.transformEngine = QStringLiteral("LittleCMS %1").arg(version());
     colorProfile.converted = true;
 #else
-    colorProfile.transformEngine = QStringLiteral("Not applied — LittleCMS unavailable");
+    colorProfile.transformEngine = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Not applied — LittleCMS unavailable"));
 #endif
     metadata.colorProfile = std::move(colorProfile);
 }

@@ -18,6 +18,7 @@ Item {
     property bool externalModalVisible: false
     property var paths: []
     property var pixelValues: []
+    property bool hasPixelSample: false
     property string transientMessage: ""
     property bool transientError: false
     property int selectedSlot: 0
@@ -72,6 +73,7 @@ Item {
     function open(selectedPaths) {
         paths = selectedPaths
         pixelValues = []
+        hasPixelSample = false
         transientMessage = ""
         transientError = false
         selectedSlot = 0
@@ -91,10 +93,8 @@ Item {
 
     function initializePixelPlaceholders() {
         root.controller.clearPixelTexts()
-        const placeholders = []
-        for (let slot = 0; slot < root.paths.length; ++slot)
-            placeholders.push(qsTr("Move over an image"))
-        pixelValues = placeholders
+        hasPixelSample = false
+        pixelValues = []
     }
 
     function showTransientMessage(message, isError) {
@@ -211,13 +211,15 @@ Item {
         }
 
         function onPixelValueVisibleChanged() {
-            if (root.controller.pixelValueVisible && root.pixelValues.length === 0)
+            if (root.controller.pixelValueVisible && !root.hasPixelSample)
                 root.initializePixelPlaceholders()
         }
 
         function onPixelTextsChanged(sourceSlot, pixel) {
-            if (root.controller.pixelValueVisible)
+            if (root.controller.pixelValueVisible) {
+                root.hasPixelSample = true
                 root.pixelValues = root.controller.pixelTexts(sourceSlot, pixel.x, pixel.y)
+            }
         }
 
         function onRotationFinished(slot, path, error) {
@@ -893,10 +895,12 @@ Item {
             target: root.comparisonCanvas
             ignoreUnknownSignals: true
             function onPixelHovered(sourceSlot, pixel, valueText, valid) {
-                if (valid)
+                if (valid) {
+                    root.hasPixelSample = true
                     root.pixelValues = root.controller.pixelTexts(sourceSlot, pixel.x, pixel.y)
-                else
+                } else {
                     root.initializePixelPlaceholders()
+                }
             }
             function onSlotActivated(slot) {
                 root.flashSlotFocus(slot)
@@ -1129,13 +1133,15 @@ Item {
                     objectName: "comparePixelValue_" + comparisonCell.index
                     monospace: true
                     visible: root.controller.pixelValueVisible
-                             && root.pixelValues[comparisonCell.displayedSlot]
+                             && (!root.hasPixelSample || Boolean(root.pixelValues[comparisonCell.displayedSlot]))
                              && (!comparisonCell.splitMode || comparisonCell.index === 1)
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     anchors.margins: 8
                     width: Math.min(implicitWidth, Math.max(0, parent.width - 16))
-                    text: root.pixelValues[comparisonCell.displayedSlot] || ""
+                    text: root.hasPixelSample
+                          ? (root.pixelValues[comparisonCell.displayedSlot] || "")
+                          : qsTr("Move over an image")
                     elide: Text.ElideRight
                 }
             }
@@ -1146,8 +1152,8 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 10
-            width: transientLabel.implicitWidth + 22
-            height: 28
+            width: Math.min(transientLabel.implicitWidth + 22, Math.max(0, parent.width - 32))
+            height: Math.max(28, transientLabel.implicitHeight + 12)
             radius: Theme.popupRadius
             color: root.transientError ? Theme.dangerButton : Theme.inspectionOverlay
             border.width: Theme.popupBorderWidth
@@ -1157,6 +1163,9 @@ Item {
             Label {
                 id: transientLabel
                 anchors.centerIn: parent
+                width: Math.min(implicitWidth, Math.max(0, parent.width - 22))
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
                 text: root.transientMessage
                 color: "white"
                 font.family: Theme.uiFont

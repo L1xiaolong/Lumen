@@ -48,7 +48,7 @@ Item {
             Qt.callLater(function() {
                 galleryWorkspace.refreshPixelProbe()
             })
-        } else if (galleryWorkspace.pixelProbeText === qsTranslate("BrowsePage", "Loading pixel data…")) {
+        } else if (galleryWorkspace.pixelProbeText === qsTranslate("FileOperations", "Loading pixel data…")) {
             galleryWorkspace.pixelProbeText = ""
         }
     }
@@ -159,7 +159,7 @@ Item {
             if (!stageRoot.controller.galleryImageReady || galleryImage.displayWidth <= 0 ||
                     galleryImage.displayHeight <= 0 ||
                     (useFullResolutionTexture && galleryImage.status !== Image.Ready)) {
-                pixelProbeText = qsTranslate("BrowsePage", "Loading pixel data…")
+                pixelProbeText = qsTranslate("FileOperations", "Loading pixel data…")
                 return
             }
             const point = galleryFlick.mapToItem(galleryImage, viewportX, viewportY)

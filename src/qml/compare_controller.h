@@ -63,6 +63,7 @@ class CompareController final : public QObject {
     Q_INVOKABLE void setPaths(const QStringList& paths);
     Q_INVOKABLE void closeSession();
     Q_INVOKABLE void reload();
+    void retranslate();
     void reloadImage(const QString& path);
     void applyFileMove(const QString& source, const QString& destination);
     void applyFileUndo(const QString& previousPath, const QString& restoredPath);

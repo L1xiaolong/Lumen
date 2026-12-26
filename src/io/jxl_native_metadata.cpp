@@ -36,12 +36,12 @@ QString contentText(QByteArrayView bytes) {
 QString jxlChannelType(JxlExtraChannelType type) {
     switch (type) {
     case JXL_CHANNEL_ALPHA: return QStringLiteral("Alpha");
-    case JXL_CHANNEL_DEPTH: return QStringLiteral("Depth");
-    case JXL_CHANNEL_SPOT_COLOR: return QStringLiteral("Spot color");
-    case JXL_CHANNEL_SELECTION_MASK: return QStringLiteral("Selection mask");
-    case JXL_CHANNEL_BLACK: return QStringLiteral("Black");
+    case JXL_CHANNEL_DEPTH: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Depth"));
+    case JXL_CHANNEL_SPOT_COLOR: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Spot color"));
+    case JXL_CHANNEL_SELECTION_MASK: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Selection mask"));
+    case JXL_CHANNEL_BLACK: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Black"));
     case JXL_CHANNEL_CFA: return QStringLiteral("CFA");
-    case JXL_CHANNEL_THERMAL: return QStringLiteral("Thermal");
+    case JXL_CHANNEL_THERMAL: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Thermal"));
     default: return QString::number(type);
     }
 }
@@ -75,7 +75,7 @@ void addJxlChannels(const JxlDecoder* decoder, const JxlBasicInfo& info, ImageMe
 QString jxlTransferName(JxlTransferFunction transfer) {
     switch (transfer) {
     case JXL_TRANSFER_FUNCTION_709: return QStringLiteral("BT.709");
-    case JXL_TRANSFER_FUNCTION_LINEAR: return QStringLiteral("Linear");
+    case JXL_TRANSFER_FUNCTION_LINEAR: return QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Linear"));
     case JXL_TRANSFER_FUNCTION_SRGB: return QStringLiteral("sRGB");
     case JXL_TRANSFER_FUNCTION_PQ: return QStringLiteral("PQ (ST 2084)");
     case JXL_TRANSFER_FUNCTION_DCI: return QStringLiteral("DCI");
@@ -100,7 +100,11 @@ void addJxlColor(const JxlDecoder* decoder, ImageMetadata& metadata) {
         const auto point = [](const double (&xy)[2]) {
             return QStringLiteral("(%1, %2)").arg(xy[0], 0, 'g', 12).arg(xy[1], 0, 'g', 12);
         };
-        static constexpr std::array spaces{"RGB", "Gray", "XYB", "Unknown"};
+        static constexpr std::array spaces{
+            "RGB",
+            QT_TRANSLATE_NOOP("ImageProperties", "Gray"),
+            "XYB",
+            QT_TRANSLATE_NOOP("ImageProperties", "Unknown")};
         const auto space = static_cast<unsigned>(encoding.color_space);
         add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Color space")), space < spaces.size()
             ? QString::fromLatin1(spaces[space]) : QString::number(space));
@@ -113,7 +117,11 @@ void addJxlColor(const JxlDecoder* decoder, ImageMetadata& metadata) {
         add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Transfer function")), jxlTransferName(encoding.transfer_function));
         if (encoding.transfer_function == JXL_TRANSFER_FUNCTION_GAMMA)
             add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Gamma")), QString::number(encoding.gamma, 'g', 12));
-        static constexpr std::array intents{"Perceptual", "Relative colorimetric", "Saturation", "Absolute colorimetric"};
+        static constexpr std::array intents{
+            QT_TRANSLATE_NOOP("ImageProperties", "Perceptual"),
+            QT_TRANSLATE_NOOP("ImageProperties", "Relative colorimetric"),
+            QT_TRANSLATE_NOOP("ImageProperties", "Saturation"),
+            QT_TRANSLATE_NOOP("ImageProperties", "Absolute colorimetric")};
         const auto intent = static_cast<unsigned>(encoding.rendering_intent);
         add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Rendering intent")), intent < intents.size()
             ? QString::fromLatin1(intents[intent]) : QString::number(intent));
@@ -160,12 +168,12 @@ bool readJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
     QFile file(path);
     try {
         if (!file.open(QIODevice::ReadOnly))
-            throw std::runtime_error("Could not open image metadata");
+            throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not open image metadata"));
         const std::unique_ptr<JxlDecoder, decltype(&JxlDecoderDestroy)> decoder(
             JxlDecoderCreate(nullptr), JxlDecoderDestroy);
         if (!decoder || JxlDecoderSetKeepOrientation(decoder.get(), JXL_TRUE) != JXL_DEC_SUCCESS ||
             JxlDecoderSubscribeEvents(decoder.get(), JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING) != JXL_DEC_SUCCESS)
-            throw std::runtime_error("Could not initialize JPEG XL metadata reader");
+            throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not initialize JPEG XL metadata reader"));
         QByteArray input;
         bool container = false;
         bool eof = false;
@@ -174,17 +182,17 @@ bool readJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
             if (status == JXL_DEC_NEED_MORE_INPUT && !eof) {
                 const auto remaining = static_cast<qsizetype>(JxlDecoderReleaseInput(decoder.get()));
                 if (remaining > 16 * 1024 * 1024)
-                    throw std::runtime_error("JPEG XL header exceeds the metadata read limit");
+                    throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL header exceeds the metadata read limit"));
                 input = input.right(remaining) + file.read(maximumValueBytes);
                 if (JxlDecoderSetInput(decoder.get(), reinterpret_cast<const uint8_t*>(input.constData()),
                                        static_cast<size_t>(input.size())) != JXL_DEC_SUCCESS)
-                    throw std::runtime_error("Could not read JPEG XL input");
+                    throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not read JPEG XL input"));
                 eof = file.atEnd();
                 if (eof) JxlDecoderCloseInput(decoder.get());
             } else if (status == JXL_DEC_BASIC_INFO) {
                 JxlBasicInfo info{};
                 if (JxlDecoderGetBasicInfo(decoder.get(), &info) != JXL_DEC_SUCCESS)
-                    throw std::runtime_error("Invalid JPEG XL basic info");
+                    throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Invalid JPEG XL basic info"));
                 if (info.orientation >= 1 && info.orientation <= 8)
                     metadata.sourceOrientation = static_cast<ImageMetadata::Orientation>(info.orientation);
                 container = info.have_container;
@@ -192,7 +200,7 @@ bool readJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
                 const auto add = [&](QString name, QString value) {
                     group.properties.append(Property{std::move(name), std::move(value), {}});
                 };
-                add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Storage")), container ? QStringLiteral("Container") : QStringLiteral("Codestream"));
+                add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Storage")), container ? QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Container")) : QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Codestream")));
                 add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Encoded dimensions")), QStringLiteral("%1 × %2").arg(info.xsize).arg(info.ysize));
                 add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Bit depth")), QString::number(info.bits_per_sample));
                 if (info.exponent_bits_per_sample) add(QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Exponent bits")), QString::number(info.exponent_bits_per_sample));
@@ -225,7 +233,7 @@ bool readJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
                 if (container) addJxlBoxes(file, metadata);
                 return container;
             } else {
-                throw std::runtime_error("Incomplete JPEG XL header");
+                throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Incomplete JPEG XL header"));
             }
         }
     } catch (const std::exception& error) {

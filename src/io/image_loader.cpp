@@ -332,7 +332,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
             }
         }
         if (inFlight_.size() >= 512 && priority < 60) {
-            callback(requestId, {{}, QStringLiteral("Background queue is full")});
+            callback(requestId, {{}, QCoreApplication::translate("ImageDecoder", "Background queue is full")});
             return {};
         }
         const int presetRevision = rawPresetRevision_;
@@ -414,7 +414,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
     }
     const auto& sourceInfo = *snapshot;
     if (!sourceInfo.browsable) {
-        callback(requestId, {{}, QStringLiteral("File is unreadable or unavailable")});
+        callback(requestId, {{}, QCoreApplication::translate("ImageDecoder", "File is unreadable or unavailable")});
         return {};
     }
     if (!request.rawParameters) {
@@ -502,7 +502,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
         }
     }
     if (inFlight_.size() >= 512 && priority < 60) {
-        callback(requestId, {{}, QStringLiteral("Background queue is full")});
+        callback(requestId, {{}, QCoreApplication::translate("ImageDecoder", "Background queue is full")});
         return {};
     }
     auto state = std::make_shared<LoadHandle::State>();
@@ -765,9 +765,9 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                     if (!resultReservation) result = {{}, QStringLiteral("Cancelled")};
                 }
             } catch (const std::bad_alloc&) {
-                result = {{}, QStringLiteral("Not enough memory to prepare image")};
+                result = {{}, QCoreApplication::translate("ImageDecoder", "Not enough memory to prepare image")};
             } catch (const std::exception&) {
-                result = {{}, QStringLiteral("Image decoding failed")};
+                result = {{}, QCoreApplication::translate("ImageDecoder", "Image decoding failed")};
             }
             workingReservation.reset(); // Result credits now own the submission phase.
             request.reserveWorkingMemory = {};

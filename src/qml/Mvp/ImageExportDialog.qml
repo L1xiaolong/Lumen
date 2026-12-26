@@ -160,6 +160,7 @@ Item {
                 spacing: 8
                 Label {
                     text: root.cancelling ? qsTr("Cancelling…")
+                        : root.frameCount > 1 ? qsTr("%1 of %2 frames processed").arg(root.completed).arg(root.itemCount)
                         : root.batch ? qsTr("%1 of %2 processed").arg(root.completed).arg(root.itemCount)
                                      : qsTr("Saving image…")
                     color: Theme.mutedInk
