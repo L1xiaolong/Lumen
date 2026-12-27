@@ -775,10 +775,10 @@ bool isAnimatedPngFile(const QString& path) {
 }
 
 QString loadEncoded(const QString& path, QImage& image) {
-    const QString suffix = QFileInfo(path).suffix().toLower();
-    QImageReader reader = suffix == QStringLiteral("dib")
-        ? QImageReader(path, QByteArrayLiteral("bmp"))
-        : QImageReader(path);
+    const QByteArray format = QFileInfo(path).suffix().compare(QStringLiteral("dib"), Qt::CaseInsensitive) == 0
+        ? QByteArrayLiteral("bmp")
+        : QByteArray{};
+    QImageReader reader(path, format);
     reader.setDecideFormatFromContent(true);
     if (QtImageDecoder::isDisabledFormat(reader.format()))
         return QCoreApplication::translate("FileOperations", "This image format is read-only.");
