@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
+// qmllint disable unused-imports
+import QtQuick.Controls // Used via view.ScrollBar attached properties (flagged by Qt 6.11 qmllint).
+// qmllint enable unused-imports
 
 // Geometry and scheduling are independent of the image URL and cache identity.
 QtObject {

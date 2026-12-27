@@ -100,12 +100,15 @@ jobs:
         working-directory: src/qml
         env:
           QT_LINT_ROOT: ${{ steps.qml_lint_qt.outputs.qt-root-dir }}
-        # Reuse the build's file list, generated type metadata and Qt 6.9 import paths.
+        # Reuse the build's file list and generated type metadata with qmllint's matched Qt QML imports.
         # Enforce zero warnings so type regressions fail CI immediately.
-        run: >-
-          env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH
-          "$QT_LINT_ROOT/bin/qmllint" --max-warnings 0
-          "@$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/lumen_app.rsp"
+        run: |
+          rsp="$RUNNER_TEMP/lumen_app_qmllint.rsp"
+          sed "s|$QT_ROOT_DIR/qml|$QT_LINT_ROOT/qml|g" \
+            "$GITHUB_WORKSPACE/build/macos-preset-debug/src/qml/.rcc/qmllint/lumen_app.rsp" > "$rsp"
+          grep -Fq "$QT_LINT_ROOT/qml" "$rsp"
+          env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
+            "$QT_LINT_ROOT/bin/qmllint" --max-warnings 0 "@$rsp"
       - name: Configure (Windows MSYS2/UCRT64)
         if: runner.os == 'Windows'
         shell: msys2 {0}

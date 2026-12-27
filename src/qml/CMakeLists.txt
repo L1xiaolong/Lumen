@@ -68,6 +68,8 @@ qt_add_qml_module(lumen_app
     VERSION 1.0
     RESOURCE_PREFIX "/"
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/MvpViewQml"
+    DEPENDENCIES
+        QtQuick
     SOURCES
         app_runtime.h
         app_runtime.cpp
