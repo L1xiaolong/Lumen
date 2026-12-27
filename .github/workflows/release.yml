@@ -132,7 +132,7 @@ jobs:
             os: ${{ inputs.macos_runner || 'macos-15' }}
             asset_suffix: macos-arm64
           - name: Windows x64
-            os: windows-latest
+            os: windows-2022
             asset_suffix: windows-x64
     runs-on: ${{ matrix.os }}
     steps:
@@ -331,6 +331,9 @@ jobs:
           $env:LUMEN_STARTUP_TRACE = "1"
           $env:QSG_RHI_BACKEND = "d3d11"
           $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = "1"
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
           $start = Get-Date
           $viewer = Start-Process -FilePath "dist\Lumen-windows-x64\Lumen.exe" -PassThru -WindowStyle Hidden -ArgumentList @(
             "--screenshot", "`"$env:RUNNER_TEMP\lumen-first-frame.png`"", "--screenshot-native", "--screenshot-delay", "1800",

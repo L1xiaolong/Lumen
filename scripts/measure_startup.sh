@@ -42,9 +42,17 @@ binary="$app/Contents/MacOS/Lumen"
 for i in $(seq "$runs"); do
     mkdir -p /tmp/lumen-startup-measure
     screenshot="/tmp/lumen-startup-measure/run-$i.png"
-    rm -f "$screenshot"
-    LUMEN_STARTUP_TRACE=1 "$binary" --screenshot "$screenshot" --screenshot-native \
-        --screenshot-delay "$delay" "${launch[@]}" >/dev/null 2>&1
+    stderr_log="/tmp/lumen-startup-measure/run-$i.log"
+    rm -f "$screenshot" "$stderr_log"
+    if ! env -u QT_PLUGIN_PATH -u QML_IMPORT_PATH -u QML2_IMPORT_PATH \
+        -u DYLD_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH \
+        LUMEN_STARTUP_TRACE=1 "$binary" --screenshot "$screenshot" --screenshot-native \
+        --screenshot-delay "$delay" "${launch[@]}" >"$stderr_log" 2>&1; then
+        status=$?
+        echo "run $i: packaged app exited with status $status" >&2
+        cat "$stderr_log" >&2
+        exit "$status"
+    fi
 
     session="$(ls -t "$diagnostics_root" 2>/dev/null | head -1)"
     if [[ -z "$session" ]]; then
