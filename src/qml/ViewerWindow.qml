@@ -63,9 +63,7 @@ ApplicationWindow {
     minimumWidth: 540
     minimumHeight: 420
     flags: host.windowChrome.supported
-           ? Qt.Window | Qt.FramelessWindowHint | Qt.WindowSystemMenuHint
-             | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
-             | Qt.WindowCloseButtonHint
+           ? host.windowChrome.customWindowFlags
            : (PlatformInfo.isMacOS
               ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
               : Qt.Window)

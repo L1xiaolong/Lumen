@@ -59,6 +59,32 @@ QPoint center(const QQuickItem& item) {
     return item.mapToScene(item.boundingRect().center()).toPoint();
 }
 
+#ifdef Q_OS_WIN
+int testBrowserCaption(QQuickWindow& window) {
+    if (QGuiApplication::platformName() != QStringLiteral("windows")) return 0;
+    const auto flags = window.flags();
+    if (!flags.testFlag(Qt::FramelessWindowHint) || flags.testFlag(Qt::ExpandedClientAreaHint))
+        return failure("browser can display a second caption over the QML buttons");
+
+    const auto hwnd = reinterpret_cast<HWND>(window.winId());
+    const auto checkButton = [&](const QString& name, int expectedHit) {
+        auto* button = findVisibleItem(window.contentItem(), [&](const QQuickItem* item) {
+            return item->objectName() == name;
+        });
+        if (!button) return false;
+        const QPoint point = center(*button) * window.devicePixelRatio();
+        POINT screen{point.x(), point.y()};
+        return ClientToScreen(hwnd, &screen) &&
+               SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(screen.x, screen.y)) == expectedHit;
+    };
+    if (!checkButton(QStringLiteral("windowMinimizeButton"), HTMINBUTTON) ||
+        !checkButton(QStringLiteral("windowMaximizeButton"), HTMAXBUTTON) ||
+        !checkButton(QStringLiteral("windowCloseButton"), HTCLOSE))
+        return failure("browser caption buttons are missing or misaligned with native hit targets");
+    return 0;
+}
+#endif
+
 enum class MouseAction { Move, Press, Release };
 
 bool sendNativeMouse(QQuickWindow& window, const QPoint& position, MouseAction action,
@@ -259,6 +285,9 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                     << "active" << window.isActive() << "exposed" << window.isExposed();
         return failure("initial window state was not reached");
     }
+#ifdef Q_OS_WIN
+    if (testBrowserCaption(window)) return 1;
+#endif
     if (qgetenv("LUMEN_FULLSCREEN_TEST_MODE") == "screen-switch")
         return testViewerScreenSwitch(window, fixturePath);
 
@@ -522,6 +551,9 @@ int testFullScreenMenu(QQuickWindow& window, QWindow::Visibility initialVisibili
                     << window.geometry() << "viewer destroyed" << firstViewer.isNull();
         return failure("the browser and its window placement were not restored");
     }
+#ifdef Q_OS_WIN
+    if (testBrowserCaption(window)) return 1;
+#endif
     if (usingGeneratedFixture) {
         const auto* grid = browser->findChild<QQuickItem*>(QStringLiteral("paneContactSheet-0"));
         if (browsePane->selectedPaths() != QStringList{lastViewedPath} || !grid ||

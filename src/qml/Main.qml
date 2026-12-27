@@ -13,12 +13,8 @@ ApplicationWindow {
     minimumWidth: 980
     minimumHeight: 640
     title: qsTr("Lumen")
-    // Keep the title for task switching and accessibility; omit its visible
-    // decoration so the toolbar and system caption occupy a single surface.
     flags: AppRuntime.windowChrome && AppRuntime.windowChrome.supported
-           ? Qt.Window | Qt.CustomizeWindowHint | Qt.WindowSystemMenuHint
-             | Qt.WindowMinimizeButtonHint | Qt.WindowMaximizeButtonHint
-             | Qt.WindowCloseButtonHint | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+           ? AppRuntime.windowChrome.customWindowFlags
            : Qt.Window
     topPadding: 0
     readonly property real unifiedTitleBarHeight: AppRuntime.windowChrome && AppRuntime.windowChrome.supported ? 44 : 0

@@ -8,13 +8,14 @@
 
 namespace mvpview {
 
-// Qt owns the extended client area; QML paints the caption. Native hit targets
+// QML paints the caption of a frameless window. Native hit targets
 // preserve Windows snap/drag gestures without mixing two caption click handlers.
 class WindowChromeController : public QObject, public QAbstractNativeEventFilter {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(bool supported READ supported CONSTANT)
+    Q_PROPERTY(Qt::WindowFlags customWindowFlags READ customWindowFlags CONSTANT)
     Q_PROPERTY(qreal captionButtonsWidth READ captionButtonsWidth NOTIFY metricsChanged)
     Q_PROPERTY(int hoveredCaptionButton READ hoveredCaptionButton NOTIFY captionStateChanged)
     Q_PROPERTY(int pressedCaptionButton READ pressedCaptionButton NOTIFY captionStateChanged)
@@ -24,6 +25,7 @@ public:
     explicit WindowChromeController(QObject* parent = nullptr);
     ~WindowChromeController() override;
     bool supported() const;
+    Qt::WindowFlags customWindowFlags() const;
     qreal captionButtonsWidth() const;
     int hoveredCaptionButton() const { return hoveredButton_; }
     int pressedCaptionButton() const { return pressedButton_; }

@@ -54,6 +54,13 @@ bool WindowChromeController::supported() const {
 #endif
 }
 
+Qt::WindowFlags WindowChromeController::customWindowFlags() const {
+    // ExpandedClientAreaHint creates a second caption overlay on Windows.
+    // Keep the system commands available while QML alone draws the buttons.
+    return Qt::Window | Qt::FramelessWindowHint | Qt::WindowSystemMenuHint
+        | Qt::WindowMinimizeButtonHint | Qt::WindowMaximizeButtonHint | Qt::WindowCloseButtonHint;
+}
+
 qreal WindowChromeController::captionButtonsWidth() const {
     return supported() ? 138 : 0;
 }
@@ -86,7 +93,7 @@ void WindowChromeController::attach(QWindow* window) {
         SetWindowSubclass(hwnd, chromeWindowProc,
                           reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this));
         if (window_->flags().testFlag(Qt::FramelessWindowHint)) {
-            // Keep native resizing and snap on the borderless viewer. WM_NCCALCSIZE
+            // Keep native resizing and snap on frameless windows. WM_NCCALCSIZE
             // below gives the frame pixels back to the Qt Quick scene.
             SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_THICKFRAME);
             SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
@@ -112,25 +119,12 @@ void WindowChromeController::setSuspended(bool suspended) {
     suspended_ = suspended;
     setCaptionState(-1, -1);
 #ifdef Q_OS_WIN
-    if (!window_ || !supported()) return;
-    if (window_->flags().testFlag(Qt::FramelessWindowHint)) {
-        // The viewer owns the whole client area, so opt in to DWM's native
-        // clipping only when floating. Older Windows versions ignore this hint.
-        const DWM_WINDOW_CORNER_PREFERENCE corners =
-            suspended || window_->visibility() == QWindow::Maximized ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
-        DwmSetWindowAttribute(reinterpret_cast<HWND>(nativeHandle_), DWMWA_WINDOW_CORNER_PREFERENCE,
-                              &corners, sizeof(corners));
-        return;
-    }
-    if (!window_->flags().testFlag(Qt::ExpandedClientAreaHint)) return;
-    // ExpandedClientAreaHint also creates Qt's own caption overlay. It must stay
-    // hidden: the QML caption has the same 44px geometry as the toolbar.
-    EnumChildWindows(reinterpret_cast<HWND>(nativeHandle_), [](HWND child, LPARAM) -> BOOL {
-        constexpr LONG_PTR captionStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
-        if ((GetWindowLongPtrW(child, GWL_EXSTYLE) & captionStyle) == captionStyle)
-            ShowWindow(child, SW_HIDE);
-        return TRUE;
-    }, 0);
+    if (!window_ || !supported() || !window_->flags().testFlag(Qt::FramelessWindowHint)) return;
+    // Request DWM's rounded corners only when floating.
+    const DWM_WINDOW_CORNER_PREFERENCE corners =
+        suspended || window_->visibility() == QWindow::Maximized ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
+    DwmSetWindowAttribute(reinterpret_cast<HWND>(nativeHandle_), DWMWA_WINDOW_CORNER_PREFERENCE,
+                          &corners, sizeof(corners));
 #endif
 }
 
