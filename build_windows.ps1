@@ -295,8 +295,9 @@ function Publish-WindowsPackage {
     # codec dependencies beside Lumen.exe so LoadLibrary resolves them on first plugin load.
     $exeDir = Split-Path -Parent $Executable
     $ioCodecsCandidates = @(
-        (Join-Path (Split-Path -Parent $exeDir) "io\codecs"),
-        (Join-Path (Split-Path -Parent (Split-Path -Parent $exeDir)) "io\codecs\$(Split-Path -Leaf $exeDir)")
+        (Join-Path (Split-Path -Parent $exeDir) "src\io\codecs"),
+        (Join-Path (Split-Path -Parent $exeDir) "src\io\codecs\$(Split-Path -Leaf $exeDir)"),
+        (Join-Path $exeDir "src\io\codecs")
     )
     foreach ($ioCodecsDir in $ioCodecsCandidates) {
         if (-not (Test-Path -LiteralPath $ioCodecsDir)) { continue }
