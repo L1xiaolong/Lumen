@@ -201,6 +201,10 @@ if(PACKAGE_PLATFORM STREQUAL "windows")
         "qmltooling"
         "sqldrivers"
         "styles"
+        # windeployqt copies this top-level DLL for the pruned QtQuick/Effects
+        # QML module; remove it before the forbidden-component check runs
+        # (prune_windows_qt_dlls.py removes any other unreachable Qt6 DLLs afterward).
+        "Qt6QuickEffects.dll"
     )
     # Windows uses SChannel for HTTPS; the OpenSSL TLS plugin is redundant.
     remove_plugins("tls" qopensslbackend)
