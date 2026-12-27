@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <setjmp.h>
 #include <vector>
 
@@ -270,85 +271,120 @@ QString rowPath(const QString& directory, PanoramaTile tile) {
     return directory + QStringLiteral("/%1-%2.tiles").arg(tile.level).arg(tile.row);
 }
 
-bool writeTileRow(const QString& directory, int level, int row, int width,
-                  const std::vector<QByteArray>& scanlines, const PanoramaCancelled& cancelled) {
-    const int columns = (width + panoramaTileSize - 1) / panoramaTileSize;
-    QSaveFile file(rowPath(directory, {level, 0, row}));
-    if (!file.open(QIODevice::WriteOnly)) return false;
-    QDataStream stream(&file);
-    stream << rowMagic << quint32(columns);
-    for (int column = 0; column < columns; ++column) stream << quint64(0) << quint32(0);
-    std::vector<std::pair<quint64, quint32>> entries;
-    QByteArray bytes(tileBytes, Qt::Uninitialized);
-    QByteArray compressed(tileBytes, Qt::Uninitialized);
-    for (int column = 0; column < columns; ++column) {
-        if (cancelled()) return false;
-        const int left = ((column * panoramaTileSize - panoramaTileBorder) % width + width) % width;
-        for (int line = 0; line < panoramaTileExtent; ++line) {
-            char* dest = bytes.data() + line * panoramaTileExtent * 4;
-            const QByteArray& source = scanlines[size_t(line)];
-            int copied = 0;
-            int start = left;
-            while (copied < panoramaTileExtent) {
-                const int span = std::min(width - start, panoramaTileExtent - copied);
-                std::memcpy(dest + copied * 4, source.constData() + start * 4, size_t(span * 4));
-                copied += span;
-                start = 0;
-            }
-        }
-        uLongf length = static_cast<uLongf>(tileBytes);
-        const int result = ::compress2(reinterpret_cast<Bytef*>(compressed.data()), &length,
-                                       reinterpret_cast<const Bytef*>(bytes.constData()),
-                                       static_cast<uLong>(tileBytes), 1);
-        const bool useCompressed = result == Z_OK && length < static_cast<uLongf>(tileBytes);
-        const auto payloadLength = useCompressed ? qint64(length) : tileBytes;
-        entries.emplace_back(quint64(file.pos()), quint32(payloadLength));
-        if (file.write(useCompressed ? compressed.constData() : bytes.constData(), payloadLength) != payloadLength)
-            return false;
+struct TileScratch {
+    QByteArray bytes{tileBytes, Qt::Uninitialized};
+    QByteArray compressed{tileBytes, Qt::Uninitialized};
+    z_stream stream{};
+    bool streamReady = false;
+
+    TileScratch() {
+        streamReady = ::deflateInit(&stream, 1) == Z_OK;
     }
-    if (!file.seek(8)) return false;
-    for (const auto& [offset, length] : entries) stream << offset << length;
-    return stream.status() == QDataStream::Ok && file.commit();
-}
+    ~TileScratch() {
+        if (streamReady) ::deflateEnd(&stream);
+    }
+    TileScratch(const TileScratch&) = delete;
+    TileScratch& operator=(const TileScratch&) = delete;
+
+    bool deflate(uLongf& length) {
+        if (!streamReady || ::deflateReset(&stream) != Z_OK) return false;
+        stream.next_in = reinterpret_cast<Bytef*>(bytes.data());
+        stream.avail_in = static_cast<uInt>(tileBytes);
+        stream.next_out = reinterpret_cast<Bytef*>(compressed.data());
+        stream.avail_out = static_cast<uInt>(tileBytes);
+        if (::deflate(&stream, Z_FINISH) != Z_STREAM_END) return false;
+        length = static_cast<uLongf>(stream.total_out);
+        return true;
+    }
+};
 
 class TileLevel {
 public:
     TileLevel(QSize size, int level)
-        : size_(size), level_(level) {
-        lines_.reserve(panoramaTileExtent);
-    }
+        : size_(size),
+          level_(level),
+          rowBytes_(size_t(size.width()) * 4),
+          buffer_(new uchar[size_t(panoramaTileExtent) * rowBytes_]) {}
 
-    bool append(const QByteArray& row, const QString& directory, const PanoramaCancelled& cancelled,
+    bool append(const uchar* row, const QString& directory, TileScratch& scratch,
+                const PanoramaCancelled& cancelled,
                 const std::function<void(int, int)>& rowAvailable) {
         if (sourceRow_ == 0) {
-            for (int border = 0; border < panoramaTileBorder; ++border) lines_.push_back(row);
+            for (int border = 0; border < panoramaTileBorder; ++border) pushLine(row);
         }
-        lines_.push_back(row);
+        pushLine(row);
         ++sourceRow_;
         const bool last = sourceRow_ == size_.height();
-        while (lines_.size() >= panoramaTileExtent || (last && tileRow_ * panoramaTileSize < size_.height())) {
-            while (lines_.size() < panoramaTileExtent) lines_.push_back(row);
-            if (!writeTileRow(directory, level_, tileRow_++, size_.width(), lines_, cancelled))
+        while (count_ >= panoramaTileExtent || (last && tileRow_ * panoramaTileSize < size_.height())) {
+            while (count_ < panoramaTileExtent) pushLine(row);
+            if (!writeTileRow(directory, level_, tileRow_++, size_.width(), scratch, cancelled))
                 return false;
             rowAvailable(level_, tileRow_ - 1);
-            lines_.erase(lines_.begin(), lines_.begin() + panoramaTileSize);
+            head_ = (head_ + size_t(panoramaTileSize)) % size_t(panoramaTileExtent);
+            count_ -= panoramaTileSize;
         }
         return true;
     }
 
 private:
+    const uchar* lineAt(int index) const {
+        return buffer_.get() + ((head_ + size_t(index)) % size_t(panoramaTileExtent)) * rowBytes_;
+    }
+
+    void pushLine(const uchar* row) {
+        uchar* dest = buffer_.get() + ((head_ + size_t(count_)) % size_t(panoramaTileExtent)) * rowBytes_;
+        std::memcpy(dest, row, rowBytes_);
+        ++count_;
+    }
+
+    bool writeTileRow(const QString& directory, int level, int row, int width,
+                      TileScratch& scratch, const PanoramaCancelled& cancelled) const {
+        const int columns = (width + panoramaTileSize - 1) / panoramaTileSize;
+        QSaveFile file(rowPath(directory, {level, 0, row}));
+        if (!file.open(QIODevice::WriteOnly)) return false;
+        QDataStream stream(&file);
+        stream << rowMagic << quint32(columns);
+        for (int column = 0; column < columns; ++column) stream << quint64(0) << quint32(0);
+        std::vector<std::pair<quint64, quint32>> entries;
+        for (int column = 0; column < columns; ++column) {
+            if (cancelled()) return false;
+            const int left = ((column * panoramaTileSize - panoramaTileBorder) % width + width) % width;
+            for (int line = 0; line < panoramaTileExtent; ++line) {
+                char* dest = scratch.bytes.data() + line * panoramaTileExtent * 4;
+                const uchar* source = lineAt(line);
+                int copied = 0;
+                int start = left;
+                while (copied < panoramaTileExtent) {
+                    const int span = std::min(width - start, panoramaTileExtent - copied);
+                    std::memcpy(dest + copied * 4, source + start * 4, size_t(span * 4));
+                    copied += span;
+                    start = 0;
+                }
+            }
+            uLongf length = 0;
+            const bool useCompressed = scratch.deflate(length) && length < static_cast<uLongf>(tileBytes);
+            const auto payloadLength = useCompressed ? qint64(length) : tileBytes;
+            entries.emplace_back(quint64(file.pos()), quint32(payloadLength));
+            if (file.write(useCompressed ? scratch.compressed.constData() : scratch.bytes.constData(),
+                           payloadLength) != payloadLength)
+                return false;
+        }
+        if (!file.seek(8)) return false;
+        for (const auto& [offset, length] : entries) stream << offset << length;
+        return stream.status() == QDataStream::Ok && file.commit();
+    }
+
     QSize size_;
     int level_;
+    size_t rowBytes_;
+    std::unique_ptr<uchar[]> buffer_;
+    size_t head_ = 0;
+    int count_ = 0;
     int sourceRow_ = 0;
     int tileRow_ = 0;
-    std::vector<QByteArray> lines_;
 };
 
-QByteArray downsampleRow(const QByteArray& top, const QByteArray& bottom, int width) {
-    QByteArray result(((width + 1) / 2) * 4, Qt::Uninitialized);
-    const auto* a = reinterpret_cast<const uchar*>(top.constData());
-    const auto* b = reinterpret_cast<const uchar*>(bottom.constData());
-    auto* output = reinterpret_cast<uchar*>(result.data());
+void downsampleRow(const uchar* a, const uchar* b, int width, uchar* output) {
     for (int x = 0; x < width; x += 2) {
         const int next = (x + 1) % width;
         for (int c = 0; c < 3; ++c)
@@ -356,7 +392,6 @@ QByteArray downsampleRow(const QByteArray& top, const QByteArray& bottom, int wi
                                               b[x * 4 + c] + b[next * 4 + c] + 2) / 4);
         output[(x / 2) * 4 + 3] = 255;
     }
-    return result;
 }
 
 QReadWriteLock& panoramaCacheLock() {
@@ -679,26 +714,35 @@ bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info, const QSt
     }
 
     std::vector<TileLevel> levels;
-    std::vector<QByteArray> evenRows(size_t(sizes.size()));
+    levels.reserve(size_t(sizes.size()));
+    std::vector<std::unique_ptr<uchar[]>> evenRows(size_t(sizes.size()));
+    std::vector<std::unique_ptr<uchar[]>> downRows(size_t(sizes.size()));
     std::vector<int> processed(size_t(sizes.size()), 0);
-    for (int level = 0; level < sizes.size(); ++level) levels.emplace_back(sizes[level], level);
+    for (int level = 0; level < sizes.size(); ++level) {
+        levels.emplace_back(sizes[level], level);
+        evenRows[size_t(level)].reset(new uchar[size_t(sizes[level].width()) * 4]);
+        if (level + 1 < sizes.size())
+            downRows[size_t(level)].reset(new uchar[size_t(sizes[level + 1].width()) * 4]);
+    }
+    std::unique_ptr<uchar[]> inputRow(new uchar[size_t(info.size.width()) * 4]);
+    TileScratch scratch;
 
     for (int y = 0; y < info.size.height(); ++y) {
         if (cancelled()) return false;
-        QByteArray row(info.size.width() * 4, Qt::Uninitialized);
-        if (!reader.read(reinterpret_cast<uchar*>(row.data()))) return false;
+        if (!reader.read(inputRow.get())) return false;
+        const uchar* current = inputRow.get();
         for (size_t level = 0; level < levels.size(); ++level) {
-            if (!levels[level].append(row, directory, cancelled, rowAvailable)) return false;
+            if (!levels[level].append(current, directory, scratch, cancelled, rowAvailable)) return false;
             if (level + 1 == levels.size()) break;
             const QSize size = sizes[qsizetype(level)];
             const int index = processed[level]++;
             if (index % 2 == 0 && index + 1 < size.height()) {
-                evenRows[level] = std::move(row);
+                std::memcpy(evenRows[level].get(), current, size_t(size.width()) * 4);
                 break;
             }
-            const auto& prior = index % 2 == 0 ? row : evenRows[level];
-            row = downsampleRow(prior, row, size.width());
-            evenRows[level].clear();
+            const uchar* prior = index % 2 == 0 ? current : evenRows[level].get();
+            downsampleRow(prior, current, size.width(), downRows[level].get());
+            current = downRows[level].get();
         }
     }
     if (cancelled() || !reader.finish() || panoramaCacheDirectory(path) != sourceIdentity) return false;
