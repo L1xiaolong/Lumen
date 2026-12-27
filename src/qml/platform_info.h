@@ -19,7 +19,7 @@ namespace mvpview {
 
 // Centralized OS capability, naming, and path-helper singleton for QML.
 // Replaces scattered Qt.platform.os checks and JS path/URL regexes.
-class PlatformInfo final : public QObject {
+class PlatformInfo : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON

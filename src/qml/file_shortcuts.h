@@ -8,7 +8,7 @@
 
 namespace mvpview {
 
-class FileShortcuts final : public QObject {
+class FileShortcuts : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_SINGLETON
