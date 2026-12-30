@@ -6,7 +6,6 @@
 #include "qml/image_clipboard.h"
 #include "qml/image_properties_controller.h"
 #include "qml/raw_parameters_controller.h"
-#include "qml/window_chrome_controller.h"
 
 #include <QFileSystemWatcher>
 #include <QPointer>
@@ -32,7 +31,6 @@ class StandaloneViewer final : public QObject {
     Q_PROPERTY(bool includeSiblings READ includeSiblings NOTIFY includeSiblingsChanged)
     Q_PROPERTY(bool active READ isActive NOTIFY activeChanged)
     Q_PROPERTY(bool fullScreen READ fullScreen NOTIFY fullScreenChanged)
-    Q_PROPERTY(mvpview::WindowChromeController* windowChrome READ windowChrome CONSTANT)
     Q_PROPERTY(bool canUndoOperation READ canUndoOperation NOTIFY undoStateChanged)
     Q_PROPERTY(bool canRedoOperation READ canRedoOperation NOTIFY undoStateChanged)
 
@@ -49,8 +47,6 @@ public:
     bool isActive() const;
     bool fullScreen() const { return fullScreen_; }
     bool inNativeFullScreenTransition() const;
-    bool hasImmersiveTitlebar() const;
-    WindowChromeController* windowChrome() { return &windowChrome_; }
     QString currentPath() const { return controller_.currentPath(); }
     bool canUndoOperation() const;
     bool canRedoOperation() const;
@@ -59,7 +55,6 @@ public:
     Q_INVOKABLE void setFullScreen(bool fullScreen);
     Q_INVOKABLE void toggleFullScreen();
     Q_INVOKABLE void exitFullScreen();
-    Q_INVOKABLE void setHudVisible(bool visible);
     Q_INVOKABLE void close();
     void releaseForStandby();
     void reloadIfCurrent(const QString& path);
@@ -70,7 +65,6 @@ public:
     Q_INVOKABLE void openFiles(const QList<QUrl>& urls);
     Q_INVOKABLE QStringList imageFilters() const;
     Q_INVOKABLE void openInWorkspace();
-    Q_INVOKABLE void openCompare();
     Q_INVOKABLE void reportImageDrawn();
 
 signals:
@@ -85,7 +79,6 @@ signals:
     void sessionImageDrawn();
     void closed();
     void workspaceRequested(const QString& path);
-    void compareRequested(const QStringList& paths);
 
 private:
 #if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
@@ -113,7 +106,6 @@ private:
     QFileSystemWatcher siblingWatcher_;
     QTimer siblingRefreshTimer_;
     FullScreenPresentationController presentation_;
-    WindowChromeController windowChrome_;
     std::unique_ptr<QQmlComponent> windowComponent_;
     std::unique_ptr<QQuickWindow> window_;
 #ifdef Q_OS_MACOS
@@ -134,7 +126,6 @@ private:
     int initialNavigation_ = 0;
     bool includeSiblings_ = false;
     bool fullScreen_ = false;
-    bool hudVisible_ = false;
     bool windowMaximized_ = false;
     bool maximizedBeforeFullScreen_ = false;
     bool restoringFromFullScreen_ = false;

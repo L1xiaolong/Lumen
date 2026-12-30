@@ -7,5 +7,7 @@ ThumbnailBadge {
     Accessible.name: qsTr("Possible 360° panorama")
     text: "360"
     color: Theme.inspectionOverlayMuted
-    textColor: "#FFFFFF"
+    textColor: Theme.inspectionText
+    border.width: 1
+    border.color: Theme.inspectionOverlayBorder
 }

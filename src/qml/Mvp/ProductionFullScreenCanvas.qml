@@ -10,7 +10,6 @@ ImageCanvas {
     property bool pixelValueEnabled: true
     signal contextMenuRequested(point position)
     signal closeRequested()
-    presentationMode: 0
     viewSynchronized: false
     pixelInspectionEnabled: pixelValueEnabled
     backgroundColor: Theme.canvasBackground

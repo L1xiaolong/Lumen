@@ -53,15 +53,15 @@ void syncNativeWindowBackground(NSWindow* nsWindow, QWindow* window) {
                                                    alpha:color.alphaF()];
 }
 
-void applyFullBleedTitlebarAppearance(NSWindow* nsWindow, QWindow* window) {
+void applyStandardTitlebarAppearance(NSWindow* nsWindow, QWindow* window) {
     if (!nsWindow) return;
-    if (nsWindow.toolbar) nsWindow.toolbar = nil;
-    if (!nsWindow.titlebarAppearsTransparent) nsWindow.titlebarAppearsTransparent = YES;
-    if (nsWindow.titleVisibility != NSWindowTitleHidden) nsWindow.titleVisibility = NSWindowTitleHidden;
-    if (nsWindow.titlebarSeparatorStyle != NSTitlebarSeparatorStyleNone) {
-        nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    if (nsWindow.titlebarAppearsTransparent) nsWindow.titlebarAppearsTransparent = NO;
+    if (nsWindow.titleVisibility != NSWindowTitleVisible) nsWindow.titleVisibility = NSWindowTitleVisible;
+    if (nsWindow.titlebarSeparatorStyle != NSTitlebarSeparatorStyleAutomatic) {
+        nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
     }
     nsWindow.movableByWindowBackground = NO;
+    setTrafficLightsAlphaImmediate(nsWindow, 1.0);
     syncNativeWindowBackground(nsWindow, window);
 }
 } // namespace
@@ -161,7 +161,6 @@ void FullScreenPresentationController::observeNativeWindow(void* rawWindow) {
         self->borderlessFullScreen_ = false;
         self->setActive(false);
         NSWindow* enteredWindow = static_cast<NSWindow*>(note.object);
-        applyFullBleedTitlebarAppearance(enteredWindow, self->window_.data());
         setTrafficLightsAlphaImmediate(enteredWindow, 1.0);
         emit self->nativeSystemFullScreenChanged(true);
         if (self->pendingExitNativeSystemFullScreen_) {
@@ -172,12 +171,11 @@ void FullScreenPresentationController::observeNativeWindow(void* rawWindow) {
             });
         }
     });
-    addObserver(2, NSWindowWillExitFullScreenNotification, ^(NSNotification* note) {
+    addObserver(2, NSWindowWillExitFullScreenNotification, ^(NSNotification*) {
         if (!self) return;
         self->nativeTransition_ = NativeTransition::Exiting;
         self->pendingExitNativeSystemFullScreen_ = false;
         self->nativeTransitionTimer_.restart();
-        applyFullBleedTitlebarAppearance(static_cast<NSWindow*>(note.object), self->window_.data());
         emit self->nativeSystemFullScreenWillExit();
     });
     addObserver(3, NSWindowDidExitFullScreenNotification, ^(NSNotification*) {
@@ -240,21 +238,7 @@ bool FullScreenPresentationController::isNativeFullScreenTransitioning(QWindow* 
 #endif
 }
 
-bool FullScreenPresentationController::hasImmersiveTitlebar(QWindow* window) const {
-#ifdef Q_OS_MACOS
-    NSWindow* nsWindow = nativeWindowFor(window);
-    if (!nsWindow) return false;
-    return (nsWindow.styleMask & NSWindowStyleMaskFullSizeContentView) != 0 &&
-           nsWindow.titlebarAppearsTransparent &&
-           nsWindow.titleVisibility == NSWindowTitleHidden &&
-           nsWindow.titlebarSeparatorStyle == NSTitlebarSeparatorStyleNone;
-#else
-    Q_UNUSED(window);
-    return true;
-#endif
-}
-
-void FullScreenPresentationController::configureFullBleedViewerWindow(QWindow* window) {
+void FullScreenPresentationController::configureStandardViewerWindow(QWindow* window) {
 #ifdef Q_OS_MACOS
     NSWindow* nsWindow = nativeWindowFor(window);
     if (!nsWindow) return;
@@ -265,13 +249,12 @@ void FullScreenPresentationController::configureFullBleedViewerWindow(QWindow* w
     if (!hasNativeFullScreenStyleMask(nsWindow) && !isNativeFullScreenTransitioning(window)) {
         const NSWindowStyleMask desiredMask =
             NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
-            NSWindowStyleMaskFullSizeContentView;
+            NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
         if (nsWindow.styleMask != desiredMask) {
             nsWindow.styleMask = desiredMask;
         }
     }
-    applyFullBleedTitlebarAppearance(nsWindow, window);
+    applyStandardTitlebarAppearance(nsWindow, window);
 #else
     Q_UNUSED(window);
 #endif
@@ -282,27 +265,6 @@ void FullScreenPresentationController::syncViewerBackgroundColor(QWindow* window
     syncNativeWindowBackground(nativeWindowFor(window), window);
 #else
     Q_UNUSED(window);
-#endif
-}
-
-void FullScreenPresentationController::setNativeTrafficLightsAlpha(QWindow* window, qreal alpha) {
-#ifdef Q_OS_MACOS
-    NSWindow* nsWindow = nativeWindowFor(window);
-    if (!nsWindow) return;
-    const CGFloat target = hasNativeFullScreenStyleMask(nsWindow)
-        ? 1.0
-        : std::clamp<CGFloat>(alpha, 0.0, 1.0);
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-        context.duration = target > 0.5 ? 0.16 : 0.28;
-        for (NSWindowButton type : {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton}) {
-            if (NSButton* button = [nsWindow standardWindowButton:type]) {
-                button.animator.alphaValue = target;
-            }
-        }
-    }];
-#else
-    Q_UNUSED(window);
-    Q_UNUSED(alpha);
 #endif
 }
 
@@ -340,7 +302,7 @@ bool FullScreenPresentationController::enterNativeBorderlessFullScreen(QWindow* 
 #endif
 }
 
-void FullScreenPresentationController::exitNativeBorderlessFullScreen(QWindow* window, bool hudVisible) {
+void FullScreenPresentationController::exitNativeBorderlessFullScreen(QWindow* window) {
 #ifdef Q_OS_MACOS
     setActive(false);
     NSWindow* nsWindow = nativeWindowFor(window);
@@ -357,20 +319,19 @@ void FullScreenPresentationController::exitNativeBorderlessFullScreen(QWindow* w
         hasSavedFrame_ = false;
         return;
     }
-    configureFullBleedViewerWindow(window);
+    configureStandardViewerWindow(window);
     if (hasSavedFrame_) {
         const NSRect restore = NSMakeRect(savedFrameX_, savedFrameY_, savedFrameW_, savedFrameH_);
         hasSavedFrame_ = false;
         [nsWindow setFrame:restore display:YES];
     }
     borderlessFullScreen_ = false;
-    setTrafficLightsAlphaImmediate(nsWindow, hudVisible ? 1.0 : 0.0);
+    setTrafficLightsAlphaImmediate(nsWindow, 1.0);
     if (window->isVisible()) {
         [nsWindow makeKeyAndOrderFront:nil];
     }
 #else
     Q_UNUSED(window);
-    Q_UNUSED(hudVisible);
 #endif
 }
 

@@ -8,9 +8,11 @@ Rectangle {
 
     required property var controller
     property int slot: 0
-    readonly property color plotFillColor: "#40E8ECEF"
-    readonly property color plotStrokeColor: "#E6F4F4F6"
-    readonly property color gridColor: "#14FFFFFF"
+    readonly property color plotFillColor: Theme.darkMode ? "#40E8ECEF" : "#2E18181B"
+    readonly property color plotStrokeColor: Theme.darkMode ? "#E6F4F4F6" : "#D918181B"
+    readonly property color gridColor: Theme.darkMode ? "#14FFFFFF" : "#12000000"
+    readonly property bool themeDark: Theme.darkMode
+    onThemeDarkChanged: graph.requestPaint()
     readonly property var histogramData: {
         const rev = root.controller ? root.controller.histogramRevision : 0
         const paths = root.controller ? root.controller.paths : []

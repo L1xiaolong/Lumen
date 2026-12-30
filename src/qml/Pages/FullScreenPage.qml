@@ -21,7 +21,6 @@ Item {
                                   settingsController.smoothDisplay === undefined)
                                  ? true : settingsController.smoothDisplay
     property string iconPrefix: Theme.iconPrefix
-    readonly property string studioIconPrefix: "image://icons/dark/"
     property string hoveredPixelText: ""
     readonly property string pixelText: hasPixelReadout ? hoveredPixelText : qsTr("Move over the image")
     property bool hasPixelReadout: false
@@ -49,10 +48,8 @@ Item {
     property bool standaloneMode: false
     property bool windowedMode: false
     property bool actualPixelsAllowed: true
-    property bool canCompareSelection: false
     signal openFilePickerRequested()
     signal openInWorkspaceRequested()
-    signal compareRequested()
     signal toggleFullScreenRequested()
     signal exitFullScreenRequested()
     OrganizeDialog { id: organizeDialog; workspace: root.workspaceController }
@@ -363,10 +360,9 @@ Item {
 
             AppIconButton {
                 objectName: "previousFrame"
-                forceDark: true
                 toolTipText: qsTr("Previous frame")
                 shortcutText: qsTr("Up")
-                iconSource: root.studioIconPrefix + "up.svg"
+                iconSource: root.iconPrefix + "up.svg"
                 enabled: root.frameIndex > 0
                 onClicked: root.controller.showFrame(root.frameIndex - 1)
             }
@@ -384,10 +380,9 @@ Item {
 
             AppIconButton {
                 objectName: "nextFrame"
-                forceDark: true
                 toolTipText: qsTr("Next frame")
                 shortcutText: qsTr("Down")
-                iconSource: root.studioIconPrefix + "down.svg"
+                iconSource: root.iconPrefix + "down.svg"
                 enabled: root.frameIndex + 1 < root.frameCount
                 onClicked: root.controller.showFrame(root.frameIndex + 1)
             }
@@ -571,7 +566,7 @@ Item {
                 wrapMode: Text.Wrap
                 text: root.imageError.length > 0
                       ? root.imageError : qsTr("Loading %1…").arg(root.controller.fileName)
-                color: root.imageError.length > 0 ? "#F17A7A" : Theme.inspectionText
+                color: root.imageError.length > 0 ? Theme.danger : Theme.inspectionText
                 font.family: Theme.uiFont
                 font.pixelSize: 12
             }
@@ -614,11 +609,6 @@ Item {
             enabled: !!root.controller.currentPath
             text: qsTr("Open in Lumen workspace")
             onTriggered: root.openInWorkspaceRequested()
-        }
-        AppMenuItem {
-            visible: root.standaloneMode && root.canCompareSelection
-            text: qsTr("Compare opened images")
-            onTriggered: root.compareRequested()
         }
         AppMenuSeparator { visible: root.standaloneMode }
         AppMenuItem {

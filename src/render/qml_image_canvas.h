@@ -17,11 +17,6 @@ namespace mvpview {
 // full-resolution GPU RAW/YUV/Bayer path used by ImageCanvas.
 class QmlImageCanvas : public QQuickRhiItem {
     Q_OBJECT
-    Q_PROPERTY(int presentationMode READ presentationMode WRITE setPresentationMode NOTIFY
-                   presentationModeChanged)
-    Q_PROPERTY(
-        qreal compareAmount READ compareAmount WRITE setCompareAmount NOTIFY compareAmountChanged)
-    Q_PROPERTY(qreal dividerPosition READ dividerPosition NOTIFY dividerPositionChanged)
     Q_PROPERTY(
         bool viewSynchronized READ synchronized WRITE setSynchronized NOTIFY synchronizedChanged)
     Q_PROPERTY(int imageCount READ imageCount NOTIFY imageCountChanged)
@@ -43,9 +38,6 @@ class QmlImageCanvas : public QQuickRhiItem {
     explicit QmlImageCanvas(QQuickItem* parent = nullptr);
     ~QmlImageCanvas() override;
 
-    int presentationMode() const { return presentationMode_; }
-    qreal compareAmount() const { return compareAmount_; }
-    qreal dividerPosition() const;
     bool synchronized() const { return synchronized_; }
     int imageCount() const { return static_cast<int>(frames_.size()); }
     int navigationRevision() const { return navigationRevision_; }
@@ -59,8 +51,6 @@ class QmlImageCanvas : public QQuickRhiItem {
     const QVector<ImageFramePtr>& frames() const { return frames_; }
     const RasterViewport& rasterViewport(int slot) const { return rasterViewports_[size_t(slot)]; }
 
-    void setPresentationMode(int mode);
-    void setCompareAmount(qreal amount);
     void setSynchronized(bool enabled);
     void setHoldCandidate(bool active);
     void setBackgroundColor(const QColor& color);
@@ -90,9 +80,6 @@ class QmlImageCanvas : public QQuickRhiItem {
   signals:
     // Delivered on the GUI thread after rendering the current image at the current size.
     void imageFrameRendered();
-    void presentationModeChanged();
-    void compareAmountChanged();
-    void dividerPositionChanged();
     void synchronizedChanged();
     void imageCountChanged();
     void navigationRevisionChanged();
@@ -126,12 +113,9 @@ class QmlImageCanvas : public QQuickRhiItem {
     // without repeating the request.
     QVector<const ImageFrame*> probeFullResolutionRequested_;
     SyncGroup syncGroup_;
-    int presentationMode_ = 0;
-    qreal compareAmount_ = 0.5;
     bool synchronized_ = true;
     bool holdCandidate_ = false;
     bool dragging_ = false;
-    bool dividerDragging_ = false;
     bool windowMoveCandidate_ = false;
     int activeSlot_ = -1;
     QPointF lastMousePosition_;
@@ -158,7 +142,6 @@ class QmlImageCanvas : public QQuickRhiItem {
 
     QRectF cellRect(int slot) const;
     int slotAt(const QPointF& position) const;
-    QPointF normalizedPoint(int slot, const QPointF& position) const;
     double fitScaleForSlot(int slot) const;
     ViewState resolvedViewState(int slot, ViewState state) const;
     void setViewState(int slot, const ViewState& state, bool notify = true,

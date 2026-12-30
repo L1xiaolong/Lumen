@@ -528,14 +528,6 @@ int runApplication(int argc,
                     viewer->setPresentationActive(true);
                 }
             });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::compareRequested, &app, [&](const QStringList& paths) {
-                if (viewer) viewer->setPresentationActive(false);
-                if (showWorkspace(QFileInfo(paths.first()).absolutePath(), {}, paths)) {
-                    if (viewer) viewer->close();
-                } else if (viewer && viewer->window() && viewer->window()->isVisible()) {
-                    viewer->setPresentationActive(true);
-                }
-            });
             QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, &app, [&] {
                 systemSelectionTimer.stop();
                 systemSelection.clear();

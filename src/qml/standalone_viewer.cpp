@@ -187,11 +187,6 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
                                    AppSettings& settings)
     : engine_(engine), loader_(loader), settings_(settings), controller_(loader), properties_(loader),
       rawParameters_(loader), clipboard_(loader) {
-#ifdef Q_OS_WIN
-    // Qt can deliver pending move/resize signals after Windows has already maximized.
-    connect(&windowChrome_, &WindowChromeController::aboutToChangeWindowState,
-            this, &StandaloneViewer::recordWindowGeometry);
-#endif
     siblingRefreshTimer_.setSingleShot(true);
     connect(&siblingRefreshTimer_, &QTimer::timeout, this, &StandaloneViewer::scanSiblings);
     connect(&siblingWatcher_, &QFileSystemWatcher::directoryChanged, this, [this](const QString& dir) {
@@ -298,8 +293,7 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
             }
             windowMaximized_ = window_->visibility() == QWindow::Maximized;
             if (window_->isVisible()) {
-                presentation_.configureFullBleedViewerWindow(window_.get());
-                presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                presentation_.configureStandardViewerWindow(window_.get());
                 if (!windowMaximized_) recordWindowGeometry();
             }
         }
@@ -309,7 +303,6 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
 
 StandaloneViewer::~StandaloneViewer() {
     presentation_.detachWindow();
-    windowChrome_.attach(nullptr);
 }
 
 bool StandaloneViewer::isActive() const {
@@ -318,10 +311,6 @@ bool StandaloneViewer::isActive() const {
 
 bool StandaloneViewer::inNativeFullScreenTransition() const {
     return window_ && presentation_.isNativeFullScreenTransitioning(window_.get());
-}
-
-bool StandaloneViewer::hasImmersiveTitlebar() const {
-    return window_ && presentation_.hasImmersiveTitlebar(window_.get());
 }
 
 bool StandaloneViewer::canUndoOperation() const {
@@ -401,7 +390,7 @@ void StandaloneViewer::recordWindowGeometry() {
     }
 #ifdef Q_OS_WIN
     // Native resize notifications can precede Qt's visibilityChanged signal.
-    if (window_->handle() && windowChrome_.supported()) {
+    if (window_->handle() && QGuiApplication::platformName() == QStringLiteral("windows")) {
         const auto hwnd = reinterpret_cast<HWND>(window_->winId());
         if (IsZoomed(hwnd) || IsIconic(hwnd)) return;
     }
@@ -430,7 +419,6 @@ void StandaloneViewer::setFullScreenState(bool fullScreen) {
             controller_.fitImage();
         }
     }
-    windowChrome_.setSuspended(fullScreen_);
 }
 
 void StandaloneViewer::setFullScreen(bool fullScreen) {
@@ -457,7 +445,7 @@ void StandaloneViewer::setFullScreen(bool fullScreen) {
     } else {
         if (presentation_.isBorderlessFullScreen()) {
             restoringGeometry_ = true;
-            presentation_.exitNativeBorderlessFullScreen(window_.get(), hudVisible_);
+            presentation_.exitNativeBorderlessFullScreen(window_.get());
             setFullScreenState(false);
             restoringGeometry_ = false;
             window_->raise();
@@ -515,13 +503,6 @@ void StandaloneViewer::exitFullScreen() {
     if (fullScreen_) setFullScreen(false);
 }
 
-void StandaloneViewer::setHudVisible(bool visible) {
-    hudVisible_ = visible;
-    if (window_ && window_->isVisible() && !fullScreen_) {
-        presentation_.setNativeTrafficLightsAlpha(window_.get(), visible ? 1.0 : 0.0);
-    }
-}
-
 void StandaloneViewer::preloadWindow() {
     if (!window_ && !windowComponent_) {
         windowComponent_ = std::make_unique<QQmlComponent>(
@@ -536,7 +517,6 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         (presentation_.isNativeSystemFullScreen(window_.get()) ||
          presentation_.isNativeFullScreenTransitioning(window_.get()))) {
         presentation_.detachWindow();
-        windowChrome_.attach(nullptr);
         window_.reset();
     }
 #endif
@@ -632,9 +612,6 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 if (!fullScreen_) maximizedBeforeFullScreen_ = windowMaximized_;
                 restoringFromFullScreen_ = false;
                 setFullScreenState(true);
-#ifdef Q_OS_MACOS
-                presentation_.setNativeTrafficLightsAlpha(window_.get(), 1.0);
-#endif
             } else if (visibility == QWindow::Windowed) {
                 const bool wasFullScreen = fullScreen_;
                 setFullScreenState(false);
@@ -649,8 +626,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 }
 #ifdef Q_OS_MACOS
                 if (wasFullScreen) {
-                    presentation_.configureFullBleedViewerWindow(window_.get());
-                    presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                    presentation_.configureStandardViewerWindow(window_.get());
                 }
 #else
                 Q_UNUSED(wasFullScreen);
@@ -662,8 +638,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 windowMaximized_ = true;
 #ifdef Q_OS_MACOS
                 if (wasFullScreen) {
-                    presentation_.configureFullBleedViewerWindow(window_.get());
-                    presentation_.setNativeTrafficLightsAlpha(window_.get(), hudVisible_ ? 1.0 : 0.0);
+                    presentation_.configureStandardViewerWindow(window_.get());
                 }
 #else
                 Q_UNUSED(wasFullScreen);
@@ -695,7 +670,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 presentation_.isNativeSystemFullScreen(window_.get()) ||
                 presentation_.isNativeFullScreenTransitioning(window_.get());
             if (presentation_.isBorderlessFullScreen()) {
-                presentation_.exitNativeBorderlessFullScreen(window_.get(), false);
+                presentation_.exitNativeBorderlessFullScreen(window_.get());
             } else {
                 presentation_.setActive(false);
             }
@@ -734,10 +709,8 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         window_->setGeometry(initialGeometry);
         if (createWindow) {
             window_->create();
-            presentation_.configureFullBleedViewerWindow(window_.get());
+            presentation_.configureStandardViewerWindow(window_.get());
             window_->setGeometry(initialGeometry);
-            windowChrome_.attach(window_.get());
-            windowChrome_.setSuspended(false);
         }
         restoringGeometry_ = false;
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.surface_created"));
@@ -879,7 +852,6 @@ void StandaloneViewer::close() {
 void StandaloneViewer::releaseForStandby() {
     if (!window_ || window_->isVisible()) return;
     presentation_.detachWindow();
-    windowChrome_.attach(nullptr);
     properties_.clear();
     rawParameters_.clear();
     // Releasing the hidden window drops its Metal swapchain, scene graph, and
@@ -946,11 +918,6 @@ QStringList StandaloneViewer::imageFilters() const {
 void StandaloneViewer::openInWorkspace() {
     const QString path = controller_.currentPath();
     if (!path.isEmpty()) emit workspaceRequested(path);
-}
-
-void StandaloneViewer::openCompare() {
-    const auto paths = controller_.paths();
-    if (!includeSiblings_ && paths.size() >= 2 && paths.size() <= 4) emit compareRequested(paths);
 }
 
 } // namespace mvpview

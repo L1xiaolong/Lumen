@@ -703,12 +703,6 @@ Choose another folder or drop images here</source>
     <context>
         <name>ComparePage</name>
         <message>
-            <location filename="../Pages/ComparePage.qml" line="437" />
-            <location filename="../Pages/ComparePage.qml" line="441" />
-            <source>Vertical split</source>
-            <translation>垂直分割</translation>
-        </message>
-        <message>
             <location filename="../Pages/ComparePage.qml" line="537" />
             <source>Fit all images</source>
             <translation>适应全部图片</translation>
@@ -777,51 +771,9 @@ Choose another folder or drop images here</source>
             <translation>正在加载…</translation>
         </message>
         <message>
-            <location filename="../Pages/ComparePage.qml" line="282" />
-            <location filename="../Pages/ComparePage.qml" line="284" />
-            <source>Back to browse</source>
-            <translation>返回浏览</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="393" />
-            <source>Side by side · Hold %1 while zooming or panning to adjust one image</source>
-            <translation>并排显示 · 缩放或平移时按住 %1 可单独调整一张图片</translation>
-        </message>
-        <message>
             <location filename="../Pages/ComparePage.qml" line="546" />
             <source>100% (1:1)</source>
             <translation>100%（1:1）</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="307" />
-            <source>Back</source>
-            <translation>返回</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="346" />
-            <source>%1 images · Split</source>
-            <translation>%1 张图 · 分屏拉帘</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="348" />
-            <source>%1 images · Synced</source>
-            <translation>%1 张图 · 同步缩放</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="349" />
-            <source>%1 images · Free pan</source>
-            <translation>%1 张图 · 自由平移</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="389" />
-            <location filename="../Pages/ComparePage.qml" line="418" />
-            <source>Side by side</source>
-            <translation>并排对比</translation>
-        </message>
-        <message>
-            <location filename="../Pages/ComparePage.qml" line="465" />
-            <source>Split</source>
-            <translation>拉帘对比</translation>
         </message>
         <message>
             <location filename="../Pages/ComparePage.qml" line="559" />
@@ -1783,13 +1735,6 @@ Choose another folder or drop images here</source>
             <location filename="../Pages/FullScreenPage.qml" line="614" />
             <source>Open in Lumen workspace</source>
             <translation>在 Lumen 工作区中打开</translation>
-        </message>
-        <message>
-            <location filename="../ViewerWindow.qml" line="389" />
-            <location filename="../ViewerWindow.qml" line="391" />
-            <location filename="../Pages/FullScreenPage.qml" line="619" />
-            <source>Compare opened images</source>
-            <translation>对比已打开的图片</translation>
         </message>
         <message>
             <location filename="../Pages/FullScreenPage.qml" line="367" />
@@ -6294,11 +6239,6 @@ Modified %3</source>
             <location filename="../ViewerWindow.qml" line="45" />
             <source>Lumen</source>
             <translation>Lumen</translation>
-        </message>
-        <message>
-            <location filename="../ViewerWindow.qml" line="415" />
-            <source>Compare</source>
-            <translation>对比</translation>
         </message>
         <message>
             <location filename="../ViewerWindow.qml" line="460" />

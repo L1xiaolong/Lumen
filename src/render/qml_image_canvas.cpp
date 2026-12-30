@@ -206,11 +206,9 @@ EncodedTextureUpload encodedTextureUpload(const QImage& source, bool allowHighBi
     return {QRhiTexture::RGBA8, QRhiTextureSubresourceUploadDescription(std::move(normalized))};
 }
 
-QRectF comparisonCell(int slot, int count, int presentationMode, const QSize& itemSize) {
+QRectF comparisonCell(int slot, int count, const QSize& itemSize) {
     if (slot < 0 || itemSize.isEmpty())
         return {};
-    if (presentationMode != 0)
-        return (slot == 0 || slot == 1) ? QRectF(QPointF{}, itemSize) : QRectF{};
     const int boundedCount = std::clamp(count, 1, kMaximumImages);
     const int columns = boundedCount == 4 ? 2 : boundedCount;
     const int rows = boundedCount == 4 ? 2 : 1;
@@ -294,9 +292,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool startupSubmissionTracked_ = false;
     bool notifyImageFrame_ = false;
     bool renderedImages_ = false;
-    int presentationMode_ = 0;
     int referenceSourceSlot_ = 0;
-    qreal dividerPosition_ = 0.0;
     bool highBitDepthBuffer_ = false;
     QColor backgroundColor_{160, 160, 160};
     bool smoothDisplay_ = true;
@@ -653,7 +649,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         QRect visible;
         int sampleStep = 1;
         const QImage image = displayImages_.value(0);
-        if (viewportTextureEnabled_ && presentationMode_ == 0 && frames_.size() == 1 &&
+        if (viewportTextureEnabled_ && frames_.size() == 1 &&
             image.format() == QImage::Format_RGBA8888 && image.sizeInBytes() > kMinimumViewportTextureBytes &&
             !itemSize_.isEmpty()) {
             const ViewState state = viewStates_.value(0);
@@ -855,7 +851,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             (pipelinePassFormat_ != currentFormat || pipelineSampleCount_ != currentSamples)) {
             resetPipelines();
         }
-        // All side-by-side and scissor-clipped split-compare slots share a single binding layout.
+        // All side-by-side comparison slots share a single binding layout.
         auto* pipeline = &sidePipeline_;
         auto* bindings = slots_[0].sideBindings.get();
         const auto fragment = QStringLiteral(":/shaders/qml_side.frag.qsb");
@@ -887,7 +883,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         QMatrix4x4 matrix = rhi_->clipSpaceCorrMatrix();
         const QSize imageSize = logicalSize(frames_.value(sourceSlot));
         const QRectF cell =
-            comparisonCell(slot, static_cast<int>(frames_.size()), presentationMode_, itemSize_);
+            comparisonCell(slot, static_cast<int>(frames_.size()), itemSize_);
         if (imageSize.isEmpty() || cell.isEmpty() || itemSize_.isEmpty()) {
             matrix.scale(0.F);
             return matrix;
@@ -917,7 +913,7 @@ class Renderer final : public QQuickRhiItemRenderer {
 
     QRhiScissor scissorFor(int slot, const QSize& outputSize) const {
         const QRectF cell =
-            comparisonCell(slot, static_cast<int>(frames_.size()), presentationMode_, itemSize_);
+            comparisonCell(slot, static_cast<int>(frames_.size()), itemSize_);
         const qreal scaleX = itemSize_.width() > 0
                                  ? static_cast<qreal>(outputSize.width()) / itemSize_.width()
                                  : 1.0;
@@ -974,12 +970,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         const QVector<ImageFramePtr> incoming = canvas->frames();
         const QSize incomingSize(qRound(canvas->width()), qRound(canvas->height()));
         notifyImageFrame_ = notifyImageFrame_ || frames_ != incoming || itemSize_ != incomingSize;
-        const int incomingMode = canvas->presentationMode();
         const bool incomingHighBitDepth =
             canvas->colorBufferFormat() == QQuickRhiItem::TextureFormat::RGBA16F;
-        if (frames_ != incoming || ((presentationMode_ == 0) != (incomingMode == 0)) ||
-            highBitDepthBuffer_ != incomingHighBitDepth) {
-            const bool modeChanged = ((presentationMode_ == 0) != (incomingMode == 0));
+        if (frames_ != incoming || highBitDepthBuffer_ != incomingHighBitDepth) {
             const bool depthChanged = highBitDepthBuffer_ != incomingHighBitDepth;
             if (resourceFailure_) {
                 // Recover from transient GPU resource failures once new frames/state arrive.
@@ -988,7 +981,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
             for (int index = 0; index < kMaximumImages; ++index)
                 slotDirty_[static_cast<std::size_t>(index)] = slotDirty_[static_cast<std::size_t>(index)] ||
-                    modeChanged || depthChanged || frames_.value(index) != incoming.value(index);
+                    depthChanged || frames_.value(index) != incoming.value(index);
             frames_ = incoming;
             highBitDepthBuffer_ = incomingHighBitDepth;
             for (const auto& frame : frames_) {
@@ -1004,9 +997,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 displayImages_.append(frame && !frame->uploadImage.isNull() ? frame->uploadImage : displayImage(frame));
             resourcesDirty_ = true;
         }
-        presentationMode_ = incomingMode;
         referenceSourceSlot_ = canvas->displayedSourceSlot(0);
-        dividerPosition_ = canvas->dividerPosition();
         backgroundColor_ = canvas->backgroundColor();
         viewportTextureEnabled_ = canvas->viewportTextureEnabled();
         const bool incomingSmoothDisplay = canvas->smoothDisplay();
@@ -1115,61 +1106,27 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                 static_cast<float>(outputSize.height())));
         const QRhiCommandBuffer::VertexInput input(vertices_.get(), 0);
 
-        if (presentationMode_ != 0 && frames_.size() == 2) {
-            // Render each image with its own aspect-preserving matrix and GPU shader path,
-            // clipped to its side of the split divider so mismatched aspect ratios and missing
-            // slot-0 frames never stretch or hide slot 1.
-            const qreal scaleX = itemSize_.width() > 0
-                                     ? static_cast<qreal>(outputSize.width()) / itemSize_.width()
-                                     : 1.0;
-            const qreal scaleY = itemSize_.height() > 0
-                                     ? static_cast<qreal>(outputSize.height()) / itemSize_.height()
-                                     : 1.0;
-            const int splitX = std::clamp(qRound(dividerPosition_ * scaleX), 0, outputSize.width());
-            const int splitTopY = std::clamp(qRound(dividerPosition_ * scaleY), 0, outputSize.height());
-            const std::array<QRhiScissor, 2> splitScissors = presentationMode_ == 1
-                ? std::array<QRhiScissor, 2>{
-                      QRhiScissor{0, 0, splitX, outputSize.height()},
-                      QRhiScissor{splitX, 0, outputSize.width() - splitX, outputSize.height()}}
-                : std::array<QRhiScissor, 2>{
-                      QRhiScissor{0, outputSize.height() - splitTopY, outputSize.width(), splitTopY},
-                      QRhiScissor{0, 0, outputSize.width(), outputSize.height() - splitTopY}};
-            for (int slot = 0; slot < 2; ++slot) {
-                if (!frames_.at(slot)) continue;
-                const QRhiScissor scissor = splitScissors[static_cast<std::size_t>(slot)];
-                if (scissor.scissor()[2] <= 0 || scissor.scissor()[3] <= 0) continue;
-                commandBuffer->setGraphicsPipeline(sidePipeline_.get());
-                commandBuffer->setViewport(QRhiViewport(0, 0,
-                                                        static_cast<float>(outputSize.width()),
-                                                        static_cast<float>(outputSize.height())));
-                commandBuffer->setVertexInput(0, 1, &input);
-                commandBuffer->setShaderResources(slots_[static_cast<std::size_t>(slot)].sideBindings.get());
-                commandBuffer->setScissor(scissor);
-                commandBuffer->draw(6);
-            }
-        } else {
-            for (int slot = 0; slot < frames_.size() && slot < kMaximumImages; ++slot) {
-                if (!frames_.at(slot))
-                    continue;
-                const QRhiScissor scissor = scissorFor(slot, outputSize);
-                if (scissor.scissor()[2] <= 0 || scissor.scissor()[3] <= 0)
-                    continue;
-                const auto index = static_cast<std::size_t>(slot);
-                QRhiGraphicsPipeline* pipeline = sidePipeline_.get();
-                QRhiShaderResourceBindings* bindings = slot == 0 && referenceSourceSlot_ == 1
-                    ? coverBindings_.get() : slots_[index].sideBindings.get();
-                commandBuffer->setGraphicsPipeline(pipeline);
-                // Viewport is dynamic RHI state. Re-issue it after every
-                // pipeline change; otherwise Metal can keep the first draw's
-                // state while a different encoded/YUV/Bayer pipeline is bound.
-                commandBuffer->setViewport(QRhiViewport(0, 0,
-                                                        static_cast<float>(outputSize.width()),
-                                                        static_cast<float>(outputSize.height())));
-                commandBuffer->setVertexInput(0, 1, &input);
-                commandBuffer->setShaderResources(bindings);
-                commandBuffer->setScissor(scissor);
-                commandBuffer->draw(6);
-            }
+        for (int slot = 0; slot < frames_.size() && slot < kMaximumImages; ++slot) {
+            if (!frames_.at(slot))
+                continue;
+            const QRhiScissor scissor = scissorFor(slot, outputSize);
+            if (scissor.scissor()[2] <= 0 || scissor.scissor()[3] <= 0)
+                continue;
+            const auto index = static_cast<std::size_t>(slot);
+            QRhiGraphicsPipeline* pipeline = sidePipeline_.get();
+            QRhiShaderResourceBindings* bindings = slot == 0 && referenceSourceSlot_ == 1
+                ? coverBindings_.get() : slots_[index].sideBindings.get();
+            commandBuffer->setGraphicsPipeline(pipeline);
+            // Viewport is dynamic RHI state. Re-issue it after every
+            // pipeline change; otherwise Metal can keep the first draw's
+            // state while a different encoded/YUV/Bayer pipeline is bound.
+            commandBuffer->setViewport(QRhiViewport(0, 0,
+                                                    static_cast<float>(outputSize.width()),
+                                                    static_cast<float>(outputSize.height())));
+            commandBuffer->setVertexInput(0, 1, &input);
+            commandBuffer->setShaderResources(bindings);
+            commandBuffer->setScissor(scissor);
+            commandBuffer->draw(6);
         }
         commandBuffer->endPass();
         renderedImages_ = true;
@@ -1250,7 +1207,6 @@ void QmlImageCanvas::itemChange(ItemChange change, const ItemChangeData& data) {
 }
 
 void QmlImageCanvas::handleItemGeometryChanged() {
-    emit dividerPositionChanged();
     notifyNavigationChanged();
     if (cursorInside_ && pixelInspectionEnabled_ && window()) {
         probeHoverScenePosition(liveCursorScenePosition(), true);
@@ -1372,29 +1328,6 @@ void QmlImageCanvas::probeHoverScenePosition(const QPointF& scenePosition, bool 
     }
 }
 
-void QmlImageCanvas::setPresentationMode(int mode) {
-    const int bounded = std::clamp(mode, 0, 1);
-    if (presentationMode_ == bounded)
-        return;
-    presentationMode_ = bounded;
-    dividerDragging_ = false;
-    unsetCursor();
-    emit presentationModeChanged();
-    emit dividerPositionChanged();
-    notifyNavigationChanged();
-    update();
-}
-
-void QmlImageCanvas::setCompareAmount(qreal amount) {
-    const qreal bounded = std::clamp(amount, qreal(0), qreal(1));
-    if (qFuzzyCompare(compareAmount_, bounded))
-        return;
-    compareAmount_ = bounded;
-    emit compareAmountChanged();
-    emit dividerPositionChanged();
-    update();
-}
-
 void QmlImageCanvas::setSynchronized(bool enabled) {
     if (synchronized_ == enabled)
         return;
@@ -1496,7 +1429,6 @@ void QmlImageCanvas::setFrames(const QVector<ImageFramePtr>& frames, int changed
     }
     if (oldCount != frames_.size())
         emit imageCountChanged();
-    emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
 }
@@ -1506,7 +1438,7 @@ ImageFramePtr QmlImageCanvas::frameAt(int slot) const {
 }
 
 int QmlImageCanvas::displayedSourceSlot(int slot) const {
-    if (slot == 0 && holdCandidate_ && presentationMode_ == 0 &&
+    if (slot == 0 && holdCandidate_ &&
         frames_.size() == 2 && frames_.at(0) && frames_.at(1)) {
         return 1;
     }
@@ -1516,7 +1448,7 @@ int QmlImageCanvas::displayedSourceSlot(int slot) const {
 QSize QmlImageCanvas::logicalImageSize(int slot) const { return logicalSize(frameAt(slot)); }
 
 QRectF QmlImageCanvas::cellRect(int slot) const {
-    return comparisonCell(slot, static_cast<int>(frames_.size()), presentationMode_,
+    return comparisonCell(slot, static_cast<int>(frames_.size()),
                           QSize(qRound(width()), qRound(height())));
 }
 
@@ -1550,32 +1482,10 @@ ViewState QmlImageCanvas::effectiveViewState(int slot) const {
     return resolvedViewState(slot, viewStates_.value(slot));
 }
 
-qreal QmlImageCanvas::dividerPosition() const {
-    if (presentationMode_ == 0 || frames_.isEmpty())
-        return 0.0;
-    const QRectF cell = cellRect(0);
-    if (cell.isEmpty())
-        return 0.0;
-    const int referenceSlot = !logicalImageSize(0).isEmpty() ? 0
-        : (frames_.size() > 1 && !logicalImageSize(1).isEmpty() ? 1 : -1);
-    if (referenceSlot < 0)
-        return presentationMode_ == 1 ? cell.x() + compareAmount_ * cell.width()
-                                      : cell.y() + compareAmount_ * cell.height();
-    const QSize imageSize = logicalImageSize(referenceSlot);
-    const QPointF imagePoint =
-        presentationMode_ == 1
-            ? QPointF(compareAmount_ * imageSize.width(), imageSize.height() * 0.5)
-            : QPointF(imageSize.width() * 0.5, compareAmount_ * imageSize.height());
-    const QPointF local =
-        ViewTransform::imageToWidget(imagePoint, cell.size(),
-                                     imageSize, effectiveViewState(referenceSlot));
-    return presentationMode_ == 1 ? cell.x() + local.x() : cell.y() + local.y();
-}
-
 QVariantMap QmlImageCanvas::navigationState(int slot) const {
     const int sourceSlot = displayedSourceSlot(slot);
     const QSize imageSize = logicalImageSize(sourceSlot);
-    const QRectF cell = (presentationMode_ != 0 && slot == 1) ? cellRect(0) : cellRect(slot);
+    const QRectF cell = cellRect(slot);
     const ViewState state = effectiveViewState(sourceSlot);
     if (imageSize.isEmpty() || cell.isEmpty())
         return {{QStringLiteral("visible"), false}};
@@ -1614,15 +1524,15 @@ void QmlImageCanvas::refreshRasterViewports() {
         viewport.setPixelLedger(frame ? frame->pixelOwnership.ledger() : nullptr);
         viewport.setSource(frame ? frame->mappedPixels : PngRaster{});
         if (!frame || frame->mappedPixels.isNull()) continue;
-        // Both side-by-side and scissor-clipped split compare draw each slot with its own
-        // image matrix and viewport, so each detail raster tracks its own view state.
+        // Each side-by-side slot draws with its own image matrix and viewport, so each
+        // detail raster tracks its own view state.
         const auto cell = cellRect(index);
         const auto referenceSize = logicalImageSize(index);
         const auto state = effectiveViewState(index);
         const auto normalized = ViewTransform::visibleNormalizedRect(cell.size(), referenceSize, state);
         const auto size = frame->mappedPixels.size();
         const auto* image = frame->uploadImage.isNull() ? frame->qImage() : &frame->uploadImage;
-        if (viewportTextureEnabled_ && frames_.size() == 1 && presentationMode_ == 0 && image &&
+        if (viewportTextureEnabled_ && frames_.size() == 1 && image &&
             image->size() == referenceSize && image->format() == QImage::Format_RGBA8888 &&
             image->sizeInBytes() > kMinimumViewportTextureBytes) {
             // This frame already uses a bounded viewport from its decoded QImage.
@@ -1661,7 +1571,6 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
     }
     if (notify)
         emit viewStateChanged(slot, next);
-    emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
 }
@@ -1672,7 +1581,7 @@ void QmlImageCanvas::zoomBy(qreal factor, int slot) {
     const int clampedSlot = std::clamp(slot, 0, static_cast<int>(frames_.size()) - 1);
     const int sourceSlot = displayedSourceSlot(clampedSlot);
     const QSize imageSize = logicalImageSize(sourceSlot);
-    const QRectF cell = (presentationMode_ != 0 && clampedSlot == 1) ? cellRect(0) : cellRect(clampedSlot);
+    const QRectF cell = cellRect(clampedSlot);
     if (imageSize.isEmpty() || cell.isEmpty())
         return;
     const ViewState state = effectiveViewState(sourceSlot);
@@ -1694,7 +1603,6 @@ void QmlImageCanvas::fitAll() {
         viewStates_[slot].normalizedCenter = {0.5, 0.5};
         emit viewStateChanged(slot, effectiveViewState(slot));
     }
-    emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
 }
@@ -1709,39 +1617,15 @@ void QmlImageCanvas::actualPixelsAll() {
         viewStates_[slot] = state;
         emit viewStateChanged(slot, state);
     }
-    emit dividerPositionChanged();
     notifyNavigationChanged();
     update();
 }
 
 int QmlImageCanvas::slotAt(const QPointF& position) const {
-    if (presentationMode_ != 0) {
-        if (frames_.isEmpty())
-            return -1;
-        if (frames_.size() >= 2) {
-            const qreal pointer = presentationMode_ == 1 ? position.x() : position.y();
-            if (pointer > dividerPosition())
-                return 1;
-        }
-        return 0;
-    }
     for (int slot = 0; slot < frames_.size(); ++slot)
         if (cellRect(slot).contains(position))
             return slot;
     return -1;
-}
-
-QPointF QmlImageCanvas::normalizedPoint(int slot, const QPointF& position) const {
-    const QSize imageSize = logicalImageSize(slot);
-    const QRectF cell = cellRect(slot);
-    if (imageSize.isEmpty() || cell.isEmpty())
-        return {};
-    const QPointF local = position - cell.topLeft();
-    const QPointF image =
-        ViewTransform::widgetToImage(local, cell.size(),
-                                     imageSize, effectiveViewState(slot));
-    return {std::clamp(image.x() / imageSize.width(), 0.0, 1.0),
-            std::clamp(image.y() / imageSize.height(), 0.0, 1.0)};
 }
 
 void QmlImageCanvas::emitPixelAt(const QPointF& position) {
@@ -1833,39 +1717,27 @@ void QmlImageCanvas::wheelEvent(QWheelEvent* event) {
 
 void QmlImageCanvas::mousePressEvent(QMouseEvent* event) {
     activeSlot_ = slotAt(event->position());
-    int activatedSlot = activeSlot_;
-    if (presentationMode_ == 1 && frames_.size() >= 2 && event->position().x() > dividerPosition())
-        activatedSlot = 1;
     if (event->button() != Qt::LeftButton || activeSlot_ < 0 ||
         logicalImageSize(activeSlot_).isEmpty()) {
-        if (activatedSlot >= 0)
-            emit slotActivated(activatedSlot);
+        if (activeSlot_ >= 0)
+            emit slotActivated(activeSlot_);
         event->ignore();
         return;
     }
-    if (presentationMode_ != 0) {
-        const qreal pointer =
-            presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 12.0)
-            dividerDragging_ = true;
-    }
-    if (!dividerDragging_) {
-        if (activatedSlot >= 0)
-            emit slotActivated(activatedSlot);
-        const int sourceSlot = displayedSourceSlot(activeSlot_);
-        const QSize imageSize = logicalImageSize(sourceSlot);
-        const QRectF cell = cellRect(activeSlot_);
-        const ViewState state = effectiveViewState(sourceSlot);
-        const bool imageFitsViewport =
-            state.fitMode == FitMode::Fit ||
-            (imageSize.width() * state.pixelsPerImagePixel <= cell.width() + 0.5 &&
-             imageSize.height() * state.pixelsPerImagePixel <= cell.height() + 0.5);
-        windowMoveCandidate_ = dragWindowWhenFit_ && presentationMode_ == 0 && imageFitsViewport &&
-            window() && window()->visibility() == QWindow::Windowed;
-        dragging_ = !windowMoveCandidate_;
-        pressMousePosition_ = event->position();
-        lastMousePosition_ = event->position();
-    }
+    emit slotActivated(activeSlot_);
+    const int sourceSlot = displayedSourceSlot(activeSlot_);
+    const QSize imageSize = logicalImageSize(sourceSlot);
+    const QRectF cell = cellRect(activeSlot_);
+    const ViewState state = effectiveViewState(sourceSlot);
+    const bool imageFitsViewport =
+        state.fitMode == FitMode::Fit ||
+        (imageSize.width() * state.pixelsPerImagePixel <= cell.width() + 0.5 &&
+         imageSize.height() * state.pixelsPerImagePixel <= cell.height() + 0.5);
+    windowMoveCandidate_ = dragWindowWhenFit_ && imageFitsViewport &&
+        window() && window()->visibility() == QWindow::Windowed;
+    dragging_ = !windowMoveCandidate_;
+    pressMousePosition_ = event->position();
+    lastMousePosition_ = event->position();
     event->accept();
 }
 
@@ -1883,17 +1755,6 @@ void QmlImageCanvas::mouseMoveEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
-    if (dividerDragging_) {
-        const int referenceSlot = !logicalImageSize(0).isEmpty() ? 0
-            : (frames_.size() > 1 && !logicalImageSize(1).isEmpty() ? 1 : -1);
-        const QPointF normalized = referenceSlot >= 0
-            ? normalizedPoint(referenceSlot, event->position())
-            : QPointF(width() > 0 ? std::clamp(event->position().x() / width(), 0.0, 1.0) : 0.5,
-                      height() > 0 ? std::clamp(event->position().y() / height(), 0.0, 1.0) : 0.5);
-        setCompareAmount(presentationMode_ == 1 ? normalized.x() : normalized.y());
-        event->accept();
-        return;
-    }
     if (dragging_ && activeSlot_ >= 0) {
         const int sourceSlot = displayedSourceSlot(activeSlot_);
         const ViewState state = effectiveViewState(sourceSlot);
@@ -1906,20 +1767,11 @@ void QmlImageCanvas::mouseMoveEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
-    if (presentationMode_ != 0) {
-        const qreal pointer =
-            presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 12.0)
-            setCursor(presentationMode_ == 1 ? Qt::SplitHCursor : Qt::SplitVCursor);
-        else
-            unsetCursor();
-    }
     QQuickRhiItem::mouseMoveEvent(event);
 }
 
 void QmlImageCanvas::mouseReleaseEvent(QMouseEvent* event) {
     dragging_ = false;
-    dividerDragging_ = false;
     windowMoveCandidate_ = false;
     activeSlot_ = -1;
     unsetCursor();
@@ -1928,14 +1780,6 @@ void QmlImageCanvas::mouseReleaseEvent(QMouseEvent* event) {
 
 void QmlImageCanvas::hoverMoveEvent(QHoverEvent* event) {
     probePlatformHoverPosition(event->scenePosition());
-    if (presentationMode_ != 0 && !dragging_ && !dividerDragging_) {
-        const qreal pointer =
-            presentationMode_ == 1 ? event->position().x() : event->position().y();
-        if (std::abs(pointer - dividerPosition()) <= 12.0)
-            setCursor(presentationMode_ == 1 ? Qt::SplitHCursor : Qt::SplitVCursor);
-        else
-            unsetCursor();
-    }
     QQuickRhiItem::hoverMoveEvent(event);
 }
 

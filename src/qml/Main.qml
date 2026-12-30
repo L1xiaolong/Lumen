@@ -414,7 +414,6 @@ ApplicationWindow {
                 controller: AppRuntime.windowChrome
                 enabled: !window.fullScreenUsesWindow && !window.modalVisible
                 maximized: window.visibility === Window.Maximized
-                forceDark: window.showingCompare
             }
         }
     }

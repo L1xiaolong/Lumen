@@ -23,8 +23,6 @@ class CompareController final : public QObject {
     QML_ELEMENT
     QML_UNCREATABLE("Managed by C++")
     Q_PROPERTY(QStringList paths READ paths NOTIFY pathsChanged)
-    Q_PROPERTY(int presentationMode READ presentationMode WRITE setPresentationMode NOTIFY presentationModeChanged)
-    Q_PROPERTY(qreal splitAmount READ splitAmount WRITE setSplitAmount NOTIFY splitAmountChanged)
     Q_PROPERTY(bool synchronized READ synchronized WRITE setSynchronized NOTIFY synchronizedChanged)
     Q_PROPERTY(bool holdCandidate READ holdCandidate WRITE setHoldCandidate NOTIFY holdCandidateChanged)
     Q_PROPERTY(bool fileInformationVisible READ fileInformationVisible WRITE setFileInformationVisible
@@ -42,8 +40,6 @@ class CompareController final : public QObject {
   public:
     explicit CompareController(ImageLoader* loader, QObject* parent = nullptr);
     QStringList paths() const { return paths_; }
-    int presentationMode() const { return presentationMode_; }
-    qreal splitAmount() const { return splitAmount_; }
     bool synchronized() const { return synchronized_; }
     bool holdCandidate() const { return holdCandidate_; }
     bool fileInformationVisible() const { return fileInformationVisible_; }
@@ -67,8 +63,6 @@ class CompareController final : public QObject {
     void reloadImage(const QString& path);
     void applyFileMove(const QString& source, const QString& destination);
     void applyFileUndo(const QString& previousPath, const QString& restoredPath);
-    Q_INVOKABLE void setPresentationMode(int mode);
-    Q_INVOKABLE void setSplitAmount(qreal amount);
     Q_INVOKABLE void setSynchronized(bool enabled);
     Q_INVOKABLE void setHoldCandidate(bool active);
     Q_INVOKABLE void setFileInformationVisible(bool visible);
@@ -88,8 +82,6 @@ class CompareController final : public QObject {
 
   signals:
     void pathsChanged();
-    void presentationModeChanged();
-    void splitAmountChanged();
     void synchronizedChanged();
     void holdCandidateChanged();
     void fileInformationVisibleChanged();
@@ -129,8 +121,6 @@ class CompareController final : public QObject {
     std::array<RasterPixelProbe, 4> pixelProbes_;
     int pixelSourceSlot_ = -1;
     QPoint pixelSourcePoint_;
-    int presentationMode_ = 0;
-    qreal splitAmount_ = 0.5;
     bool synchronized_ = true;
     bool holdCandidate_ = false;
     bool fileInformationVisible_ = true;

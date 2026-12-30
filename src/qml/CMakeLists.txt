@@ -230,14 +230,13 @@ set(_mvpview_qml_icons
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/info.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/actual-size.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/smooth-display.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/side-by-side.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/pane-copy.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/pane-move.svg
-    ${PROJECT_SOURCE_DIR}/assets/icons/ui/split-vertical.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/fit.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/fullscreen.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/exif.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/histogram.svg
+    ${PROJECT_SOURCE_DIR}/assets/icons/ui/layers.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/pixel-probe.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/rotate-cw-square.svg
     ${PROJECT_SOURCE_DIR}/assets/icons/ui/rotate-ccw-square.svg

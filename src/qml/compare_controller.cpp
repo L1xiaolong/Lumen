@@ -458,24 +458,6 @@ void CompareController::ensureFullFrames() {
     }
 }
 
-void CompareController::setPresentationMode(int mode) {
-    mode = std::clamp(mode, 0, 1); if (presentationMode_ == mode) return;
-    setHoldCandidate(false);
-    presentationMode_ = mode;
-    if (canvas_) canvas_->setPresentationMode(mode);
-    emit presentationModeChanged();
-    diagnostics::event(diagnostics::Level::Info, diagnostics::render(),
-                       QStringLiteral("compare.presentation_mode"),
-                       {{QStringLiteral("mode"), mode},
-                        {QStringLiteral("slots"), static_cast<int>(paths_.size())}},
-                       true);
-}
-void CompareController::setSplitAmount(qreal amount) {
-    amount = std::clamp(amount, qreal(0), qreal(1)); if (qFuzzyCompare(splitAmount_, amount)) return;
-    splitAmount_ = amount;
-    if (canvas_) canvas_->setCompareAmount(amount);
-    emit splitAmountChanged();
-}
 void CompareController::setSynchronized(bool enabled) {
     if (synchronized_ == enabled) return;
     synchronized_ = enabled;
@@ -483,7 +465,7 @@ void CompareController::setSynchronized(bool enabled) {
     emit synchronizedChanged();
 }
 void CompareController::setHoldCandidate(bool active) {
-    if (frames_.size() != 2 || !frames_.value(0) || !frames_.value(1) || presentationMode_ != 0)
+    if (frames_.size() != 2 || !frames_.value(0) || !frames_.value(1))
         active = false;
     if (holdCandidate_ == active) return;
     holdCandidate_ = active;
@@ -583,8 +565,6 @@ void CompareController::attachCanvas(QObject* object) {
 void CompareController::refreshCanvas(int changedSlot, bool resetChangedView) {
     if (!canvas_) return;
     canvas_->setFrames(frames_, changedSlot, resetChangedView);
-    canvas_->setPresentationMode(presentationMode_);
-    canvas_->setCompareAmount(splitAmount_);
     canvas_->setSynchronized(synchronized_);
     canvas_->setHoldCandidate(holdCandidate_);
 }

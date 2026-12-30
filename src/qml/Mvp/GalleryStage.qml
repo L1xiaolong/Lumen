@@ -511,14 +511,16 @@ Item {
                               : qsTranslate("BrowserPane", "No supported images in this folder\nChoose another folder or drop images here")
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    color: Theme.inspectionMutedText
+                    color: Theme.canvasBackgroundMode === "white" ? Theme.mutedInk
+                         : Theme.canvasDark ? (Theme.canvasBackgroundMode === "neutral" ? "#F4F4F6" : "#9E9EA8")
+                         : "#18181B"
                     font.family: Theme.uiFont
                     font.pixelSize: 13
                     lineHeight: 1.45
                 }
                 AppIconButton {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    forceDark: true
+                    forceDark: Theme.canvasDark
                     visible: !stageRoot.controller.scanning &&
                              (stageRoot.controller.filterText.length > 0 || (stageRoot.controller.formatFilter || "all") !== "all")
                     text: stageRoot.controller.filterText.length > 0
@@ -562,8 +564,7 @@ Item {
                         objectName: "galleryZoomOutButton"
                         controlSize: 26
                         renderedIconSize: 15
-                        forceDark: true
-                        iconSource: "image://icons/dark/zoom-out.svg"
+                        iconSource: Theme.iconPrefix + "zoom-out.svg"
                         toolTipText: qsTranslate("BrowsePage", "Zoom out")
                         enabled: galleryWorkspace.currentPreviewPath.length > 0 && stageRoot.controller.galleryImageReady
                         onClicked: galleryWorkspace.zoomBy(1.0 / 1.25)
@@ -590,8 +591,7 @@ Item {
                         objectName: "galleryZoomInButton"
                         controlSize: 26
                         renderedIconSize: 15
-                        forceDark: true
-                        iconSource: "image://icons/dark/zoom-in.svg"
+                        iconSource: Theme.iconPrefix + "zoom-in.svg"
                         toolTipText: qsTranslate("BrowsePage", "Zoom in")
                         enabled: galleryWorkspace.currentPreviewPath.length > 0 && stageRoot.controller.galleryImageReady
                         onClicked: galleryWorkspace.zoomBy(1.25)
@@ -607,8 +607,7 @@ Item {
                         objectName: "galleryActualPixelsButton"
                         controlSize: 26
                         renderedIconSize: 15
-                        forceDark: true
-                        iconSource: "image://icons/dark/actual-size.svg"
+                        iconSource: Theme.iconPrefix + "actual-size.svg"
                         toolTipText: qsTranslate("BrowsePage", "100% (1:1)")
                         enabled: galleryWorkspace.currentPreviewPath.length > 0
                         toggleSemantic: true
@@ -622,8 +621,7 @@ Item {
                         objectName: "galleryFitButton"
                         controlSize: 26
                         renderedIconSize: 15
-                        forceDark: true
-                        iconSource: "image://icons/dark/fit.svg"
+                        iconSource: Theme.iconPrefix + "fit.svg"
                         toolTipText: qsTranslate("BrowsePage", "Fit to window")
                         enabled: galleryWorkspace.currentPreviewPath.length > 0
                         toggleSemantic: true
@@ -636,8 +634,7 @@ Item {
                         objectName: "galleryFullScreenButton"
                         controlSize: 26
                         renderedIconSize: 15
-                        forceDark: true
-                        iconSource: "image://icons/dark/fullscreen.svg"
+                        iconSource: Theme.iconPrefix + "fullscreen.svg"
                         toolTipText: qsTranslate("BrowsePage", "Open full screen")
                         enabled: galleryWorkspace.currentPreviewPath.length > 0
                         onClicked: stageRoot.controller.activatePath(galleryWorkspace.currentPreviewPath)

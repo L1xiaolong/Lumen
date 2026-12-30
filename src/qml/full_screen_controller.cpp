@@ -204,7 +204,6 @@ void FullScreenController::attachCanvas(QObject* object) {
     if (!canvas || canvas == canvas_) return;
     if (canvas_) disconnect(canvas_, nullptr, this, nullptr);
     canvas_ = canvas;
-    canvas_->setPresentationMode(0);
     canvas_->setSynchronized(false);
     canvas_->setViewportTextureEnabled(true);
     connect(canvas_, &QmlImageCanvas::viewStateChanged, this, [this](int slot, const ViewState& state) {
@@ -761,7 +760,6 @@ void FullScreenController::refreshCanvas(bool resetView) {
     }
     if (resetView || canvas_->frameAt(0) != displayFrame)
         canvas_->setFrames({displayFrame}, 0, resetView);
-    canvas_->setPresentationMode(0);
     canvas_->setSynchronized(false);
 }
 

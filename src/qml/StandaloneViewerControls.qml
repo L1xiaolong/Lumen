@@ -19,8 +19,6 @@ FullScreenPage {
     standaloneMode: true
     windowedMode: !viewerWindow.host.fullScreen
     actualPixelsAllowed: !windowedMode || viewerWindow.canvasNavigation.actualPixelsAllowed === true
-    canCompareSelection: !viewerWindow.host.includeSiblings
-        && controller.paths.length >= 2 && controller.paths.length <= 4
     readonly property NativeFileDialog pickerDialog: picker.item as NativeFileDialog
     externalModalVisible: !!pickerDialog && pickerDialog.visible
     onImageFrameReady: viewerWindow.host.reportImageDrawn()
@@ -33,7 +31,6 @@ FullScreenPage {
             pickerDialog.open()
     }
     onOpenInWorkspaceRequested: viewerWindow.host.openInWorkspace()
-    onCompareRequested: viewerWindow.host.openCompare()
 
     function prepareForImages() {
         if (pickerDialog)

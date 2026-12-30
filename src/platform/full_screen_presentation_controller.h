@@ -19,16 +19,14 @@ public:
     ~FullScreenPresentationController() override;
     void setWindow(QWindow* window);
     void detachWindow();
-    void configureFullBleedViewerWindow(QWindow* window);
+    void configureStandardViewerWindow(QWindow* window);
     void syncViewerBackgroundColor(QWindow* window);
-    void setNativeTrafficLightsAlpha(QWindow* window, qreal alpha);
     bool enterNativeBorderlessFullScreen(QWindow* window);
-    void exitNativeBorderlessFullScreen(QWindow* window, bool hudVisible = true);
+    void exitNativeBorderlessFullScreen(QWindow* window);
     bool exitNativeSystemFullScreen(QWindow* window);
     [[nodiscard]] bool isBorderlessFullScreen() const;
     [[nodiscard]] bool isNativeSystemFullScreen(QWindow* window) const;
     [[nodiscard]] bool isNativeFullScreenTransitioning(QWindow* window) const;
-    [[nodiscard]] bool hasImmersiveTitlebar(QWindow* window) const;
     Q_INVOKABLE void prepare(QWindow* window);
     Q_INVOKABLE void setActive(bool active);
 

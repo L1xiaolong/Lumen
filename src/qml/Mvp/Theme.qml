@@ -65,21 +65,26 @@ QtObject {
         : canvasBackgroundMode === "white" ? "#FFFFFF"
         : "#7A7A7E"
 
-    // Studio inspection chrome and floating HUD overlays stay dark and translucent.
-    readonly property color studioToolbar: "#141417"
-    readonly property color studioHover: "#28282E"
-    readonly property color studioPressed: "#303037"
-    readonly property color studioActiveSurface: "#2D2D43"
-    readonly property color studioActiveHover: "#383852"
-    readonly property color studioDivider: "#26262D"
-    readonly property color studioInk: "#E6E6EB"
-    readonly property color studioAccentText: "#B4BAFF"
-    readonly property color inspectionOverlay: "#D4121216"
-    readonly property color inspectionOverlayMuted: "#DF121216"
-    readonly property color inspectionOverlayBorder: "#20FFFFFF"
-    readonly property color inspectionText: "#F4F4F6"
-    readonly property color inspectionMutedText: "#9E9EA8"
-    readonly property color inspectionAccentText: "#B4BAFF"
+    // Inspection chrome and floating HUD overlays follow the active interface theme.
+    readonly property bool canvasDark:
+        canvasBackgroundMode === "dark" || canvasBackgroundMode === "black"
+        || (canvasBackgroundMode === "neutral" && darkMode)
+    readonly property color canvasDivider: canvasDark ? "#2EFFFFFF" : "#24000000"
+    readonly property color studioToolbar: shellSurface
+    readonly property color studioHover: softHover
+    readonly property color studioPressed: pressedSurface
+    readonly property color studioActiveSurface: accentSurface
+    readonly property color studioActiveHover: accentHoverSurface
+    readonly property color studioDivider: borderSubtle
+    readonly property color studioInk: graphiteInk
+    readonly property color studioAccentText: accent
+    readonly property color inspectionOverlay: darkMode ? "#D4121216" : "#EBFFFFFF"
+    readonly property color inspectionOverlayMuted: darkMode ? "#DF121216" : "#F2F5F5F7"
+    readonly property color inspectionOverlayBorder: darkMode ? "#20FFFFFF" : "#1F000000"
+    readonly property color inspectionHairline: darkMode ? "#44000000" : "#1A000000"
+    readonly property color inspectionText: darkMode ? "#F4F4F6" : "#18181B"
+    readonly property color inspectionMutedText: darkMode ? "#9E9EA8" : "#56565F"
+    readonly property color inspectionAccentText: accent
     readonly property color dropHighlightOverlay: darkMode ? "#1E8E97FF" : "#144C58C0"
     readonly property color dropHighlightBorder: accent
     readonly property color focusRing: accent

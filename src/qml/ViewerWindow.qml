@@ -16,21 +16,11 @@ ApplicationWindow {
     readonly property var controlsItem: controls.item
     readonly property Item presentationOverlay: Overlay.overlay
     readonly property bool windowedMode: !host.fullScreen
-    readonly property real topBarHeight: host.windowChrome.supported ? 40 : 38
-    readonly property real unifiedTitleBarHeight: (host.windowChrome.supported && windowedMode) ? topBarHeight : 0
-    readonly property rect titleBarLeftControls: Qt.rect(0, 0, 0, 0)
-    readonly property rect titleBarCenterControls: Qt.rect(0, 0, 0, 0)
-    readonly property rect titleBarRightControls:
-        (host.windowChrome.supported && windowedMode)
-        ? Qt.rect(topRightGroup.x - 6, 0, topRightGroup.width + 12, topBarHeight)
-        : Qt.rect(0, 0, 0, 0)
     readonly property bool isSmallImage:
         Boolean(viewerController.imageSize && viewerController.imageSize.width > 0
                 && viewerController.imageSize.height > 0
                 && viewerController.imageSize.width <= 540
                 && viewerController.imageSize.height <= 420)
-    readonly property bool canCompareSelection:
-        !host.includeSiblings && viewerController.paths.length >= 2 && viewerController.paths.length <= 4
     readonly property var canvasNavigation: {
         if (!imageCanvas)
             return ({ "visible": false, "zoom": "—%", "fit": true })
@@ -43,11 +33,9 @@ ApplicationWindow {
     readonly property bool canvasInFitMode:
         !canvasNavigation || canvasNavigation.fit !== false
     readonly property string windowTitleText: viewerController.fileName || qsTr("Lumen")
-    readonly property string studioIconPrefix: "image://icons/dark/"
 
     property bool hudMotionAwake: false
-    readonly property bool hudHovered:
-        topOverlayHover.hovered || bottomPillHover.hovered || host.windowChrome.hoveredCaptionButton >= 0
+    readonly property bool hudHovered: bottomPillHover.hovered
     readonly property bool hudModalHeld:
         displayMenu.visible || Boolean(controlsItem &&
             (controlsItem.hasBlockingModal || controlsItem.externalModalVisible))
@@ -62,11 +50,7 @@ ApplicationWindow {
 
     minimumWidth: 540
     minimumHeight: 420
-    flags: host.windowChrome.supported
-           ? host.windowChrome.customWindowFlags
-           : (PlatformInfo.isMacOS
-              ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
-              : Qt.Window)
+    flags: Qt.Window
     title: windowTitleText
     color: Theme.canvasBackground
     palette.window: Theme.shellSurface
@@ -136,28 +120,13 @@ ApplicationWindow {
         returnFocusToViewer()
     }
 
-    onHudVisibleChanged: viewer.host.setHudVisible(viewer.hudVisible)
     onWindowedModeChanged: if (windowedMode) wakeHud(1400)
-
-    Connections {
-        target: viewer.host.windowChrome
-        function onCaptionStateChanged() {
-            if (viewer.host.windowChrome.hoveredCaptionButton >= 0)
-                viewer.wakeHud(1800)
-        }
-    }
 
     Timer {
         id: hudIdleTimer
         interval: 1800
         running: viewer.windowedMode && viewer.hudMotionAwake && !viewer.hudHovered && !viewer.hudModalHeld
         onTriggered: viewer.hudMotionAwake = false
-    }
-
-    Binding {
-        target: viewer.host.windowChrome
-        property: "modalActive"
-        value: viewer.hudModalHeld
     }
 
     Item {
@@ -286,264 +255,7 @@ ApplicationWindow {
             }
         }
 
-        // Always-live top drag zone on macOS/Linux so grabbing the top edge moves the window
-        // even after the floating chrome has faded out.
-        Item {
-            id: topDragZone
-            visible: viewer.windowedMode && !viewer.host.windowChrome.supported
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.rightMargin: viewer.hudVisible ? parent.width - topRightGroup.x : 0
-            height: viewer.topBarHeight
-            z: 45
-
-            DragHandler {
-                target: null
-                acceptedButtons: Qt.LeftButton
-                onActiveChanged: if (active) viewer.startSystemMove()
-            }
-            TapHandler {
-                acceptedButtons: Qt.LeftButton
-                onDoubleTapped: {
-                    if (viewer.visibility === Window.Maximized)
-                        viewer.showNormal()
-                    else
-                        viewer.showMaximized()
-                }
-            }
-        }
-
-        // Top soft vignette chrome: no solid slab, dissolves completely when idle.
-        Rectangle {
-            id: topOverlay
-            objectName: "standaloneViewerTopOverlay"
-            visible: viewer.windowedMode && opacity > 0.001
-            opacity: viewer.hudVisible ? 1.0 : 0.0
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 58
-            z: 50
-
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: viewer.hudVisible ? 160 : 280
-                    easing.type: viewer.hudVisible ? Easing.OutCubic : Easing.InOutCubic
-                }
-            }
-
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#7A0A0A0D" }
-                GradientStop { position: 0.55; color: "#360A0A0D" }
-                GradientStop { position: 1.0; color: "#000A0A0D" }
-            }
-
-            HoverHandler {
-                id: topOverlayHover
-                enabled: viewer.windowedMode
-                blocking: false
-            }
-
-            Item {
-                id: topHeaderBar
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: viewer.topBarHeight
-
-                Text {
-                    id: topTitleText
-                    objectName: "standaloneViewerTitleText"
-                    anchors.left: parent.left
-                    anchors.leftMargin: PlatformInfo.isMacOS ? 78 : 14
-                    anchors.right: topRightGroup.left
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: viewer.windowTitleText
-                    textFormat: Text.PlainText
-                    elide: Text.ElideMiddle
-                    color: "#F4F4F6"
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                }
-
-                RowLayout {
-                    id: topRightGroup
-                    enabled: viewer.hudVisible
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10 + (viewer.host.windowChrome.supported ? viewer.host.windowChrome.captionButtonsWidth : 0)
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 4
-
-                    // Conditional: Compare opened 2-4 images
-                    Button {
-                        id: compareButton
-                        objectName: "viewerCompareButton"
-                        visible: viewer.canCompareSelection
-                        Layout.preferredHeight: 26
-                        Layout.preferredWidth: compareRow.implicitWidth + 14
-                        padding: 0
-                        hoverEnabled: true
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTranslate("FullScreenPage", "Compare opened images")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTranslate("FullScreenPage", "Compare opened images")
-                        ToolTip.delay: 500
-                        onClicked: viewer.host.openCompare()
-                        background: Rectangle {
-                            radius: 13
-                            color: compareButton.down ? "#CC383D6E"
-                                 : compareButton.hovered ? "#C42E335C" : "#A6232645"
-                            border.width: 1
-                            border.color: "#558E97FF"
-                        }
-                        contentItem: Item {
-                            Row {
-                                id: compareRow
-                                anchors.centerIn: parent
-                                spacing: 5
-                                Image {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 14; height: 14
-                                    source: viewer.studioIconPrefix + "compare.svg"
-                                    sourceSize: Theme.iconSourceSize(14, 14, Screen.devicePixelRatio)
-                                }
-                                Text {
-                                    visible: viewer.width >= 680
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("Compare")
-                                    color: Theme.studioAccentText
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: 12
-                                    font.weight: Theme.emphasisFontWeight
-                                }
-                            }
-                        }
-                    }
-
-                    // Conditional: RAW / YUV parameters
-                    Button {
-                        id: rawParametersButton
-                        objectName: "viewerRawParametersButton"
-                        visible: viewer.viewerController.rawFile
-                        Layout.preferredHeight: 26
-                        Layout.preferredWidth: rawRow.implicitWidth + 14
-                        padding: 0
-                        hoverEnabled: true
-                        focusPolicy: Qt.NoFocus
-                        Accessible.name: qsTranslate("FullScreenPage", "Set RAW/YUV parameters")
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTranslate("FullScreenPage", "Set RAW/YUV parameters")
-                        ToolTip.delay: 500
-                        onClicked: viewer.triggerRawParameters()
-                        background: Rectangle {
-                            radius: 13
-                            color: rawParametersButton.down ? "#CC2C2C34"
-                                 : rawParametersButton.hovered ? "#B824242B" : "#9016161B"
-                            border.width: 1
-                            border.color: "#33FFFFFF"
-                        }
-                        contentItem: Item {
-                            Row {
-                                id: rawRow
-                                anchors.centerIn: parent
-                                spacing: 4
-                                Image {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 13; height: 13
-                                    source: viewer.studioIconPrefix + "settings.svg"
-                                    sourceSize: Theme.iconSourceSize(13, 13, Screen.devicePixelRatio)
-                                }
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: qsTr("RAW")
-                                    color: "#F0F0F4"
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: 11
-                                    font.weight: Theme.emphasisFontWeight
-                                }
-                            }
-                        }
-                    }
-
-                    // Conditional: 360° panorama view toggle
-                    AppIconButton {
-                        id: panoramaButton
-                        objectName: "viewerPanoramaButton"
-                        visible: viewer.viewerController.panoramaAvailable
-                        controlSize: 28
-                        renderedIconSize: 15
-                        forceDark: true
-                        focusPolicy: Qt.NoFocus
-                        toggleSemantic: true
-                        activeState: viewer.viewerController.panoramaEnabled
-                        iconSource: viewer.studioIconPrefix + "panorama.svg"
-                        toolTipText: viewer.viewerController.panoramaEnabled
-                            ? qsTranslate("FullScreenPage", "Switch to flat view")
-                            : qsTranslate("FullScreenPage", "View in 360°")
-                        shortcutText: "V"
-                        onClicked: {
-                            viewer.viewerController.setPanoramaEnabled(!viewer.viewerController.panoramaEnabled)
-                            viewer.returnFocusToViewer()
-                        }
-                    }
-
-                    // Core 1: Open in Lumen workspace
-                    AppIconButton {
-                        id: workspaceButton
-                        objectName: "viewerWorkspaceButton"
-                        controlSize: 28
-                        renderedIconSize: 15
-                        forceDark: true
-                        focusPolicy: Qt.NoFocus
-                        enabled: viewer.viewerController.currentPath.length > 0
-                        iconSource: viewer.studioIconPrefix + "grid.svg"
-                        toolTipText: qsTranslate("FullScreenPage", "Open in Lumen workspace")
-                        onClicked: viewer.host.openInWorkspace()
-                    }
-
-                    // Core 2: Enter full screen
-                    AppIconButton {
-                        id: fullScreenButton
-                        objectName: "viewerFullScreenButton"
-                        controlSize: 28
-                        renderedIconSize: 15
-                        forceDark: true
-                        focusPolicy: Qt.NoFocus
-                        iconSource: viewer.studioIconPrefix + "fullscreen.svg"
-                        toolTipText: qsTranslate("FullScreenPage", "Enter full screen")
-                        shortcutText: PlatformInfo.shortcut("⌃⌘F", "F11")
-                        onClicked: {
-                            viewer.host.toggleFullScreen()
-                            viewer.returnFocusToViewer()
-                        }
-                    }
-                }
-
-                WindowCaptionButtons {
-                    id: captionButtons
-                    captionFont: {
-                        if (!viewer.host.windowChrome.supported)
-                            return ""
-                        const families = Qt.fontFamilies()
-                        if (families.includes("Segoe Fluent Icons"))
-                            return "Segoe Fluent Icons"
-                        return families.includes("Segoe MDL2 Assets") ? "Segoe MDL2 Assets" : ""
-                    }
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    height: parent.height
-                    visible: viewer.host.windowChrome.supported && viewer.windowedMode
-                    controller: viewer.host.windowChrome
-                    maximized: viewer.visibility === Window.Maximized
-                    forceDark: true
-                }
-            }
-        }
-
-        // Bottom floating optical capsule: navigation, zoom readout, display layers, properties.
+        // Bottom floating optical capsule: navigation, zoom readout, display layers, properties, window actions.
         Rectangle {
             id: bottomPill
             objectName: "standaloneViewerBottomPill"
@@ -558,9 +270,9 @@ ApplicationWindow {
             width: bottomPillRow.implicitWidth + 14
             height: 36
             radius: 18
-            color: "#D8141418"
+            color: Theme.inspectionOverlay
             border.width: 1
-            border.color: "#28FFFFFF"
+            border.color: Theme.inspectionOverlayBorder
             z: 50
 
             Behavior on opacity {
@@ -576,14 +288,14 @@ ApplicationWindow {
                 }
             }
 
-            // Crisp dark outer hairline so the capsule retains definition on pure white images.
+            // Crisp outer hairline so the capsule retains definition against matching backgrounds.
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: -1
                 radius: parent.radius + 1
                 color: "transparent"
                 border.width: 1
-                border.color: "#44000000"
+                border.color: Theme.inspectionHairline
                 z: -1
             }
 
@@ -606,10 +318,9 @@ ApplicationWindow {
                     visible: viewer.viewerController.paths.length > 1
                     controlSize: 26
                     renderedIconSize: 14
-                    forceDark: true
                     focusPolicy: Qt.NoFocus
                     enabled: viewer.viewerController.canGoPrevious
-                    iconSource: viewer.studioIconPrefix + "back.svg"
+                    iconSource: Theme.iconPrefix + "back.svg"
                     toolTipText: qsTr("Previous image")
                     shortcutText: "←"
                     onClicked: {
@@ -623,7 +334,7 @@ ApplicationWindow {
                     visible: viewer.viewerController.paths.length > 1 && viewer.viewerController.positionText.length > 0
                     text: viewer.viewerController.positionText
                     textFormat: Text.PlainText
-                    color: "#C8C8D2"
+                    color: Theme.inspectionMutedText
                     font.family: Theme.monoFont
                     font.pixelSize: 11
                     Layout.leftMargin: 2
@@ -636,10 +347,9 @@ ApplicationWindow {
                     visible: viewer.viewerController.paths.length > 1
                     controlSize: 26
                     renderedIconSize: 14
-                    forceDark: true
                     focusPolicy: Qt.NoFocus
                     enabled: viewer.viewerController.canGoNext
-                    iconSource: viewer.studioIconPrefix + "forward.svg"
+                    iconSource: Theme.iconPrefix + "forward.svg"
                     toolTipText: qsTr("Next image")
                     shortcutText: "→"
                     onClicked: {
@@ -652,7 +362,7 @@ ApplicationWindow {
                     visible: viewer.viewerController.paths.length > 1
                     implicitWidth: 1
                     implicitHeight: 14
-                    color: "#26FFFFFF"
+                    color: Theme.inspectionOverlayBorder
                     Layout.leftMargin: 2
                     Layout.rightMargin: 2
                 }
@@ -693,7 +403,7 @@ ApplicationWindow {
                         text: viewer.zoomLabel
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
-                        color: viewer.canvasInFitMode ? "#E6E6EB" : Theme.studioAccentText
+                        color: viewer.canvasInFitMode ? Theme.studioInk : Theme.studioAccentText
                         font.family: Theme.monoFont
                         font.pixelSize: 12
                     }
@@ -702,9 +412,73 @@ ApplicationWindow {
                 Rectangle {
                     implicitWidth: 1
                     implicitHeight: 14
-                    color: "#26FFFFFF"
+                    color: Theme.inspectionOverlayBorder
                     Layout.leftMargin: 2
                     Layout.rightMargin: 2
+                }
+
+                // Conditional: RAW / YUV parameters
+                Button {
+                    id: rawParametersButton
+                    objectName: "viewerRawParametersButton"
+                    visible: viewer.viewerController.rawFile
+                    Layout.preferredHeight: 26
+                    Layout.preferredWidth: rawRow.implicitWidth + 12
+                    padding: 0
+                    hoverEnabled: true
+                    focusPolicy: Qt.NoFocus
+                    Accessible.name: qsTranslate("FullScreenPage", "Set RAW/YUV parameters")
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTranslate("FullScreenPage", "Set RAW/YUV parameters")
+                    ToolTip.delay: 500
+                    onClicked: viewer.triggerRawParameters()
+                    background: Rectangle {
+                        radius: 13
+                        color: rawParametersButton.down ? Theme.studioPressed
+                             : rawParametersButton.hovered ? Theme.studioHover : "transparent"
+                    }
+                    contentItem: Item {
+                        Row {
+                            id: rawRow
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Image {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 13; height: 13
+                                source: Theme.iconPrefix + "settings.svg"
+                                sourceSize: Theme.iconSourceSize(13, 13, Screen.devicePixelRatio)
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("RAW")
+                                color: Theme.studioInk
+                                font.family: Theme.uiFont
+                                font.pixelSize: 11
+                                font.weight: Theme.emphasisFontWeight
+                            }
+                        }
+                    }
+                }
+
+                // Conditional: 360° panorama view toggle
+                AppIconButton {
+                    id: panoramaButton
+                    objectName: "viewerPanoramaButton"
+                    visible: viewer.viewerController.panoramaAvailable
+                    controlSize: 28
+                    renderedIconSize: 15
+                    focusPolicy: Qt.NoFocus
+                    toggleSemantic: true
+                    activeState: viewer.viewerController.panoramaEnabled
+                    iconSource: Theme.iconPrefix + "panorama.svg"
+                    toolTipText: viewer.viewerController.panoramaEnabled
+                        ? qsTranslate("FullScreenPage", "Switch to flat view")
+                        : qsTranslate("FullScreenPage", "View in 360°")
+                    shortcutText: "V"
+                    onClicked: {
+                        viewer.viewerController.setPanoramaEnabled(!viewer.viewerController.panoramaEnabled)
+                        viewer.returnFocusToViewer()
+                    }
                 }
 
                 // Display layers popover trigger
@@ -716,11 +490,10 @@ ApplicationWindow {
                                 (viewer.controlsItem.thumbnailVisible || viewer.controlsItem.pixelValueVisible))
                     controlSize: 28
                     renderedIconSize: 15
-                    forceDark: true
                     focusPolicy: Qt.NoFocus
                     toggleSemantic: true
                     activeState: displayMenu.visible || anyLayerActive
-                    iconSource: viewer.studioIconPrefix + "pixel-probe.svg"
+                    iconSource: Theme.iconPrefix + "layers.svg"
                     toolTipText: qsTr("Display layers")
                     onClicked: {
                         if (displayMenu.visible) {
@@ -739,13 +512,49 @@ ApplicationWindow {
                     objectName: "viewerPropertiesButton"
                     controlSize: 28
                     renderedIconSize: 15
-                    forceDark: true
                     focusPolicy: Qt.NoFocus
                     enabled: viewer.viewerController.currentPath.length > 0
-                    iconSource: viewer.studioIconPrefix + "info.svg"
+                    iconSource: Theme.iconPrefix + "info.svg"
                     toolTipText: qsTranslate("FullScreenPage", "Properties")
                     shortcutText: FileShortcuts.label(FileShortcuts.bindings.properties.slice(0, 1))
                     onClicked: viewer.triggerProperties()
+                }
+
+                Rectangle {
+                    implicitWidth: 1
+                    implicitHeight: 14
+                    color: Theme.inspectionOverlayBorder
+                    Layout.leftMargin: 2
+                    Layout.rightMargin: 2
+                }
+
+                // Open in Lumen workspace
+                AppIconButton {
+                    id: workspaceButton
+                    objectName: "viewerWorkspaceButton"
+                    controlSize: 28
+                    renderedIconSize: 15
+                    focusPolicy: Qt.NoFocus
+                    enabled: viewer.viewerController.currentPath.length > 0
+                    iconSource: Theme.iconPrefix + "grid.svg"
+                    toolTipText: qsTranslate("FullScreenPage", "Open in Lumen workspace")
+                    onClicked: viewer.host.openInWorkspace()
+                }
+
+                // Enter full screen
+                AppIconButton {
+                    id: fullScreenButton
+                    objectName: "viewerFullScreenButton"
+                    controlSize: 28
+                    renderedIconSize: 15
+                    focusPolicy: Qt.NoFocus
+                    iconSource: Theme.iconPrefix + "fullscreen.svg"
+                    toolTipText: qsTranslate("FullScreenPage", "Enter full screen")
+                    shortcutText: PlatformInfo.shortcut("⌃⌘F", "F11")
+                    onClicked: {
+                        viewer.host.toggleFullScreen()
+                        viewer.returnFocusToViewer()
+                    }
                 }
             }
         }

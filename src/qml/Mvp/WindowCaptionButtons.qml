@@ -34,7 +34,7 @@ Row {
             background: Rectangle {
                 color: captionButton.index === 2
                     ? captionButton.visualPressed ? "#A82319" : captionButton.visualHover ? "#C42B1C" : "transparent"
-                    : root.captionFont.length > 0
+                    : root.captionFont.length > 0 && root.forceDark
                       ? (captionButton.visualPressed ? "#12FFFFFF" : captionButton.visualHover ? "#19FFFFFF" : "transparent")
                     : root.forceDark
                       ? (captionButton.visualPressed ? Theme.studioPressed : captionButton.visualHover ? Theme.studioHover : "transparent")

@@ -9,8 +9,6 @@ ImageCanvas {
     property var attachedController: null
     property var settingsController: null
 
-    presentationMode: controller ? controller.presentationMode : 0
-    compareAmount: controller ? controller.splitAmount : 0.5
     viewSynchronized: true
     pixelInspectionEnabled: controller ? controller.pixelValueVisible : false
     backgroundColor: Theme.canvasBackground
@@ -25,8 +23,4 @@ ImageCanvas {
     }
     onControllerChanged: attachIfNeeded()
     Component.onCompleted: attachIfNeeded()
-    onCompareAmountChanged: {
-        if (controller)
-            controller.setSplitAmount(root.compareAmount)
-    }
 }
