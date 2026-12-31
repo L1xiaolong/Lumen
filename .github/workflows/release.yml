@@ -337,8 +337,9 @@ jobs:
           Remove-Item Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
           Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
           $start = Get-Date
-          $viewer = Start-Process -FilePath "dist\Lumen-windows-x64\Lumen.exe" -PassThru -WindowStyle Hidden -ArgumentList @(
-            "--screenshot", "`"$env:RUNNER_TEMP\lumen-first-frame.png`"", "--screenshot-native", "--screenshot-delay", "1800",
+          # A visible window is needed to present a frame. Keep it open past the 4 s startup budget.
+          $viewer = Start-Process -FilePath "dist\Lumen-windows-x64\Lumen.exe" -PassThru -WindowStyle Normal -ArgumentList @(
+            "--screenshot", "`"$env:RUNNER_TEMP\lumen-first-frame.png`"", "--screenshot-native", "--screenshot-delay", "5000",
             "--viewer", "`"$PWD\assets\brand\app_icon.png`""
           )
           if (-not $viewer.WaitForExit(30000) -or $viewer.ExitCode -ne 0) { throw "Viewer startup failed" }
@@ -356,7 +357,13 @@ jobs:
           )
           if ($env:WINDOWS_TOOLCHAIN -eq "msvc") { $gateArgs += "--forbid-icu" }
           python @gateArgs
-          if ($LASTEXITCODE -ne 0) { throw "Windows release gate verification failed with exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) {
+            $gateExitCode = $LASTEXITCODE
+            Get-Content -LiteralPath $log.FullName | ForEach-Object { $_ | ConvertFrom-Json } |
+              Where-Object { $_.event -match '^(startup|viewer)\.' } |
+              ForEach-Object { Write-Host "$($_.event): $($_.context.elapsedMs) ms" }
+            throw "Windows release gate verification failed with exit code $gateExitCode"
+          }
 
       - name: Save vcpkg binary cache on failure (Windows MSVC)
         if: failure() && runner.os == 'Windows' && (inputs.windows_toolchain || 'msvc') == 'msvc' && steps.vcpkg-cache.outputs.cache-hit != 'true'
