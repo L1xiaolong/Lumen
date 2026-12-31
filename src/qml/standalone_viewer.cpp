@@ -390,7 +390,8 @@ void StandaloneViewer::applyAdaptiveGeometry(const QSize& imageSize) {
 void StandaloneViewer::recordWindowGeometry() {
     // At close the window is already hidden, but windowState still distinguishes
     // the normal placement from minimized, maximized and full-screen frames.
-    if (restoringGeometry_ || !window_ || fullScreen_ || window_->windowState() != Qt::WindowNoState) {
+    if (restoringGeometry_ || !window_ || fullScreen_ || windowMaximized_ ||
+        window_->windowState() != Qt::WindowNoState) {
         return;
     }
 #ifdef Q_OS_WIN
@@ -718,16 +719,20 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     }
 
     if (willShowHiddenWindow) {
-        setFullScreenState(false);
-        if (targetScreen) window_->setScreen(targetScreen);
         restoringGeometry_ = true;
+        setFullScreenState(false);
+#ifdef Q_OS_WIN
+        // A hidden standby window can still be maximized. Reset its native
+        // state before applying the saved normal placement.
+        window_->setWindowState(Qt::WindowNoState);
+#endif
+        if (targetScreen) window_->setScreen(targetScreen);
         window_->setGeometry(initialGeometry);
         if (createWindow) {
             window_->create();
             presentation_.configureStandardViewerWindow(window_.get());
             window_->setGeometry(initialGeometry);
         }
-        restoringGeometry_ = false;
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.surface_created"));
     }
     if (needsInitialSurfaceColor) {
@@ -741,6 +746,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     }
     if (willShowHiddenWindow) {
         window_->showNormal();
+        restoringGeometry_ = false;
     } else {
         window_->requestUpdate();
     }

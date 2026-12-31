@@ -519,8 +519,12 @@ int testStandaloneViewerStandby(StandaloneViewer& viewer, ImageLoader& loader, A
     if (testWindowedZoomRange(viewer.window(), QSize(600, 900))) return 1;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     if (viewer.window()->visibility() != QWindow::Windowed || viewer.window()->geometry() != custom ||
-        PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect() != custom)
+        PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry).toRect() != custom) {
+        qCritical() << "Portrait viewer visibility" << viewer.window()->visibility()
+                    << "geometry" << viewer.window()->geometry() << "expected" << custom
+                    << "persisted" << PreferencesStore::value(PreferencesStore::Keys::kViewerWindowGeometry);
         return fail("the portrait image did not restore the last normal window size and position");
+    }
     viewer.toggleFullScreen();
     if (!QTest::qWaitFor([&] {
             return viewer.fullScreen() && viewer.window()->geometry().contains(viewer.window()->screen()->geometry());
