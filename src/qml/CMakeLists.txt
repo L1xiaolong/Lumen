@@ -58,6 +58,7 @@ qt_add_library(lumen_app STATIC
 if(WIN32)
     target_sources(lumen_app PRIVATE windows_launch_bridge.cpp windows_launch_bridge.h)
     target_link_libraries(lumen_app PUBLIC comctl32 advapi32 user32 shell32 gdi32 dwmapi wintrust crypt32)
+    target_link_libraries(lumen_app PRIVATE Qt6::GuiPrivate)
 elseif(UNIX AND NOT APPLE)
     target_sources(lumen_app PRIVATE linux_launch_bridge.cpp linux_launch_bridge.h)
 endif()

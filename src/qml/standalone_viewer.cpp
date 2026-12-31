@@ -28,6 +28,8 @@
 #include <cstddef>
 #include <utility>
 #ifdef Q_OS_WIN
+#include <private/qhighdpiscaling_p.h>
+#include <qpa/qplatformwindow.h>
 #include <qt_windows.h>
 #endif
 
@@ -676,6 +678,16 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
             // Leave the default responsive to work-area changes until the user moves or resizes.
             recordWindowGeometry();
+#ifdef Q_OS_WIN
+            // A native maximize can overtake queued Qt move and resize notifications.
+            // The Windows platform window still knows the normal client geometry.
+            if (windowMaximized_ && !fullScreen_ && window_->handle() &&
+                QGuiApplication::platformName() == QStringLiteral("windows")) {
+                const QRect nativePlacement = window_->handle()->normalGeometry();
+                if (nativePlacement.isValid())
+                    normalGeometry_ = QHighDpi::fromNativeWindowGeometry(nativePlacement, window_.get());
+            }
+#endif
             if (normalGeometry_.isValid() && normalGeometry_ != openingGeometry_)
                 PreferencesStore::setValue(PreferencesStore::Keys::kViewerWindowGeometry, normalGeometry_);
 #else
@@ -719,20 +731,16 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     }
 
     if (willShowHiddenWindow) {
-        restoringGeometry_ = true;
         setFullScreenState(false);
-#ifdef Q_OS_WIN
-        // A hidden standby window can still be maximized. Reset its native
-        // state before applying the saved normal placement.
-        window_->setWindowState(Qt::WindowNoState);
-#endif
         if (targetScreen) window_->setScreen(targetScreen);
+        restoringGeometry_ = true;
         window_->setGeometry(initialGeometry);
         if (createWindow) {
             window_->create();
             presentation_.configureStandardViewerWindow(window_.get());
             window_->setGeometry(initialGeometry);
         }
+        restoringGeometry_ = false;
         if (!firstImageDrawn_) viewerStartupEvent(QStringLiteral("viewer.surface_created"));
     }
     if (needsInitialSurfaceColor) {
@@ -746,7 +754,6 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
     }
     if (willShowHiddenWindow) {
         window_->showNormal();
-        restoringGeometry_ = false;
     } else {
         window_->requestUpdate();
     }
