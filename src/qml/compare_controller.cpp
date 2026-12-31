@@ -80,6 +80,7 @@ QVariantMap displayHistogramMap(const DisplayHistogram& histogram) {
 
 CompareController::CompareController(ImageLoader* loader, QObject* parent)
     : QObject(parent), loader_(loader) {
+    rotationPool_.setMaxThreadCount(1);
     for (auto& probe : pixelProbes_) {
         probe.changed = [this] {
             if (pixelSourceSlot_ >= 0) emit pixelTextsChanged(pixelSourceSlot_, pixelSourcePoint_);
@@ -118,6 +119,18 @@ CompareController::CompareController(ImageLoader* loader, QObject* parent)
         settings.value(QStringLiteral("compare/pixelValueVisible"), false).toBool();
     thumbnailVisible_ =
         settings.value(QStringLiteral("compare/thumbnailVisible"), true).toBool();
+}
+
+CompareController::~CompareController() {
+    {
+        std::lock_guard lock(dispatchGuard_->mutex);
+        dispatchGuard_->alive = false;
+    }
+    rotationPool_.waitForDone();
+    if (!rotatingPaths_.isEmpty()) {
+        FileOperationsService::instance().clearImageOperationPaths();
+        rotatingPaths_.clear();
+    }
 }
 
 ImageFramePtr CompareController::frame(int slot) const {
@@ -411,6 +424,9 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
     const QString path = paths_.at(slot);
     if (rotatingPaths_.contains(path))
         return {};
+    auto& fileOps = FileOperationsService::instance();
+    if (fileOps.hasPendingOperations())
+        return FileOperationsService::transformInProgressMessage();
     const auto loadedRaw = loader_->rawParameters(path);
     auto raw = loadedRaw;
     const bool headerless = RawPresetStore::isHeaderlessImage(path);
@@ -418,31 +434,40 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
     if (!raw && headerless)
         return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
     rotatingPaths_.insert(path);
+    fileOps.setImageOperationPaths({path});
     const QPointer<CompareController> self(this);
+    const auto guard = dispatchGuard_;
     const QuarterTurn direction = clockwise ? QuarterTurn::Clockwise : QuarterTurn::CounterClockwise;
-    QThreadPool::globalInstance()->start([self, slot, path, loadedRaw, raw, direction] {
-        const QString error = FileOperationsService::instance().applyImageEdit(path, loadedRaw, [&] {
-            return ImageTransformer::rotate(path, direction, raw);
-        });
+    rotationPool_.start([this, self, guard, slot, path, loadedRaw, raw, direction] {
+        FileUndoItems batch;
+        const QString error = FileOperationsService::runTrackedEdit(
+            path, false, loadedRaw,
+            [&] { return ImageTransformer::rotate(path, direction, raw); }, batch);
         const auto updatedRaw = error.isEmpty() ? RawPresetStore::loadForFile(path) : std::nullopt;
-        if (!self) return;
-        QMetaObject::invokeMethod(self, [self, slot, path, error, updatedRaw] {
-            if (!self) return;
-            self->rotatingPaths_.remove(path);
-            if (!error.isEmpty()) {
-                emit self->rotationFinished(slot, path, error);
-                return;
-            }
-            if (self->loader_) {
-                self->loader_->invalidateFileSnapshots(path);
-                self->loader_->clearCache();
-                if (updatedRaw) self->loader_->setRawParameters(path, *updatedRaw);
-            }
-            self->reloadImage(path);
-            emit self->imageTransformed(path);
-            FileCatalogBus::instance().publishEdited(path);
-            emit self->rotationFinished(slot, path, {});
-        }, Qt::QueuedConnection);
+        std::lock_guard lock(guard->mutex);
+        if (!guard->alive) return;
+        QMetaObject::invokeMethod(
+            this,
+            [self, slot, path, error, updatedRaw, batch = std::move(batch)]() mutable {
+                if (!self) return;
+                self->rotatingPaths_.remove(path);
+                auto& ops = FileOperationsService::instance();
+                ops.clearImageOperationPaths();
+                if (!error.isEmpty()) {
+                    emit self->rotationFinished(slot, path, error);
+                    return;
+                }
+                ops.recordUndo(FileUndoKind::ImageEdit, std::move(batch));
+                if (self->loader_) {
+                    self->loader_->invalidatePaths({path});
+                    if (updatedRaw) self->loader_->setRawParameters(path, *updatedRaw);
+                }
+                emit self->imageTransformed(path);
+                // FileCatalogBus::fileEdited triggers CompareController::reloadImage(path) once.
+                FileCatalogBus::instance().publishEdited(path);
+                emit self->rotationFinished(slot, path, {});
+            },
+            Qt::QueuedConnection);
     });
     return {};
 }

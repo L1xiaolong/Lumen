@@ -4,6 +4,7 @@
 #include "io/metadata_writer.h"
 
 #include <exiv2/exiv2.hpp>
+#include <exception>
 
 namespace mvpview {
 
@@ -26,31 +27,50 @@ void MetadataReader::decodeJpegExifApp1(QByteArrayView payload, int& orientation
                                    static_cast<qsizetype>(thumb.size()));
         }
     } catch (const Exiv2::Error&) {
+    } catch (...) {
     }
 }
 
 MVPVIEW_PLUGIN_EXPORT void lumen_exiv2_version(QString* out) {
-    if (out) *out = MetadataReader::version();
+    if (!out) return;
+    try {
+        *out = MetadataReader::version();
+    } catch (...) {
+        out->clear();
+    }
 }
 
 MVPVIEW_PLUGIN_EXPORT void lumen_exiv2_enrich(const CodecHostApi* host,
                                               const QString& path,
                                               ImageMetadata& metadata) {
     setPluginHostApi(host);
-    MetadataReader::enrich(path, metadata);
+    try {
+        MetadataReader::enrich(path, metadata);
+    } catch (...) {
+    }
 }
 
 MVPVIEW_PLUGIN_EXPORT void lumen_exiv2_copy_transform(const QString& sourcePath,
                                                       QByteArray& encodedImage,
                                                       const QSize& pixelSize,
                                                       QString* out) {
-    if (out) *out = MetadataWriter::copyForImageTransform(sourcePath, encodedImage, pixelSize);
+    if (!out) return;
+    try {
+        *out = MetadataWriter::copyForImageTransform(sourcePath, encodedImage, pixelSize);
+    } catch (const std::exception& error) {
+        *out = QString::fromUtf8(error.what());
+    } catch (...) {
+        *out = QStringLiteral("Unexpected error while copying image metadata");
+    }
 }
 
 MVPVIEW_PLUGIN_EXPORT void lumen_exiv2_decode_jpeg_app1(QByteArrayView payload,
                                                         int& orientation,
                                                         QByteArray& thumbnail) {
-    MetadataReader::decodeJpegExifApp1(payload, orientation, thumbnail);
+    try {
+        MetadataReader::decodeJpegExifApp1(payload, orientation, thumbnail);
+    } catch (...) {
+    }
 }
 
 } // namespace mvpview

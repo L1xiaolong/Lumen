@@ -1,4 +1,7 @@
 #include "qml/workspace_file_test.h"
+#include "browser/thumbnail_model.h"
+#include "io/image_transformer.h"
+#include "io/raw_preset_store.h"
 #include "qml/icon_image_provider.h"
 #include "qml/thumbnail_image_provider.h"
 #include "qml/full_screen_controller.h"
@@ -483,6 +486,80 @@ int testWorkspaceFiles(BrowseWorkspaceController& workspace) {
     if (!QTest::qWaitFor([&] { return secondary->currentDirectory() == paneFolder; }) || !redo() ||
         !QTest::qWaitFor([&] { return secondary->currentDirectory() == root.path(); }) || !undo())
         return failed(__LINE__);
+
+    // Regression P0-11: ThumbnailModel must keep categories_, pathToRow_, and directoryRows_
+    // coherent BEFORE endRemoveRows() fires rowsRemoved.
+    {
+        ThumbnailModel model(workspace.loader());
+        const auto makeRec = [&](const QString& name, bool isDir) {
+            ImageFileRecord rec;
+            rec.path = root.filePath(name);
+            rec.fileName = name;
+            rec.isDirectory = isDir;
+            rec.fileType = isDir ? QString{} : QFileInfo(name).suffix().toLower();
+            return rec;
+        };
+        const QVector<ImageFileRecord> initial{
+            makeRec(QStringLiteral("alpha.raw"), false),
+            makeRec(QStringLiteral("beta.png"), false),
+            makeRec(QStringLiteral("gamma.yuv"), false),
+            makeRec(QStringLiteral("delta.png"), false),
+            makeRec(QStringLiteral("epsilon.png"), false),
+            makeRec(QStringLiteral("sub_last"), true),
+        };
+        model.setFiles(initial);
+        bool rowsRemovedChecked = false;
+        bool invariantsOk = true;
+        QObject::connect(&model, &QAbstractItemModel::rowsRemoved, &model, [&] {
+            rowsRemovedChecked = true;
+            if (model.rowCount() != 5) { invariantsOk = false; return; }
+            if (model.rowForPath(initial[1].path) != 0 ||
+                model.categoryAt(0) != ThumbnailModel::FormatCategory::Standard ||
+                model.directoryRows() != QVector<int>{4}) {
+                invariantsOk = false;
+            }
+        });
+        QVector<ImageFileRecord> after = initial;
+        after.remove(0);
+        model.updateFiles(after);
+        if (!rowsRemovedChecked || !invariantsOk) {
+            qCritical("ThumbnailModel::updateFiles violated invariants during rowsRemoved");
+            return failed(__LINE__);
+        }
+    }
+
+    // Regression P0-13: ImageTransformer::rotate must NOT delete the original backup if
+    // sidecar persistence fails after the transformed RAW file was already committed.
+    {
+        const QString rawPath = root.filePath(QStringLiteral("p0_13_test.raw"));
+        const QByteArray originalBytes(16 * 16 * 2, '\x2A');
+        {
+            QFile rawFile(rawPath);
+            if (!rawFile.open(QIODevice::WriteOnly) || rawFile.write(originalBytes) != originalBytes.size())
+                return failed(__LINE__);
+        }
+        // Create a directory at the sidecar path so RawPresetStore::saveSidecar() fails after commit.
+        const QString blockedSidecar = RawPresetStore::sidecarPath(rawPath);
+        if (!QDir().mkpath(blockedSidecar)) return failed(__LINE__);
+        RawImageParameters params;
+        params.format = RawPixelFormat::Raw16;
+        params.size = QSize(16, 16);
+        params.validBitsOverride = 12;
+        const QString rotateError = ImageTransformer::rotate(rawPath, QuarterTurn::Clockwise, params);
+        if (rotateError.isEmpty() || !ImageTransformer::canRestore(rawPath)) {
+            qCritical() << "ImageTransformer dropped RAW backup after sidecar failure:" << rotateError
+                        << "canRestore=" << ImageTransformer::canRestore(rawPath);
+            return failed(__LINE__);
+        }
+        QDir(blockedSidecar).removeRecursively();
+        const QString restoreError = ImageTransformer::restore(rawPath);
+        QFile restoredFile(rawPath);
+        if (!restoreError.isEmpty() || !restoredFile.open(QIODevice::ReadOnly) ||
+            restoredFile.readAll() != originalBytes) {
+            qCritical() << "Restoring preserved RAW backup failed:" << restoreError;
+            return failed(__LINE__);
+        }
+    }
     return 0;
 }
 

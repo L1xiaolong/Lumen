@@ -76,7 +76,7 @@ bool validDump(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() < 32) return false;
     const QByteArray header = file.read(32);
-    if (!header.startsWith("MDMP")) return false;
+    if (header.size() != 32 || !header.startsWith("MDMP")) return false;
     const quint32 count = qFromLittleEndian<quint32>(header.constData() + 8);
     const quint32 directory = qFromLittleEndian<quint32>(header.constData() + 12);
     if (count == 0 || count > 1024 || quint64(directory) + quint64(count) * 12 > quint64(file.size())) return false;

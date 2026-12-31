@@ -34,7 +34,6 @@
 #ifdef Q_OS_WIN
 #include "qml/windows_launch_bridge.h"
 #include "qml/windows_startup_preview.h"
-#include <QScopeGuard>
 #elif defined(Q_OS_LINUX)
 #include "qml/linux_launch_bridge.h"
 #endif
@@ -54,6 +53,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
@@ -157,8 +157,13 @@ int runApplication(int argc,
 #endif
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    QObject workspaceObjects;
+    // Destruction order matters:
+    //   1. connectionScope disconnects every lambda capturing stack locals first.
+    //   2. teardownGuard destroys viewer + QML engine windows while controllers & services live.
+    //   3. workspaceObjects destroys controllers while loader_ & settings_ inside context live.
+    //   4. context destroys loader_, diagnosticsController_, settings_, and resets AppRuntime.
     mvpview::AppContext context(app, diagnosticService);
+    QObject workspaceObjects;
     auto& appSettings = context.settings();
     traceStartup("startup.settings_ready");
     bool lastMainWindowStateWasMaximized = mvpview::PreferencesStore::windowMaximized();
@@ -237,6 +242,19 @@ int runApplication(int argc,
     traceStartup("startup.qml_engine_ready");
     QPointer<QQuickWindow> workspaceWindow;
     mvpview::BrowseWorkspaceController* workspaceController = nullptr;
+    std::unique_ptr<mvpview::StandaloneViewer> viewer;
+    auto* runtime = mvpview::AppRuntime::instance();
+    runtime->setStandaloneViewer(nullptr);
+    const auto teardownGuard = qScopeGuard([&] {
+        app.fileOpened = nullptr;
+        runtime->setStandaloneViewer(nullptr);
+        viewer.reset();
+        context.shutdownEngine();
+    });
+    // Reset first by disconnectConnectionsGuard (below all captured locals) so every
+    // signal/observer lambda disconnects before any local state or controller unwinds.
+    std::unique_ptr<QObject> connectionScope = std::make_unique<QObject>();
+    auto* const connectionScopePtr = connectionScope.get();
 
     const auto startStartupServices = [&] {
         context.startDeferredStartupServices();
@@ -263,7 +281,7 @@ int runApplication(int argc,
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::render(),
                 QStringLiteral("window.visibility"), {{"visibility", static_cast<int>(visibility)}}, true);
         });
-        QObject::connect(window, &QQuickWindow::frameSwapped, window, [&, window] {
+        QObject::connect(window, &QQuickWindow::frameSwapped, connectionScopePtr, [&, window] {
             if (firstFrameSeen) return;
             firstFrameSeen = true;
             mvpview::diagnostics::event(mvpview::diagnostics::Level::Info, mvpview::diagnostics::startup(),
@@ -271,16 +289,12 @@ int runApplication(int argc,
             if (window->objectName() == QStringLiteral("standaloneViewerWindow")) {
                 // Keep helper startup off the first-image path. A failed or slow decode
                 // still gets diagnostics and updates after the loading window is usable.
-                QTimer::singleShot(1000, &app, startStartupServices);
+                QTimer::singleShot(1000, connectionScopePtr, startStartupServices);
             } else {
                 startStartupServices();
             }
         }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     };
-
-    std::unique_ptr<mvpview::StandaloneViewer> viewer;
-    auto* runtime = mvpview::AppRuntime::instance();
-    runtime->setStandaloneViewer(nullptr);
 #ifdef Q_OS_WIN
     QTimer previewPoll;
     QString previewPath;
@@ -370,7 +384,7 @@ int runApplication(int argc,
         // The Hidden fallback is gated by applicationExitPending so rejecting a compare/full-screen
         // close can never terminate the process.
         QObject::connect(
-            mainWindow, &QWindow::visibilityChanged, mainWindow,
+            mainWindow, &QWindow::visibilityChanged, connectionScopePtr,
             [mainWindow, &browseController, &lastMainWindowStateWasMaximized, &app, &viewer](QWindow::Visibility visibility) {
                 if (visibility == QWindow::Hidden
                     && mainWindow->property("applicationExitPending").toBool()) {
@@ -494,31 +508,31 @@ int runApplication(int argc,
             viewer = std::make_unique<mvpview::StandaloneViewer>(engine, &loader, appSettings);
             auto* viewerPtr = viewer.get();
             runtime->setStandaloneViewer(viewerPtr);
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, &app, trackWindow);
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, connectionScopePtr, trackWindow);
 #ifdef Q_OS_WIN
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, &app, [&](QQuickWindow* window) {
-                QObject::connect(window, &QWindow::visibleChanged, window, [&, window](bool visible) {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, connectionScopePtr, [&](QQuickWindow* window) {
+                QObject::connect(window, &QWindow::visibleChanged, connectionScopePtr, [&, window](bool visible) {
                     if (visible) launch.preview.attach(window);
                     else launch.preview.finish();
                 });
             });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::sessionImageDrawn, &app, [&] {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::sessionImageDrawn, connectionScopePtr, [&] {
                 if (launch.preview.running() && viewer)
                     viewer->queueInitialNavigation(launch.preview.takeNavigation());
                 launch.preview.finish();
             });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, &app, [&] {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, connectionScopePtr, [&] {
                 launch.preview.finish();
             });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::startupPreviewCancelled, &app, [&] {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::startupPreviewCancelled, connectionScopePtr, [&] {
                 launch.preview.finish();
             });
 #endif
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::firstImageDrawn, &app,
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::firstImageDrawn, connectionScopePtr,
                              startStartupServices, Qt::QueuedConnection);
             if (testHooks && testHooks->onViewerCreated)
                 testHooks->onViewerCreated(*viewerPtr);
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::workspaceRequested, &app, [&](const QString& path) {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::workspaceRequested, connectionScopePtr, [&](const QString& path) {
                 // Release app-level macOS Dock/menu bar hiding before showing the normal workspace window.
                 if (viewer) viewer->setPresentationActive(false);
                 // Pass the folder at construction so deferred restore cannot race the explicit selection.
@@ -528,10 +542,10 @@ int runApplication(int argc,
                     viewer->setPresentationActive(true);
                 }
             });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, &app, [&] {
+            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, connectionScopePtr, [&] {
                 systemSelectionTimer.stop();
                 systemSelection.clear();
-                if (!quitting) QTimer::singleShot(0, &app, checkLastViewerClosed);
+                if (!quitting) QTimer::singleShot(0, connectionScopePtr, checkLastViewerClosed);
             });
         }
         return *viewer;
@@ -563,18 +577,18 @@ int runApplication(int argc,
         if (waking && !opened) checkLastViewerClosed();
         return opened;
     };
-    QObject::connect(&appSettings, &mvpview::AppSettings::keepViewerRunningChanged, &app, [&] {
+    QObject::connect(&appSettings, &mvpview::AppSettings::keepViewerRunningChanged, connectionScopePtr, [&] {
         if (loader.viewerStandby()) checkLastViewerClosed();
     });
 #ifdef Q_OS_MACOS
     QTimer openWorkspaceOnActivation;
     openWorkspaceOnActivation.setSingleShot(true);
-    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &openWorkspaceOnActivation,
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, connectionScopePtr,
                      [&](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive && loader.viewerStandby())
             openWorkspaceOnActivation.start(150);
     });
-    QObject::connect(&openWorkspaceOnActivation, &QTimer::timeout, &app, [&] {
+    QObject::connect(&openWorkspaceOnActivation, &QTimer::timeout, connectionScopePtr, [&] {
         // Finder may activate the app before sending the file. A plain activation
         // from the Dock can still open the workspace and make Settings reachable.
         if (loader.viewerStandby() && app.applicationState() == Qt::ApplicationActive)
@@ -622,7 +636,7 @@ int runApplication(int argc,
 #else
                      &mvpview::LinuxLaunchBridge::launchRequested,
 #endif
-                     &app, [&](const mvpview::LaunchIntent& request) {
+                     connectionScopePtr, [&](const mvpview::LaunchIntent& request) {
         if (request.mode == mvpview::LaunchMode::Viewer) {
             auto intent = mvpview::launchIntent(request.paths, true);
             intent.requestedAtMs = request.requestedAtMs;
@@ -638,12 +652,15 @@ int runApplication(int argc,
 #endif
 
     bool updateInstallScheduled = false;
+    // Destroy connectionScope first on every return path, before any stack local
+    // captured by connected lambdas above is destroyed.
+    const auto disconnectConnectionsGuard = qScopeGuard([&] { connectionScope.reset(); });
     const auto tryInstallPreparedUpdate = [&] {
         if (appSettings.updateState() != QStringLiteral("ready")) return;
         if (mvpview::FileOperationsService::instance().hasPendingOperations()) return;
         if (updateInstallScheduled) return;
         updateInstallScheduled = true;
-        QMetaObject::invokeMethod(&app, [&] {
+        QMetaObject::invokeMethod(connectionScopePtr, [&] {
             updateInstallScheduled = false;
             if (appSettings.updateState() != QStringLiteral("ready") ||
                 mvpview::FileOperationsService::instance().hasPendingOperations()) {
@@ -658,19 +675,19 @@ int runApplication(int argc,
             appSettings.installPreparedUpdate();
         }, Qt::QueuedConnection);
     };
-    QObject::connect(&appSettings, &mvpview::AppSettings::updateStateChanged, &app, [&] {
+    QObject::connect(&appSettings, &mvpview::AppSettings::updateStateChanged, connectionScopePtr, [&] {
         if (appSettings.updateState() == QStringLiteral("ready")) {
             tryInstallPreparedUpdate();
         }
         if (workspaceWindow && appSettings.updateState() == QStringLiteral("error"))
             workspaceWindow->setProperty("forceApplicationClose", false);
     });
-    mvpview::FileOperationsService::instance().addHistoryObserver(&app, tryInstallPreparedUpdate);
-    QObject::connect(&appSettings, &mvpview::AppSettings::quitForUpdateRequested, &app, [&] {
+    mvpview::FileOperationsService::instance().addHistoryObserver(connectionScopePtr, tryInstallPreparedUpdate);
+    QObject::connect(&appSettings, &mvpview::AppSettings::quitForUpdateRequested, connectionScopePtr, [&] {
         if (workspaceWindow) QMetaObject::invokeMethod(workspaceWindow, "beginApplicationExit");
         else app.quit();
     });
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&] {
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, connectionScopePtr, [&] {
         quitting = true;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
         launchBridge.setAccepting(false);
@@ -702,7 +719,7 @@ int runApplication(int argc,
     } else
 #endif
     if (waitForFinder) {
-        QObject::connect(&waitForSystemOpen, &QTimer::timeout, &app, [&] {
+        QObject::connect(&waitForSystemOpen, &QTimer::timeout, connectionScopePtr, [&] {
             if (!createWorkspace(initialDirectory)) app.exit(1);
         });
 #ifdef Q_OS_MACOS
@@ -715,8 +732,9 @@ int runApplication(int argc,
             // Normal Dock / Spotlight launch: open workspace right after AppKit finishes
             // initial AppleEvent delivery (0-3 ms) instead of blocking on a fixed 120 ms timer.
             waitForSystemOpen.start(120);
-            mvpview::notifyWhenMacosLaunchEventsDelivered([&] {
-                if (!waitForSystemOpen.isActive()) return;
+            const QPointer<QObject> aliveScope(connectionScopePtr);
+            mvpview::notifyWhenMacosLaunchEventsDelivered([&, aliveScope] {
+                if (!aliveScope || !waitForSystemOpen.isActive()) return;
                 waitForSystemOpen.stop();
                 if (!createWorkspace(initialDirectory)) app.exit(1);
             });
@@ -736,7 +754,7 @@ int runApplication(int argc,
     app.pendingFiles.clear();
 
     if (!screenshotPath.isEmpty()) {
-        QTimer::singleShot(screenshotDelay, &app, [&] {
+        QTimer::singleShot(screenshotDelay, connectionScopePtr, [&] {
             auto* window = viewer ? viewer->window() : nullptr;
             if (workspaceWindow) {
                 auto* presentation = workspaceWindow->property("presentationWindow").value<QQuickWindow*>();

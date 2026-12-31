@@ -7,6 +7,7 @@
 #include "render/bayer_render_parameters.h"
 #include "render/yuv_render_parameters.h"
 
+#include <QCoreApplication>
 #include <QCursor>
 #include <QFile>
 #include <QHoverEvent>
@@ -23,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -287,8 +289,9 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::array<RasterDetail, kMaximumImages> details_;
     std::array<bool, kMaximumImages> detailVisible_{};
     QSize itemSize_;
-    QPointer<QmlImageCanvas> canvas_;
-    QQuickWindow* startupTraceWindow_ = nullptr;
+    QmlImageCanvas* canvasKey_ = nullptr;
+    std::shared_ptr<QPointer<QmlImageCanvas>> weakCanvas_;
+    std::shared_ptr<std::atomic_bool> startupFirstFrameDrawn_;
     bool startupSubmissionTracked_ = false;
     bool notifyImageFrame_ = false;
     bool renderedImages_ = false;
@@ -302,6 +305,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool samplerDirty_ = true;
     bool resourcesDirty_ = true;
     bool resourceFailure_ = false;
+    bool resetPending_ = false;
     int preparedSlotCount_ = 0;
     std::array<bool, kMaximumImages> slotDirty_{true, true, true, true};
     std::unique_ptr<QRhiBuffer> vertices_;
@@ -365,7 +369,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         vertices_.reset();
         gpuOwnership_ = {};
         samplerDirty_ = true;
+        resourcesDirty_ = true;
+        slotDirty_.fill(true);
         resourceFailure_ = false;
+        resetPending_ = false;
     }
 
     bool resourceCreated(bool succeeded, const char* name) {
@@ -382,7 +389,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             auto& slot = slots_[static_cast<std::size_t>(preparedSlotCount_)];
             const auto createUniform = [this](auto& buffer, quint32 size, const char* name) {
                 buffer.reset(rhi_->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, size));
-                return resourceCreated(buffer->create(), name);
+                if (resourceCreated(buffer->create(), name)) return true;
+                buffer.reset();
+                return false;
             };
             if (!createUniform(slot.matrix, static_cast<quint32>(sizeof(slot.lastMatrix)), "matrix") ||
                 !createUniform(slot.yuvUniform, static_cast<quint32>(sizeof(YuvRenderUniforms)), "yuvUniform") ||
@@ -405,7 +414,11 @@ class Renderer final : public QQuickRhiItemRenderer {
                                                smoothDisplay_ ? QRhiSampler::Linear : QRhiSampler::None,
                                                QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
         if (!resourceCreated(sampler_->create(), "sampler") ||
-            !resourceCreated(encodedSampler_->create(), "encodedSampler")) return;
+            !resourceCreated(encodedSampler_->create(), "encodedSampler")) {
+            sampler_.reset();
+            encodedSampler_.reset();
+            return;
+        }
         samplerDirty_ = false;
         if (slots_[0].encoded && !resourcesDirty_)
             rebuildBindings();
@@ -510,8 +523,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (texture)
             return;
         texture.reset(rhi_->newTexture(format, QSize(1, 1), 1));
-        if (!resourceCreated(texture->create(), "placeholder"))
+        if (!resourceCreated(texture->create(), "placeholder")) {
+            texture.reset();
             return;
+        }
         if (updates) {
             int bytesPerPixel = 4;
             switch (format) {
@@ -559,7 +574,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             QRhiShaderResourceBinding::sampledTexture(
                 9, QRhiShaderResourceBinding::FragmentStage, detailTex, detailSamp),
         });
-        return resourceCreated(bindings->create(), "sideBindings");
+        if (!resourceCreated(bindings->create(), "sideBindings")) {
+            bindings.reset();
+            return false;
+        }
+        return true;
     }
 
     void rebuildBindings() {
@@ -648,12 +667,14 @@ class Renderer final : public QQuickRhiItemRenderer {
     void updateViewportTexture() {
         QRect visible;
         int sampleStep = 1;
+        const ImageFramePtr frame = frames_.value(0);
         const QImage image = displayImages_.value(0);
         if (viewportTextureEnabled_ && frames_.size() == 1 &&
+            !supportsGpuYuv(frame) && !supportsGpuBayer(frame) &&
             image.format() == QImage::Format_RGBA8888 && image.sizeInBytes() > kMinimumViewportTextureBytes &&
             !itemSize_.isEmpty()) {
             const ViewState state = viewStates_.value(0);
-            const QSize sourceSize = logicalSize(frames_.value(0));
+            const QSize sourceSize = logicalSize(frame);
             if (sourceSize == image.size()) {
                 const QRectF region = ViewTransform::visibleNormalizedRect(itemSize_, sourceSize, state);
                 visible = QRectF(region.x() * sourceSize.width(), region.y() * sourceSize.height(),
@@ -679,6 +700,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
 
     QImage viewportImage(const QImage& source) const {
+        if (viewportSourceRect_.isEmpty() || !source.rect().contains(viewportSourceRect_)) return {};
         if (viewportSampleStep_ == 1) return source.copy(viewportSourceRect_);
         const QSize extent = viewportSourceRect_.size();
         const int step = viewportSampleStep_;
@@ -792,7 +814,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 encoded.fill(Qt::transparent);
             }
             slot.encodedSourceRect = frame ? frame->decodedRegion : QRect{};
-            if (index == 0 && !viewportSourceRect_.isEmpty()) {
+            if (index == 0 && !viewportSourceRect_.isEmpty() && !slot.gpuYuv && !slot.gpuBayer) {
                 QImage region = viewportImage(encoded);
                 if (!region.isNull()) {
                     encoded = std::move(region);
@@ -871,11 +893,14 @@ class Renderer final : public QQuickRhiItemRenderer {
         });
         target->setVertexInputLayout(layout);
         target->setShaderResourceBindings(bindings);
+        target->setSampleCount(currentSamples);
         target->setFlags(QRhiGraphicsPipeline::UsesScissor);
         target->setRenderPassDescriptor(renderTarget()->renderPassDescriptor());
         if (resourceCreated(target->create(), "pipeline")) {
             pipelinePassFormat_ = currentFormat;
             pipelineSampleCount_ = currentSamples;
+        } else {
+            pipeline->reset();
         }
     }
 
@@ -937,7 +962,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (vertices_) return true;
         vertices_.reset(rhi_->newBuffer(QRhiBuffer::Immutable, QRhiBuffer::VertexBuffer,
                                         sizeof(kQuadVertices)));
-        if (!resourceCreated(vertices_->create(), "vertices")) return false;
+        if (!resourceCreated(vertices_->create(), "vertices")) {
+            vertices_.reset();
+            return false;
+        }
         auto* updates = rhi_->nextResourceUpdateBatch();
         updates->uploadStaticBuffer(vertices_.get(), kQuadVertices.data());
         commandBuffer->resourceUpdate(updates);
@@ -963,10 +991,31 @@ class Renderer final : public QQuickRhiItemRenderer {
 
     void synchronize(QQuickRhiItem* item) override {
         auto* canvas = static_cast<QmlImageCanvas*>(item);
-        canvas_ = canvas;
+        if (canvasKey_ != canvas) {
+            canvasKey_ = canvas;
+            weakCanvas_ = std::make_shared<QPointer<QmlImageCanvas>>(canvas);
+        }
         if (!startupSubmissionTracked_ && qEnvironmentVariableIsSet("LUMEN_STARTUP_TRACE") &&
-            canvas->window() && canvas->window()->objectName() == QStringLiteral("standaloneViewerWindow"))
-            startupTraceWindow_ = canvas->window();
+            canvas->window() && canvas->window()->objectName() == QStringLiteral("standaloneViewerWindow")) {
+            startupSubmissionTracked_ = true;
+            startupFirstFrameDrawn_ = std::make_shared<std::atomic_bool>(false);
+            auto drawn = startupFirstFrameDrawn_;
+            auto logged = std::make_shared<std::atomic_bool>(false);
+            // Connect on synchronize() while the GUI thread is blocked so render() never
+            // touches a raw QQuickWindow pointer on the render thread.
+            QObject::connect(canvas->window(), &QQuickWindow::frameSwapped, canvas->window(),
+                             [drawn, logged] {
+                if (!drawn->load(std::memory_order_acquire) ||
+                    logged->exchange(true, std::memory_order_acq_rel)) {
+                    return;
+                }
+                const auto timing = diagnostics::startupContext();
+                diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
+                                   QStringLiteral("viewer.first_image_submitted"), timing, false);
+                qInfo() << "viewer.first_image_submitted"
+                        << timing.value(QStringLiteral("elapsedMs")).toInt() << "ms";
+            }, Qt::DirectConnection);
+        }
         const QVector<ImageFramePtr> incoming = canvas->frames();
         const QSize incomingSize(qRound(canvas->width()), qRound(canvas->height()));
         notifyImageFrame_ = notifyImageFrame_ || frames_ != incoming || itemSize_ != incomingSize;
@@ -975,7 +1024,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (frames_ != incoming || highBitDepthBuffer_ != incomingHighBitDepth) {
             const bool depthChanged = highBitDepthBuffer_ != incomingHighBitDepth;
             if (resourceFailure_) {
-                // Recover from transient GPU resource failures once new frames/state arrive.
+                // Recover from transient GPU resource failures once new frames/state arrive
+                // by rebuilding all native RHI resources cleanly on the next render().
+                resetPending_ = true;
                 resourceFailure_ = false;
                 slotDirty_.fill(true);
             }
@@ -1026,6 +1077,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0});
             commandBuffer->endPass();
         };
+        if (resetPending_) resetAll();
         if (resourceFailure_ ||
             (!renderedImages_ && std::none_of(frames_.cbegin(), frames_.cend(),
                                              [](const auto& frame) { return bool(frame); })) ||
@@ -1130,29 +1182,26 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         commandBuffer->endPass();
         renderedImages_ = true;
-        if (notifyImageFrame_ && canvas_ && frames_.value(0) && !itemSize_.isEmpty()) {
+        if (notifyImageFrame_ && weakCanvas_ && frames_.value(0) && !itemSize_.isEmpty()) {
             notifyImageFrame_ = false;
-            if (startupTraceWindow_ && !startupSubmissionTracked_) {
-                startupSubmissionTracked_ = true;
+            if (startupFirstFrameDrawn_ &&
+                !startupFirstFrameDrawn_->exchange(true, std::memory_order_acq_rel)) {
                 qInfo() << "viewer.render_thread_draw" << diagnostics::startupElapsedMs() << "ms";
-                QObject::connect(startupTraceWindow_, &QQuickWindow::frameSwapped, startupTraceWindow_, [] {
-                    const auto timing = diagnostics::startupContext();
-                    diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
-                                       QStringLiteral("viewer.first_image_submitted"), timing, false);
-                    qInfo() << "viewer.first_image_submitted" << timing.value(QStringLiteral("elapsedMs")).toInt() << "ms";
-                }, Qt::ConnectionType(Qt::DirectConnection | Qt::SingleShotConnection));
             }
             // A decode callback only supplies CPU data. Reveal the viewer after its texture
             // upload and draw commands exist; the following scene-graph frame removes the cover.
-            const auto canvas = canvas_;
-            const auto frames = frames_;
-            const auto size = itemSize_;
-            QMetaObject::invokeMethod(canvas, [canvas, frames, size] {
-                if (canvas && canvas->frames() == frames &&
-                    QSize(qRound(canvas->width()), qRound(canvas->height())) == size) {
-                    emit canvas->imageFrameRendered();
-                }
-            }, Qt::QueuedConnection);
+            // Post via QCoreApplication so QPointer is never dereferenced on the render thread.
+            if (auto* app = QCoreApplication::instance()) {
+                const auto weakCanvas = weakCanvas_;
+                const auto frames = frames_;
+                const auto size = itemSize_;
+                QMetaObject::invokeMethod(app, [weakCanvas, frames, size] {
+                    if (auto* canvas = weakCanvas->data(); canvas && canvas->frames() == frames &&
+                        QSize(qRound(canvas->width()), qRound(canvas->height())) == size) {
+                        emit canvas->imageFrameRendered();
+                    }
+                }, Qt::QueuedConnection);
+            }
         }
     }
 };

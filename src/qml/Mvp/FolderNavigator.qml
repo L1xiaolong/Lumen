@@ -244,7 +244,7 @@ Rectangle {
             const keptKeys = Object.keys(next)
             for (let i = 0; i < keptKeys.length && kept > 128; ++i) {
                 const k = keptKeys[i]
-                if (!expandedFolders[k]) {
+                if (!root.expandedPaths[k]) {
                     delete next[k]
                     --kept
                     changed = true
@@ -267,7 +267,7 @@ Rectangle {
                     let excess = allKeys.length - 128
                     for (let i = 0; i < allKeys.length && excess > 0; ++i) {
                         const candidate = allKeys[i]
-                        if (candidate !== key && !root.expandedFolders[candidate]) {
+                        if (candidate !== key && !root.expandedPaths[candidate]) {
                             delete next[candidate]
                             --excess
                         }

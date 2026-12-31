@@ -22,6 +22,7 @@ class AppContext final {
     ~AppContext();
 
     void initializeEngine();
+    void shutdownEngine();
     void startDeferredStartupServices();
 
     [[nodiscard]] QGuiApplication& application() { return app_; }
@@ -29,7 +30,7 @@ class AppContext final {
     [[nodiscard]] AppSettings& settings() { return settings_; }
     [[nodiscard]] DiagnosticsController& diagnosticsController() { return diagnosticsController_; }
     [[nodiscard]] ImageLoader& imageLoader() { return loader_; }
-    [[nodiscard]] QQmlApplicationEngine& engine() { return engine_; }
+    [[nodiscard]] QQmlApplicationEngine& engine() { return *engine_; }
 
   private:
     struct RuntimeResetGuard {
@@ -42,7 +43,7 @@ class AppContext final {
     AppSettings settings_;
     DiagnosticsController diagnosticsController_;
     ImageLoader loader_;
-    QQmlApplicationEngine engine_;
+    std::unique_ptr<QQmlApplicationEngine> engine_;
     bool startupServicesStarted_ = false;
 };
 

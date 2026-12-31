@@ -7,10 +7,13 @@
 #include <QStringList>
 #include <QVector>
 #include <QPointer>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 #include <array>
+#include <memory>
+#include <mutex>
 
 namespace mvpview {
 
@@ -39,6 +42,7 @@ class CompareController final : public QObject {
 
   public:
     explicit CompareController(ImageLoader* loader, QObject* parent = nullptr);
+    ~CompareController() override;
     QStringList paths() const { return paths_; }
     bool synchronized() const { return synchronized_; }
     bool holdCandidate() const { return holdCandidate_; }
@@ -141,7 +145,14 @@ class CompareController final : public QObject {
     QVector<LoadHandle> fullHandles_;
     QVector<bool> fullRequested_;
     QVector<bool> fullResolution_;
+    struct DispatchGuard {
+        std::mutex mutex;
+        bool alive = true;
+    };
+
     QSet<QString> rotatingPaths_;
+    QThreadPool rotationPool_;
+    std::shared_ptr<DispatchGuard> dispatchGuard_ = std::make_shared<DispatchGuard>();
     QTimer automaticFullLoadTimer_;
 };
 

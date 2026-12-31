@@ -518,9 +518,8 @@ Item {
                     font.pixelSize: 13
                     lineHeight: 1.45
                 }
-                AppIconButton {
+                SettingsButton {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    forceDark: Theme.canvasDark
                     visible: !stageRoot.controller.scanning &&
                              (stageRoot.controller.filterText.length > 0 || (stageRoot.controller.formatFilter || "all") !== "all")
                     text: stageRoot.controller.filterText.length > 0

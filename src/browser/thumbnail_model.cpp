@@ -479,11 +479,17 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
     }
 
     // Remove backwards so every existing persistent index before the removed row stays valid.
+    QSet<QString> pendingMetadataPaths;
     if (!removals.isEmpty()) {
         metadataFlushTimer_.stop();
-        pendingMetadataRows_.clear();
+        const QVector<int> staleRows = std::exchange(pendingMetadataRows_, {});
+        for (const int row : staleRows) {
+            if (row >= 0 && row < files_.size())
+                pendingMetadataPaths.insert(files_.at(row).path);
+        }
     }
     for (const auto& range : removals) {
+        const int removeCount = range.second - range.first + 1;
         beginRemoveRows({}, range.first, range.second);
         for (int row = range.first; row <= range.second; ++row) {
             const QString& path = files_.at(row).path;
@@ -491,13 +497,19 @@ void ThumbnailModel::updateFiles(const QVector<ImageFileRecord>& files) {
             bitDepths_.remove(path);
             rawParametersRequired_.remove(path);
             panoramaCandidates_.remove(path);
+            pendingMetadataPaths.remove(path);
         }
-        files_.remove(range.first, range.second - range.first + 1);
+        files_.remove(range.first, removeCount);
+        categories_.remove(range.first, removeCount);
+        // Keep lookup tables and derived indices consistent BEFORE endRemoveRows() so
+        // proxy/QML slots handling rowsRemoved never read stale or out-of-bounds indices.
+        rebuildPathIndex();
+        rebuildDerivedState();
         endRemoveRows();
     }
-    rebuildPathIndex();
-    if (!removals.isEmpty()) {
-        rebuildDerivedState();
+    for (const QString& path : std::as_const(pendingMetadataPaths)) {
+        const int row = pathToRow_.value(path, -1);
+        if (row >= 0) enqueueMetadataChanged(row);
     }
 
     for (int row = 0; row < files_.size(); ++row) {

@@ -131,6 +131,69 @@ bool verifyViewport(const QTemporaryDir& directory, bool tiled) {
     return true;
 }
 
+bool verifyGrayscaleAlphaViewport(const QTemporaryDir& directory) {
+    // 4117x4097 RGBA8888 output exceeds the 64 MiB viewport threshold and exercises
+    // 2-channel Grayscale+Alpha (layout_.gray && layout_.alpha -> 4-channel RGBA target).
+    constexpr int width = 4117, height = 4097;
+    const auto path = directory.filePath("gray-alpha.tif");
+#ifdef Q_OS_WIN
+    auto* opened = TIFFOpenW(path.toStdWString().c_str(), "w8");
+#else
+    auto* opened = TIFFOpen(QFile::encodeName(path).constData(), "w8");
+#endif
+    std::unique_ptr<TIFF, decltype(&TIFFClose)> tiff(opened, TIFFClose);
+    const uint16_t alpha = EXTRASAMPLE_UNASSALPHA;
+    if (!tiff || !TIFFSetField(opened, TIFFTAG_IMAGEWIDTH, uint32_t(width)) ||
+        !TIFFSetField(opened, TIFFTAG_IMAGELENGTH, uint32_t(height)) ||
+        !TIFFSetField(opened, TIFFTAG_ROWSPERSTRIP, uint32_t(16)) ||
+        !TIFFSetField(opened, TIFFTAG_SAMPLESPERPIXEL, 2) ||
+        !TIFFSetField(opened, TIFFTAG_BITSPERSAMPLE, 8) ||
+        !TIFFSetField(opened, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG) ||
+        !TIFFSetField(opened, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK) ||
+        !TIFFSetField(opened, TIFFTAG_COMPRESSION, COMPRESSION_LZW) ||
+        !TIFFSetField(opened, TIFFTAG_EXTRASAMPLES, 1, &alpha))
+        return false;
+    QByteArray row(width * 2, Qt::Uninitialized);
+    for (int y = 0; y < height; ++y) {
+        auto* dst = reinterpret_cast<uchar*>(row.data());
+        for (int x = 0; x < width; ++x, dst += 2) {
+            dst[0] = uchar((x + y * 3) & 255);
+            dst[1] = uchar(1 + ((x ^ y) % 255));
+        }
+        if (TIFFWriteScanline(opened, row.data(), uint32_t(y)) < 0) return false;
+    }
+    if (!TIFFWriteDirectory(opened)) return false;
+    tiff.reset();
+
+    QtImageDecoder decoder;
+    const auto preview = decoder.decode({path, DecodePurpose::Preview, {128, 128}});
+    if (!preview.frame || !preview.frame->mappedPixels.tiles ||
+        preview.frame->metadata.sourceSize != QSize(width, height)) {
+        qWarning() << "Large Grayscale+Alpha TIFF preview failed" << preview.error;
+        return false;
+    }
+    const auto& raster = preview.frame->mappedPixels.tiles;
+    const QRect region(width - 131, height - 97, 131, 97);
+    const auto tile = raster->read(region, region.size());
+    if (tile.isNull() || tile.size() != region.size()) return false;
+    for (int y = 0; y < tile.height(); ++y) {
+        for (int x = 0; x < tile.width(); ++x) {
+            const int sx = region.left() + x;
+            const int sy = region.top() + y;
+            const uchar gray = uchar((sx + sy * 3) & 255);
+            const uchar a = uchar(1 + ((sx ^ sy) % 255));
+            const QColor expected(gray, gray, gray, a);
+            if (tile.pixelColor(x, y) != expected) {
+                qWarning() << "Grayscale+Alpha TIFF pixel mismatch at" << QPoint(sx, sy)
+                           << expected << tile.pixelColor(x, y);
+                return false;
+            }
+        }
+    }
+    const auto scaled = raster->read(region, QSize(65, 49));
+    return !scaled.isNull() && scaled.size() == QSize(65, 49);
+}
+
 bool verify() {
     QTemporaryDir directory;
     if (!directory.isValid()) return false;
@@ -166,8 +229,9 @@ bool verify() {
         qWarning() << "TIFF native samples or page orientation changed";
         return false;
     }
-    if (!verifyViewport(directory, false) || !verifyViewport(directory, true)) {
-        qWarning() << "TIFF viewport failed on an edge strip or a rotated tile";
+    if (!verifyViewport(directory, false) || !verifyViewport(directory, true) ||
+        !verifyGrayscaleAlphaViewport(directory)) {
+        qWarning() << "TIFF viewport failed on an edge strip, rotated tile, or grayscale+alpha image";
         return false;
     }
     return true;

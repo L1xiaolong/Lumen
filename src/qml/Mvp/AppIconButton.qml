@@ -12,6 +12,7 @@ Button {
     Accessible.onPressAction: if (enabled) animateClick()
 
     property url iconSource
+    readonly property bool hasIcon: iconSource.toString().length > 0
     property string toolTipText: text
     property string shortcutText: ""
     property bool compact: text.length === 0
@@ -35,10 +36,10 @@ Button {
     background: Rectangle {
         color: (control.visualActive && !control.suppressCheckedBackground)
                ? (control.forceDark
-                  ? (control.down || control.hovered ? Theme.studioActiveHover : Theme.studioActiveSurface)
+                  ? (control.down || control.hovered ? "#323558" : "#282A44")
                   : (control.down || control.hovered ? Theme.accentHoverSurface : Theme.accentSurface))
                : control.forceDark
-                 ? (control.down ? Theme.studioPressed : control.hovered ? Theme.studioHover : "transparent")
+                 ? (control.down ? "#24FFFFFF" : control.hovered ? "#18FFFFFF" : "transparent")
                  : (control.down ? Theme.pressedSurface : control.hovered ? Theme.softHover : "transparent")
         radius: Theme.radiusMd
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
@@ -57,12 +58,13 @@ Button {
     contentItem: Item {
         Row {
             id: contentRow
-            spacing: control.compact ? 0 : 6
+            spacing: (control.compact || !control.hasIcon) ? 0 : 6
             anchors.centerIn: parent
             Image {
                 objectName: "iconImage"
-                width: control.renderedIconSize
-                height: control.renderedIconSize
+                visible: control.hasIcon
+                width: control.hasIcon ? control.renderedIconSize : 0
+                height: control.hasIcon ? control.renderedIconSize : 0
                 source: control.iconSource
                 sourceSize: Theme.iconSourceSize(control.renderedIconSize,
                                                  control.renderedIconSize,
@@ -75,7 +77,7 @@ Button {
                 visible: !control.compact
                 text: control.text
                 color: control.forceDark
-                       ? (control.visualActive ? Theme.studioAccentText : Theme.studioInk)
+                       ? (control.visualActive ? "#8E97FF" : "#F4F4F6")
                        : (control.visualActive ? Theme.accent : Theme.graphiteInk)
                 font.family: Theme.uiFont
                 font.pixelSize: Theme.bodyFontSize

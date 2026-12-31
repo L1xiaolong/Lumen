@@ -225,6 +225,7 @@ HeaderMetadata readHeaderMetadata(const QString& path, bool readProfile = false)
             continue;
         }
         const auto data = file.read(size);
+        if (data.size() != size) break;
         if (readProfile) {
             if (!data.startsWith(iccPrefix) || size <= iccPrefix.size() + 2) continue;
             const int index = uchar(data[iccPrefix.size()]);

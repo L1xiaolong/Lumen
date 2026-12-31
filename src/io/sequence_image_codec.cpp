@@ -563,9 +563,11 @@ private:
                     qsizetype stride, int firstRow, int lastRow) const {
         const int blockWidth = layout_.block.width(), blockHeight = layout_.block.height();
         const qsizetype rowBytes = layout_.blockBytes / blockHeight;
-        const int channels = layout_.gray ? 1 : 4;
+        const bool singleChannelGray = layout_.gray && !layout_.alpha;
+        const int channels = singleChannelGray ? 1 : 4;
         const bool contiguous = region.width() == output.width();
-        const bool direct = (layout_.gray && !layout_.whiteIsZero) || (layout_.samples == 4 && layout_.alpha);
+        const bool direct = (singleChannelGray && !layout_.whiteIsZero) ||
+                            (!layout_.gray && layout_.samples == 4 && layout_.alpha);
         const auto sample = [](int offset, int length, int count) {
             return int((2LL * offset + 1) * length / (2LL * count));
         };

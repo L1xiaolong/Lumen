@@ -888,13 +888,20 @@ DecodeResult JxlExrDecoder::decode(const DecodeRequest& request) const {
         return {{}, QCoreApplication::translate("ImageDecoder", "Regional decoding is unavailable for this format")};
     QFile file(request.path);
     if (!file.open(QIODevice::ReadOnly)) return {{}, file.errorString()};
-    if (QFileInfo(request.path).suffix().compare(kJxlSuffix, Qt::CaseInsensitive) == 0)
-        return decodeJxl(file, request);
+    const bool isJxl =
+        QFileInfo(request.path).suffix().compare(kJxlSuffix, Qt::CaseInsensitive) == 0;
     try {
-        return decodeExr(file, request);
+        return isJxl ? decodeJxl(file, request) : decodeExr(file, request);
     } catch (const std::exception& error) {
-        return {{}, QCoreApplication::translate("ImageDecoder", "Could not decode OpenEXR image: %1")
-                        .arg(QCoreApplication::translate("ImageDecoder", error.what()))};
+        return {{}, isJxl
+                        ? QCoreApplication::translate("ImageDecoder", "Could not decode JPEG XL image: %1")
+                              .arg(QString::fromUtf8(error.what()))
+                        : QCoreApplication::translate("ImageDecoder", "Could not decode OpenEXR image: %1")
+                              .arg(QCoreApplication::translate("ImageDecoder", error.what()))};
+    } catch (...) {
+        return {{}, isJxl
+                        ? QCoreApplication::translate("ImageDecoder", "Could not decode JPEG XL image")
+                        : QCoreApplication::translate("ImageDecoder", "Could not decode OpenEXR image")};
     }
 }
 

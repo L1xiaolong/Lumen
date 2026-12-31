@@ -18,13 +18,18 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QTransform>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <limits>
+#include <mutex>
+#include <new>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -84,13 +89,45 @@ void runParallelBands(int rows, qint64 workPixels, Fn&& fn) {
     }
     std::vector<std::thread> workers;
     workers.reserve(static_cast<std::size_t>(threads - 1));
+    std::mutex exceptionMutex;
+    std::exception_ptr firstException;
+    const auto captureException = [&] {
+        std::lock_guard lock(exceptionMutex);
+        if (!firstException) firstException = std::current_exception();
+    };
+    auto joinWorkers = qScopeGuard([&] {
+        for (auto& worker : workers) {
+            if (worker.joinable()) worker.join();
+        }
+    });
+    std::vector<std::pair<int, int>> fallbackBands;
     for (int t = 1; t < threads; ++t) {
         const int y0 = (rows * t) / threads;
         const int y1 = (rows * (t + 1)) / threads;
-        workers.emplace_back([&, y0, y1] { fn(y0, y1); });
+        try {
+            workers.emplace_back([&, y0, y1] {
+                try {
+                    fn(y0, y1);
+                } catch (...) {
+                    captureException();
+                }
+            });
+        } catch (const std::system_error&) {
+            fallbackBands.emplace_back(y0, y1);
+        }
     }
-    fn(0, rows / threads);
-    for (auto& worker : workers) worker.join();
+    try {
+        fn(0, rows / threads);
+        for (const auto& [y0, y1] : fallbackBands) fn(y0, y1);
+    } catch (...) {
+        captureException();
+    }
+    // Join all workers before rethrowing so no joinable std::thread unwinds.
+    joinWorkers.dismiss();
+    for (auto& worker : workers) {
+        if (worker.joinable()) worker.join();
+    }
+    if (firstException) std::rethrow_exception(firstException);
 }
 
 template <typename T>
@@ -682,7 +719,8 @@ QString copyBytes(QIODevice& source, QIODevice& destination, qint64 remaining) {
 }
 
 QString transformRaw(const QString& path, RawImageParameters sourceParameters,
-                     const QSize& targetSize, std::optional<QuarterTurn> turn) {
+                     const QSize& targetSize, std::optional<QuarterTurn> turn,
+                     bool* primaryCommitted = nullptr) {
     QFile input(path);
     if (!input.open(QIODevice::ReadOnly)) return input.errorString();
     const qint64 inputSize = input.size();
@@ -748,6 +786,7 @@ QString transformRaw(const QString& path, RawImageParameters sourceParameters,
     // Windows requires closing the original before atomic replacement.
     input.close();
     if (!saved.commit()) return saved.errorString();
+    if (primaryCommitted) *primaryCommitted = true;
     RawPresetStore::saveForFile(path, targetParameters);
     QString sidecarError;
     if (!RawPresetStore::saveSidecar(path, targetParameters, &sidecarError)) return sidecarError;
@@ -872,22 +911,31 @@ QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,
         }
     }
     QString error;
-    if (rockchip) {
-        error = transformRockchipRaw(path, {}, direction);
-    } else if (raw) {
-        error = transformRaw(path, *raw, {raw->size.height(), raw->size.width()}, direction);
-    } else {
-        QImage image;
-        error = loadEncoded(path, image);
-        if (error.isEmpty()) {
-            const QImage rotated = rotateEncoded90(image, direction);
-            if (rotated.isNull())
-                error = QCoreApplication::translate("FileOperations", "Not enough memory to rotate image.");
-            else
-                error = writeEncoded(path, rotated);
+    bool primaryCommitted = false;
+    try {
+        if (rockchip) {
+            error = transformRockchipRaw(path, {}, direction);
+        } else if (raw) {
+            error = transformRaw(path, *raw, {raw->size.height(), raw->size.width()}, direction,
+                                 &primaryCommitted);
+        } else {
+            QImage image;
+            error = loadEncoded(path, image);
+            if (error.isEmpty()) {
+                const QImage rotated = rotateEncoded90(image, direction);
+                if (rotated.isNull())
+                    error = QCoreApplication::translate("FileOperations", "Not enough memory to rotate image.");
+                else
+                    error = writeEncoded(path, rotated);
+            }
         }
+    } catch (const std::bad_alloc&) {
+        error = QCoreApplication::translate("FileOperations", "Not enough memory to rotate image.");
+    } catch (const std::exception& exception) {
+        error = QString::fromUtf8(exception.what());
     }
-    if (!error.isEmpty() && createdBackup) {
+    // Never delete the original backup once the primary file was already committed.
+    if (!error.isEmpty() && createdBackup && !primaryCommitted) {
         QFile::remove(backupPath(path));
         QFile::remove(backupManifestPath(path));
         QFile::remove(RawPresetStore::sidecarPath(backupPath(path)));
@@ -915,25 +963,31 @@ QString ImageTransformer::resize(const QString& path, const QSize& size,
             return backupError;
         }
     }
-    if (rockchip || raw) {
-        const QString error = rockchip ? transformRockchipRaw(path, size, {}) : transformRaw(path, *raw, size, {});
-        if (!error.isEmpty() && createdBackup) {
-            QFile::remove(backupPath(path));
-            QFile::remove(backupManifestPath(path));
-            QFile::remove(RawPresetStore::sidecarPath(backupPath(path)));
+    QString error;
+    bool primaryCommitted = false;
+    try {
+        if (rockchip) {
+            error = transformRockchipRaw(path, size, {});
+        } else if (raw) {
+            error = transformRaw(path, *raw, size, {}, &primaryCommitted);
+        } else {
+            QImage image;
+            error = loadEncoded(path, image);
+            if (error.isEmpty()) {
+                const QImage resized = bicubicImage(image, size);
+                if (resized.isNull())
+                    error = QCoreApplication::translate("FileOperations", "Not enough memory to resize image.");
+                else
+                    error = writeEncoded(path, resized);
+            }
         }
-        return error;
+    } catch (const std::bad_alloc&) {
+        error = QCoreApplication::translate("FileOperations", "Not enough memory to resize image.");
+    } catch (const std::exception& exception) {
+        error = QString::fromUtf8(exception.what());
     }
-    QImage image;
-    QString error = loadEncoded(path, image);
-    if (error.isEmpty()) {
-        const QImage resized = bicubicImage(image, size);
-        if (resized.isNull())
-            error = QCoreApplication::translate("FileOperations", "Not enough memory to resize image.");
-        else
-            error = writeEncoded(path, resized);
-    }
-    if (!error.isEmpty() && createdBackup) {
+    // Never delete the original backup once the primary file was already committed.
+    if (!error.isEmpty() && createdBackup && !primaryCommitted) {
         QFile::remove(backupPath(path));
         QFile::remove(backupManifestPath(path));
         QFile::remove(RawPresetStore::sidecarPath(backupPath(path)));

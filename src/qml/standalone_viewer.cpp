@@ -116,7 +116,14 @@ struct StandaloneViewer::WatchedDirectory {
 
     ~WatchedDirectory() {
         if (handle != INVALID_HANDLE_VALUE) {
-            CancelIoEx(handle, &overlapped);
+            if (pending) {
+                CancelIoEx(handle, &overlapped);
+                // Block until the kernel completes cancellation so it cannot write into
+                // buffer/overlapped after WatchedDirectory is freed.
+                DWORD transferred = 0;
+                GetOverlappedResult(handle, &overlapped, &transferred, TRUE);
+                pending = false;
+            }
             CloseHandle(handle);
         }
         if (overlapped.hEvent) CloseHandle(overlapped.hEvent);

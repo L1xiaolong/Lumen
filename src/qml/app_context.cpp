@@ -15,7 +15,8 @@ AppContext::AppContext(QGuiApplication& app, diagnostics::Service& diagnosticSer
       diagnosticService_(diagnosticService),
       settings_(&app),
       diagnosticsController_(diagnosticService),
-      loader_(createDefaultImageDecoder()) {
+      loader_(createDefaultImageDecoder()),
+      engine_(std::make_unique<QQmlApplicationEngine>()) {
     const auto synchronizeNativeTheme = [this] {
         const auto scheme = settings_.theme() == QStringLiteral("system")
                                 ? Qt::ColorScheme::Unknown
@@ -47,9 +48,9 @@ void AppContext::initializeEngine() {
     auto* runtime = AppRuntime::instance();
     runtime->setAppSettings(&settings_);
     runtime->setDiagnosticsController(&diagnosticsController_);
-    engine_.addImageProvider(QStringLiteral("thumbnail"), new ThumbnailImageProvider(&loader_));
-    engine_.addImageProvider(QStringLiteral("icons"), new IconImageProvider());
-    QObject::connect(&settings_, &AppSettings::languageChanged, &engine_,
+    engine_->addImageProvider(QStringLiteral("thumbnail"), new ThumbnailImageProvider(&loader_));
+    engine_->addImageProvider(QStringLiteral("icons"), new IconImageProvider());
+    QObject::connect(&settings_, &AppSettings::languageChanged, engine_.get(),
                      &QQmlApplicationEngine::retranslate);
     QObject::connect(&settings_, &AppSettings::languageChanged, &diagnosticsController_,
                      &DiagnosticsController::changed);
@@ -65,14 +66,21 @@ void AppContext::initializeEngine() {
     });
 }
 
+void AppContext::shutdownEngine() {
+    engine_.reset();
+}
+
 void AppContext::startDeferredStartupServices() {
     if (startupServicesStarted_) return;
     startupServicesStarted_ = true;
-    diagnosticService_.startCrashCaptureAsync({}, [this] {
+    // Capture diagnosticService_ directly by pointer rather than [this]: the
+    // crash-start worker thread is joined by ~Service() after AppContext unwinds.
+    auto* service = &diagnosticService_;
+    service->startCrashCaptureAsync({}, [service] {
         diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
                            QStringLiteral("crash_capture.started"),
-                           diagnostics::startupContext({{"status", diagnosticService_.crashStatus()},
-                                                        {"error", diagnosticService_.error()}}),
+                           diagnostics::startupContext({{"status", service->crashStatus()},
+                                                        {"error", service->error()}}),
                            true);
     });
     settings_.startAutomaticUpdateCheck();

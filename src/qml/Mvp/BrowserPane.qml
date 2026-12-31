@@ -521,7 +521,7 @@ Rectangle {
             font.pixelSize: 13
             lineHeight: 1.45
         }
-        AppIconButton {
+        SettingsButton {
             objectName: "clearEmptySearchButton"
             anchors.horizontalCenter: parent.horizontalCenter
             visible: root.controller.filterText.length > 0 || (root.controller.formatFilter || "all") !== "all"

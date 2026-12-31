@@ -65,6 +65,7 @@ Item {
     readonly property var visualItem: visualLoader.item
     readonly property bool textTruncated: Boolean(visualItem && visualItem.textTruncated)
     readonly property bool draggingActive: tileDragHandler.active
+    readonly property bool tileHovered: tileHover.hovered
     signal activated
     signal selectionRequested(bool extend, bool toggle)
     signal imageResizeRequested()
@@ -82,6 +83,33 @@ Item {
         if (physical <= 192) return 192
         if (physical <= 256) return 256
         return 384
+    }
+
+    HoverHandler {
+        id: tileHover
+        blocking: false
+        onHoveredChanged: root.hoverStateChanged(root, hovered)
+    }
+
+    // Placed behind visualLoader so interactive tile sub-controls (RAW configure pill,
+    // list compare-queue toggle, grid '+' badge) sit above tileMouse and remain clickable.
+    MouseArea {
+        id: tileMouse
+        objectName: "thumbnailMouseArea"
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: function (mouse) {
+            if (mouse.button === Qt.RightButton) {
+                if (!root.selected)
+                    root.selectionRequested(false, false);
+                root.contextMenuRequested(root, mouse.x, mouse.y);
+                return;
+            }
+            const toggle = (mouse.modifiers & Qt.ControlModifier) || (mouse.modifiers & Qt.MetaModifier);
+            const extend = (mouse.modifiers & Qt.ShiftModifier);
+            root.selectionRequested(extend, toggle);
+        }
+        onDoubleClicked: root.activated()
     }
 
     Loader {
@@ -102,7 +130,7 @@ Item {
                 anchors.fill: parent
                 color: root.selected ? Theme.accentSurface : Theme.paperWhite
                 opacity: root.selected ? (Theme.darkMode ? 0.42 : 0.65)
-                         : tileMouse.containsMouse ? 1.0 : 0.0
+                         : root.tileHovered ? 1.0 : 0.0
                 radius: 6
             }
             Rectangle {
@@ -117,11 +145,11 @@ Item {
                 radius: 6
                 color: Theme.thumbnailWell
                 border.color: root.selected ? Theme.accent
-                            : tileMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+                            : root.tileHovered ? Theme.borderStrong : Theme.borderSubtle
                 border.width: root.selected ? 2 : 1
                 // Only clip the single hovered tile during 1.02 hover scale so the rest of
                 // the contact sheet batches into minimal GPU draw calls.
-                clip: tileMouse.containsMouse
+                clip: root.tileHovered
                 Image {
                     id: gridPreview
                     objectName: root.directory ? "gridFolderIcon" : "gridImagePreview"
@@ -134,7 +162,7 @@ Item {
                             ? root.thumbnailUrl
                             : (root.requestThumbnail ? root.thumbnailUrl : "")
                     opacity: root.directory || status === Image.Ready ? 1 : 0
-                    scale: !root.directory && tileMouse.containsMouse && status === Image.Ready ? 1.02 : 1.0
+                    scale: !root.directory && root.tileHovered && status === Image.Ready ? 1.02 : 1.0
                     asynchronous: true
                     cache: root.directory
                     sourceSize: root.directory
@@ -255,7 +283,7 @@ Item {
             Rectangle {
                 anchors.fill: parent
                 color: root.selected ? (root.activePane ? Theme.accentHoverSurface : Theme.pressedSurface)
-                                     : tileMouse.containsMouse ? Theme.softHover
+                                     : root.tileHovered ? Theme.softHover
                                      : root.macStyle && root.alternateRow ? Theme.paperWhite : "transparent"
                 radius: root.detailsRowRadius
             }
@@ -269,7 +297,7 @@ Item {
 
                     Rectangle {
                         id: listOrdinalDot
-                        visible: !root.directory && (root.selected || tileMouse.containsMouse)
+                        visible: !root.directory && (root.selected || root.tileHovered)
                         anchors.left: parent.left
                         anchors.leftMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
@@ -425,7 +453,7 @@ Item {
         x: root.width - 30
         y: 10
         z: 5
-        active: !root.detailsMode && !root.directory && (root.selected || tileMouse.containsMouse)
+        active: !root.detailsMode && !root.directory && (root.selected || root.tileHovered)
         sourceComponent: Component {
             Rectangle {
                 width: 20
@@ -469,27 +497,6 @@ Item {
                 directory: root.path
             }
         }
-    }
-
-    MouseArea {
-        id: tileMouse
-        objectName: "thumbnailMouseArea"
-        anchors.fill: parent
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        hoverEnabled: true
-        onContainsMouseChanged: root.hoverStateChanged(root, containsMouse)
-        onClicked: function (mouse) {
-            if (mouse.button === Qt.RightButton) {
-                if (!root.selected)
-                    root.selectionRequested(false, false);
-                root.contextMenuRequested(root, mouse.x, mouse.y);
-                return;
-            }
-            const toggle = (mouse.modifiers & Qt.ControlModifier) || (mouse.modifiers & Qt.MetaModifier);
-            const extend = (mouse.modifiers & Qt.ShiftModifier);
-            root.selectionRequested(extend, toggle);
-        }
-        onDoubleClicked: root.activated()
     }
 
     DragHandler {

@@ -166,7 +166,8 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
         bool valid = false;
     };
 
-    QPointer<PanoramaCanvas> item_;
+    PanoramaCanvas* itemKey_ = nullptr;
+    std::shared_ptr<QPointer<PanoramaCanvas>> weakItem_;
     QRhi* backend_ = nullptr;
     std::unique_ptr<QRhiBuffer> vertices_;
     std::unique_ptr<QRhiBuffer> uniform_;
@@ -237,11 +238,13 @@ class PanoramaRenderer final : public QQuickRhiItemRenderer {
     void fail() {
         if (failed_) return;
         failed_ = true;
-        const auto canvas = item_;
-        const auto generation = generation_;
-        if (canvas) QMetaObject::invokeMethod(canvas, [canvas, generation] {
-            if (canvas) canvas->graphicsFailed(generation);
-        }, Qt::QueuedConnection);
+        if (auto* app = QCoreApplication::instance(); app && weakItem_) {
+            const auto weakItem = weakItem_;
+            const auto generation = generation_;
+            QMetaObject::invokeMethod(app, [weakItem, generation] {
+                if (auto* canvas = weakItem->data()) canvas->graphicsFailed(generation);
+            }, Qt::QueuedConnection);
+        }
     }
 
     bool createTextures() {
@@ -439,7 +442,10 @@ protected:
 
     void synchronize(QQuickRhiItem* item) override {
         auto* canvas = static_cast<PanoramaCanvas*>(item);
-        item_ = canvas;
+        if (itemKey_ != canvas) {
+            itemKey_ = canvas;
+            weakItem_ = std::make_shared<QPointer<PanoramaCanvas>>(canvas);
+        }
         if (!gpuLedger_ && canvas->ledger_) gpuLedger_ = canvas->ledger_->gpuResources();
         imageLease_ = canvas->imageLease_;
         const bool generationChanged = generation_ != canvas->generation_;
@@ -534,11 +540,13 @@ protected:
         accountGpu();
         if (!submitted_) {
             submitted_ = true;
-            const auto canvas = item_;
-            const auto generation = generation_;
-            if (canvas) QMetaObject::invokeMethod(canvas, [canvas, generation] {
-                if (canvas) canvas->frameReady(generation);
-            }, Qt::QueuedConnection);
+            if (auto* app = QCoreApplication::instance(); app && weakItem_) {
+                const auto weakItem = weakItem_;
+                const auto generation = generation_;
+                QMetaObject::invokeMethod(app, [weakItem, generation] {
+                    if (auto* canvas = weakItem->data()) canvas->frameReady(generation);
+                }, Qt::QueuedConnection);
+            }
         }
     }
 };
