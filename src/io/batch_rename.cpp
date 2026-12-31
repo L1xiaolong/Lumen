@@ -54,7 +54,7 @@ QString RenamePlan::validate() const {
         return QCoreApplication::translate("FileOperations", "Select items to rename.");
     const QString parent = PlatformPath::normalizeAbsolutePath(QFileInfo(sources.first()).absolutePath());
     QSet<QString> owned;
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     QSet<QString> ownedCanonical;
 #endif
     QSet<QString> reserved;
@@ -68,7 +68,7 @@ QString RenamePlan::validate() const {
         const QString invalid = SingleFileRename::validateName(target.fileName());
         if (!invalid.isEmpty()) return invalid;
         owned.insert(sourceKey);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         if (const QString canonical = source.canonicalFilePath(); !canonical.isEmpty()) {
             ownedCanonical.insert(PlatformPath::canonicalKey(canonical));
         }
@@ -78,7 +78,7 @@ QString RenamePlan::validate() const {
                 const QFileInfo companion(path);
                 if (companion.exists()) {
                     owned.insert(PlatformPath::canonicalKey(companion.absoluteFilePath()));
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
                     if (const QString canonical = companion.canonicalFilePath(); !canonical.isEmpty()) {
                         ownedCanonical.insert(PlatformPath::canonicalKey(canonical));
                     }
