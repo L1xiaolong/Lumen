@@ -188,8 +188,10 @@ Item {
                                 visible: root.isProfessionalFormat &&
                                          (!root.settingsController || root.settingsController.showThumbnailFormatBadges)
                                 text: root.normalizedFileType
-                                color: "#BF121216"
-                                textColor: "#F4F4F6"
+                                color: Theme.inspectionOverlayMuted
+                                textColor: Theme.inspectionText
+                                border.width: 1
+                                border.color: Theme.inspectionOverlayBorder
                             }
                             PanoramaBadge {
                                 visible: root.panoramaCandidate

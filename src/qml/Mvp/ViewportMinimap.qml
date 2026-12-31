@@ -22,7 +22,7 @@ Rectangle {
         anchors.margins: 3
         path: root.path
         frameIndex: root.frameIndex
-        sourceSize: Qt.size(90, 65)
+        sourceSize: Theme.iconSourceSize(90, 65, Screen.devicePixelRatio)
         fillMode: Image.Stretch
         smooth: root.smoothDisplay
         mipmap: root.smoothDisplay

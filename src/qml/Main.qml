@@ -74,6 +74,18 @@ ApplicationWindow {
     property var pendingComparePaths: []
     property int pendingSettingsSection: 0
     property Item settingsReturnFocus: null
+    property Item aboutReturnFocus: null
+    property Item updateReturnFocus: null
+    function restoreDialogFocus(savedTarget) {
+        if (savedTarget && savedTarget.visible && savedTarget.enabled && savedTarget.parent)
+            savedTarget.forceActiveFocus()
+        else if (window.showingFullScreen && window.fullScreenPage && window.fullScreenPage.visible)
+            window.fullScreenPage.forceActiveFocus()
+        else if (window.showingCompare && window.comparePage && window.comparePage.visible)
+            window.comparePage.forceActiveFocus()
+        else if (window.browsePage && window.browsePage.visible)
+            window.browsePage.forceActiveFocus()
+    }
     function openCompare(paths) {
         pendingComparePaths = paths
         showingCompare = true
@@ -91,10 +103,13 @@ ApplicationWindow {
     function openAbout() {
         if (aboutDialog && aboutDialog.visible)
             return
+        aboutReturnFocus = presentationWindow.activeFocusItem
         aboutLoader.active = true
         if (aboutDialog) aboutDialog.open()
     }
     function openUpdateDialog() {
+        if (!updateDialog || !updateDialog.visible)
+            updateReturnFocus = presentationWindow.activeFocusItem
         updateDialogLoader.active = true
         if (updateDialog) updateDialog.open()
     }
@@ -394,12 +409,12 @@ ApplicationWindow {
     Binding {
         target: AppRuntime.windowChrome
         property: "modalActive"
-        value: window.modalVisible
+        value: window.anyModalVisible
     }
     Binding {
         target: AppRuntime.windowChrome
         property: "captionButtonsEnabled"
-        value: !window.showingFullScreen && !window.modalVisible
+        value: !window.showingFullScreen && !window.anyModalVisible
     }
     Loader {
         id: captionButtonsLoader
@@ -412,7 +427,7 @@ ApplicationWindow {
             WindowCaptionButtons {
                 objectName: "windowCaptionButtons"
                 controller: AppRuntime.windowChrome
-                enabled: !window.fullScreenUsesWindow && !window.modalVisible
+                enabled: !window.fullScreenUsesWindow && !window.anyModalVisible
                 maximized: window.visibility === Window.Maximized
             }
         }
@@ -515,12 +530,17 @@ ApplicationWindow {
             UpdateDialog {
                 parent: window.presentationOverlay
                 controller: AppRuntime.appSettings
-                onClosed: Qt.callLater(function() {
-                    if (window.updateDialog && !window.updateDialog.visible) {
-                        updateDialogLoader.active = false
-                        AppRuntime.workspaceServices.trimQmlEngineCache()
-                    }
-                })
+                onClosed: {
+                    const target = window.updateReturnFocus
+                    window.updateReturnFocus = null
+                    window.restoreDialogFocus(target)
+                    Qt.callLater(function() {
+                        if (window.updateDialog && !window.updateDialog.visible) {
+                            updateDialogLoader.active = false
+                            AppRuntime.workspaceServices.trimQmlEngineCache()
+                        }
+                    })
+                }
             }
         }
     }
@@ -541,12 +561,17 @@ ApplicationWindow {
                 parent: window.presentationOverlay
                 settingsController: AppRuntime.appSettings
                 onCheckForUpdatesRequested: window.checkForUpdatesFromMenu()
-                onClosed: Qt.callLater(function() {
-                    if (window.aboutDialog && !window.aboutDialog.visible) {
-                        aboutLoader.active = false
-                        AppRuntime.workspaceServices.trimQmlEngineCache()
-                    }
-                })
+                onClosed: {
+                    const target = window.aboutReturnFocus
+                    window.aboutReturnFocus = null
+                    window.restoreDialogFocus(target)
+                    Qt.callLater(function() {
+                        if (window.aboutDialog && !window.aboutDialog.visible) {
+                            aboutLoader.active = false
+                            AppRuntime.workspaceServices.trimQmlEngineCache()
+                        }
+                    })
+                }
             }
         }
     }
@@ -569,10 +594,7 @@ ApplicationWindow {
                 onClosed: {
                     const target = window.settingsReturnFocus
                     window.settingsReturnFocus = null
-                    if (target && target.visible && target.enabled && target.parent)
-                        target.forceActiveFocus()
-                    else if (window.browsePage && window.browsePage.visible)
-                        window.browsePage.forceActiveFocus()
+                    window.restoreDialogFocus(target)
                     Qt.callLater(function() {
                         if (window.settingsCard && !window.settingsCard.visible) {
                             settingsLoader.active = false

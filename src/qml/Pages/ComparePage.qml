@@ -145,8 +145,14 @@ Item {
     ShortcutContext { id: shortcutContext; targetWindow: root.Window.window }
     readonly property bool hasBlockingModal: false
     readonly property bool imageShortcutsEnabled: root.visible && !externalModalVisible &&
-        !shortcutContext.textInputFocused
+        !hudPopup.visible && !shortcutContext.textInputFocused
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "Esc"; onActivated: root.closeRequested() }
+    WindowTrashShortcut {
+        targetWindow: root.Window.window
+        sequences: ["Esc"]
+        enabled: root.visible && !root.externalModalVisible && hudPopup.visible
+        onActivated: hudPopup.close()
+    }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "F"; onActivated: root.controller.fitAll() }
     Shortcut { enabled: root.imageShortcutsEnabled; sequence: "1"; onActivated: root.controller.actualPixelsAll() }
     Shortcut {
@@ -798,7 +804,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.top: parent.top
             anchors.topMargin: 10
-            width: Math.min(transientLabel.implicitWidth + 22, Math.max(0, parent.width - 32))
+            width: Math.min(480, Math.max(0, stage.width - 32))
             height: Math.max(28, transientLabel.implicitHeight + 12)
             radius: Theme.popupRadius
             color: root.transientError ? Theme.dangerButton : Theme.inspectionOverlay
@@ -809,7 +815,7 @@ Item {
             Label {
                 id: transientLabel
                 anchors.centerIn: parent
-                width: Math.min(implicitWidth, Math.max(0, parent.width - 22))
+                width: Math.max(0, parent.width - 22)
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 text: root.transientMessage

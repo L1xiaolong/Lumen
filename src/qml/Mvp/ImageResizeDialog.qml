@@ -420,7 +420,7 @@ Dialog {
                     }
                 }
             }
-            FontMetrics { id: labelWidth; font.pixelSize: 13 }
+            FontMetrics { id: labelWidth; font.family: Theme.uiFont; font.pixelSize: 13 }
         }
         Rectangle {
             Layout.fillWidth: true

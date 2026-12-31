@@ -25,8 +25,8 @@ Rectangle {
     visible: selectedCount > 0
     width: Math.min(availableWidth, dockRow.implicitWidth + 18)
     readonly property bool compactMode: availableWidth < 460
-    readonly property bool ultraCompactMode: availableWidth < 360
-    readonly property int maxVisibleSlots: ultraCompactMode ? 2 : 4
+    readonly property bool ultraCompactMode: availableWidth < 340
+    readonly property int maxVisibleSlots: ultraCompactMode ? 2 : (hasMatchSuggestion && compactMode ? 2 : 4)
     height: 46
     radius: 23
     color: Theme.dockSurface
@@ -51,7 +51,7 @@ Rectangle {
     Row {
         id: dockRow
         anchors.centerIn: parent
-        spacing: 7
+        spacing: root.compactMode ? 5 : 7
 
         // Queued image slots (#1..#4)
         Row {
@@ -73,7 +73,7 @@ Rectangle {
                         radius: 8
                         color: Theme.thumbnailWell
                         border.width: 2
-                        border.color: slotItem.index === 1 ? Theme.paneSecondaryAccent : Theme.accent
+                        border.color: Theme.slotAccent(slotItem.index)
                         clip: true
 
                         Image {
@@ -113,11 +113,11 @@ Rectangle {
                         width: 15
                         height: 15
                         radius: 7.5
-                        color: slotItem.index === 1 ? Theme.paneSecondaryAccent : Theme.primaryButton
+                        color: Theme.slotAccent(slotItem.index)
                         Text {
                             anchors.centerIn: parent
                             text: String(slotItem.index + 1)
-                            color: slotItem.index === 1 ? Theme.paneSecondaryOnAccent : Theme.primaryButtonText
+                            color: "#FFFFFF"
                             font.family: Theme.monoFont
                             font.pixelSize: 9
                             font.weight: Font.DemiBold
@@ -163,7 +163,7 @@ Rectangle {
         // Cross-Pane Same-Name Auto-Match Suggestion Pill
         Button {
             id: matchBtn
-            visible: root.hasMatchSuggestion
+            visible: root.hasMatchSuggestion && !root.ultraCompactMode
             anchors.verticalCenter: parent.verticalCenter
             height: 28
             leftPadding: 10
@@ -268,7 +268,8 @@ Rectangle {
             background: Rectangle {
                 radius: 16
                 color: root.canCompare
-                       ? (goCompareBtn.down || goCompareBtn.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
+                       ? (goCompareBtn.down ? Theme.primaryButtonPressed
+                          : goCompareBtn.hovered ? Theme.primaryButtonHover : Theme.primaryButton)
                        : Theme.softHover
             }
             contentItem: Row {

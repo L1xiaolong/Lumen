@@ -81,7 +81,11 @@ PanoramaCanvas {
             id: field
             objectName: axis.vertical ? "panoramaVerticalFov" : "panoramaFov"
             Accessible.name: axis.description
-            width: 44
+            width: 48
+            leftPadding: 4
+            rightPadding: 4
+            topPadding: 3
+            bottomPadding: 3
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: TextInput.AlignHCenter
             selectByMouse: true

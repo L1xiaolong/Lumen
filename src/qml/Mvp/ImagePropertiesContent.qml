@@ -146,7 +146,7 @@ Rectangle {
         contentHeight: body.implicitHeight + 32
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
-        ScrollBar.vertical: ScrollBar { }
+        ScrollBar.vertical: AppScrollBar {}
         Column {
             id: body
             x: 12; y: 16

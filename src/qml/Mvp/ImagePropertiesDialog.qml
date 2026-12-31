@@ -20,12 +20,7 @@ Dialog {
     padding: Theme.popupBorderWidth
     closePolicy: Popup.CloseOnEscape
     Overlay.modal: Rectangle { color: Theme.overlay }
-    background: Rectangle {
-        color: Theme.paperWhite
-        radius: Theme.popupRadius
-        border.color: Theme.borderStrong
-        border.width: Theme.popupBorderWidth
-    }
+    background: ElevatedSurface { level: 2; color: Theme.paperWhite; radius: Theme.popupRadius }
     function openForPath(path) {
         if (controller) controller.loadPath(path)
         open()

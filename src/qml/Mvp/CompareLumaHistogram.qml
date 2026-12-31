@@ -12,7 +12,7 @@ Rectangle {
     readonly property color plotStrokeColor: Theme.darkMode ? "#E6F4F4F6" : "#D918181B"
     readonly property color gridColor: Theme.darkMode ? "#14FFFFFF" : "#12000000"
     readonly property bool themeDark: Theme.darkMode
-    onThemeDarkChanged: graph.requestPaint()
+    onThemeDarkChanged: refreshHistogram()
     readonly property var histogramData: {
         const rev = root.controller ? root.controller.histogramRevision : 0
         const paths = root.controller ? root.controller.paths : []
@@ -20,7 +20,12 @@ Rectangle {
         void paths
         return root.controller ? root.controller.histogram(root.slot) : ({})
     }
-    readonly property bool isLoading: !!root.controller && root.controller.slotLoading(root.slot)
+    readonly property bool isLoading: {
+        const rev = root.controller ? root.controller.revision : 0
+        void rev
+        return histogramData.loading === true
+            || (!!root.controller && root.controller.slotLoading(root.slot))
+    }
     readonly property bool hasBins: {
         const channels = histogramData && histogramData.channels ? histogramData.channels : []
         return channels.length > 0 && channels[0] && channels[0].bins && channels[0].bins.length > 0
@@ -35,9 +40,11 @@ Rectangle {
     clip: true
 
     function refreshHistogram() {
-        graph.requestPaint()
+        if (root.visible)
+            graph.requestPaint()
     }
-    onHistogramDataChanged: graph.requestPaint()
+    onVisibleChanged: if (visible) graph.requestPaint()
+    onHistogramDataChanged: refreshHistogram()
 
     function request() {
         if (root.controller)
@@ -47,10 +54,6 @@ Rectangle {
     Connections {
         target: root.controller
         ignoreUnknownSignals: true
-        function onHistogramChanged(changedSlot) {
-            if (changedSlot < 0 || changedSlot === root.slot)
-                root.refreshHistogram()
-        }
         function onPathsChanged() {
             root.refreshHistogram()
         }
@@ -61,8 +64,8 @@ Rectangle {
         if (visible && root.controller)
             request()
     }
-    onWidthChanged: graph.requestPaint()
-    onHeightChanged: graph.requestPaint()
+    onWidthChanged: refreshHistogram()
+    onHeightChanged: refreshHistogram()
 
     Text {
         anchors.centerIn: parent

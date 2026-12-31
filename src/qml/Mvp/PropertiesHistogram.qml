@@ -65,11 +65,16 @@ Item {
         { id: "histogram-max", label: qsTr("Max"), value: formatStatistic(selectedChannelData.max, 0), mono: true },
         { id: "histogram-median", label: qsTr("Median"), value: formatStatistic(selectedChannelData.median, 1), mono: true }
     ]
-    onPendingLabelChanged: graph.requestPaint()
-    onUnavailableDetailChanged: graph.requestPaint()
-    onSelectedChannelChanged: graph.requestPaint()
-    onLogScaleChanged: graph.requestPaint()
-    onSampledBinsChanged: graph.requestPaint()
+    function repaintIfVisible() {
+        if (root.visible)
+            graph.requestPaint()
+    }
+    onVisibleChanged: if (visible) graph.requestPaint()
+    onPendingLabelChanged: repaintIfVisible()
+    onUnavailableDetailChanged: repaintIfVisible()
+    onSelectedChannelChanged: repaintIfVisible()
+    onLogScaleChanged: repaintIfVisible()
+    onSampledBinsChanged: repaintIfVisible()
     implicitHeight: layout.implicitHeight
     function channelName(channel) { return channel.name || "" }
     function formatStatistic(value, decimals) {
@@ -89,10 +94,10 @@ Item {
     onActiveChanged: requestHistogram()
     onObservedPathChanged: { selectedChannel = 0; hoverFraction = -1; requestHistogram() }
     onChannelsChanged: if (selectedChannel >= channels.length) selectedChannel = 0
-    onHistogramDataChanged: graph.requestPaint()
+    onHistogramDataChanged: repaintIfVisible()
     Connections {
         target: Theme
-        function onDarkModeChanged() { graph.requestPaint() }
+        function onDarkModeChanged() { root.repaintIfVisible() }
     }
     Component.onCompleted: requestHistogram()
 
@@ -255,8 +260,9 @@ Item {
             Rectangle {
                 id: hoverReadoutPill
                 visible: hoverHairline.visible
-                anchors.right: graph.right
-                anchors.rightMargin: 10
+                x: root.hoverFraction > 0.6
+                   ? graph.x + root.plotLeft + 8
+                   : graph.x + root.plotRight - width - 8
                 anchors.top: graph.top
                 anchors.topMargin: 6
                 width: hoverReadoutLabel.implicitWidth + 12

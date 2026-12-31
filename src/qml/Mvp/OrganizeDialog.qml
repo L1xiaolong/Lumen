@@ -19,10 +19,19 @@ Dialog {
     modal: true
     focus: true
     padding: 20
-    width: Math.min(500, parent.width - 32)
+    width: Math.min(500, parent ? parent.width - 32 : 500)
     anchors.centerIn: parent
     background: ElevatedSurface {}
     Overlay.modal: Rectangle { color: Theme.overlay }
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
+        }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
+    }
 
     function choose(path) {
         if (!path) return
@@ -52,6 +61,10 @@ Dialog {
         choose(group ? current : options[0])
         nameField.text = group ? pane.suggestedFolderName(current, qsTranslate("BrowsePage", "New folder")) : ""
         open()
+        if (grouping) {
+            nameField.forceActiveFocus()
+            nameField.selectAll()
+        } else confirm.forceActiveFocus()
     }
     function submit() {
         if (grouping && !nameField.text.trim()) return
@@ -110,6 +123,8 @@ Dialog {
             text: root.directory
             elide: Text.ElideMiddle
             color: Theme.mutedInk
+            font.family: Theme.uiFont
+            font.pixelSize: Theme.captionFontSize
         }
         ListView {
             id: folders
@@ -118,16 +133,23 @@ Dialog {
             Layout.preferredHeight: Math.min(150, contentHeight)
             clip: true
             model: root.children
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: AppScrollBar {}
             delegate: ItemDelegate {
                 id: folderDelegate
                 required property var modelData
                 width: folders.width
                 height: 30
+                hoverEnabled: true
+                background: Rectangle {
+                    radius: Theme.radiusSm
+                    color: folderDelegate.down ? Theme.pressedSurface
+                         : folderDelegate.hovered || folderDelegate.highlighted ? Theme.softHover : "transparent"
+                }
                 contentItem: Text {
                     text: folderDelegate.modelData.name
                     elide: Text.ElideMiddle
                     font.family: Theme.uiFont
+                    font.pixelSize: Theme.captionFontSize
                     color: Theme.graphiteInk
                     verticalAlignment: Text.AlignVCenter
                 }
@@ -146,6 +168,8 @@ Dialog {
             visible: text.length > 0
             text: root.error
             color: Theme.danger
+            font.family: Theme.uiFont
+            font.pixelSize: Theme.captionFontSize
             wrapMode: Text.Wrap
         }
         RowLayout {

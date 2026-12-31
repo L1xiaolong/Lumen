@@ -44,6 +44,8 @@ Dialog {
         digitsField.text = "3"
         updatePreview()
         open()
+        // Focus immediately so fast keyboard input works during the enter transition.
+        prefixField.forceActiveFocus()
     }
     Connections {
         target: root.controller || null
@@ -57,10 +59,19 @@ Dialog {
     focus: true
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
     padding: 20
-    width: Math.min(620, parent.width - 32)
+    width: Math.min(620, parent ? parent.width - 32 : 620)
     anchors.centerIn: parent
     background: ElevatedSurface {}
     Overlay.modal: Rectangle { color: Theme.overlay }
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionNormal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 220; easing.type: Easing.OutQuint }
+        }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 120; easing.type: Easing.InCubic }
+    }
     onOpened: prefixField.forceActiveFocus()
     component Caption: Text {
         color: Theme.mutedInk
@@ -115,10 +126,10 @@ Dialog {
         ListView {
             id: list
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(230, Math.max(60, root.parent.height - 348))
+            Layout.preferredHeight: Math.min(230, Math.max(60, root.parent ? root.parent.height - 348 : 230))
             clip: true
             model: root.preview.rows
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: AppScrollBar {}
             delegate: Rectangle {
                 id: row
                 required property var modelData

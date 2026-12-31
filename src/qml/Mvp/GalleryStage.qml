@@ -127,6 +127,19 @@ Item {
                 galleryFlick.contentY = Math.max(0, (galleryFlick.contentHeight - galleryFlick.height) / 2)
             })
         }
+        function applyZoom(newScale, sourceX, sourceY, viewportX, viewportY) {
+            const sourceSize = stageRoot.controller.galleryImageSize
+            const newW = sourceSize.width * newScale
+            const newH = sourceSize.height * newScale
+            const newImgX = Math.max(18, (galleryFlick.width - newW) / 2)
+            const newImgY = Math.max(18, (galleryFlick.height - newH) / 2)
+            const maxCX = Math.max(0, Math.max(galleryFlick.width, newW + 36) - galleryFlick.width)
+            const maxCY = Math.max(0, Math.max(galleryFlick.height, newH + 36) - galleryFlick.height)
+            actualPixels = true
+            manualZoom = newScale
+            galleryFlick.contentX = Math.max(0, Math.min(maxCX, newImgX + sourceX * newScale - viewportX))
+            galleryFlick.contentY = Math.max(0, Math.min(maxCY, newImgY + sourceY * newScale - viewportY))
+        }
         function zoomBy(factor: real) {
             if (!stageRoot.controller.galleryImageReady)
                 return
@@ -145,15 +158,8 @@ Item {
                 (imagePoint.y - imageTop) * sourceSize.height / galleryImage.displayHeight))
             const oldScale = galleryImage.displayWidth / sourceSize.width
             const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor))
-            actualPixels = true
-            manualZoom = newScale
-            Qt.callLater(function() {
-                galleryFlick.contentX = Math.max(0, Math.min(galleryFlick.contentWidth - galleryFlick.width,
-                    galleryImage.x + sourceX * newScale - centerX))
-                galleryFlick.contentY = Math.max(0, Math.min(galleryFlick.contentHeight - galleryFlick.height,
-                    galleryImage.y + sourceY * newScale - centerY))
-                refreshPixelProbe()
-            })
+            applyZoom(newScale, sourceX, sourceY, centerX, centerY)
+            refreshPixelProbe()
         }
         function updatePixelProbe(viewportX: real, viewportY: real) {
             if (!stageRoot.controller.galleryImageReady || galleryImage.displayWidth <= 0 ||
@@ -450,15 +456,8 @@ Item {
                         const factor = Math.pow(1.2, wheel.angleDelta.y / 120.0)
                         const newScale = Math.max(0.02, Math.min(32.0, oldScale * factor))
                         const viewportPoint = mapToItem(galleryFlick, wheel.x, wheel.y)
-                        galleryWorkspace.actualPixels = true
-                        galleryWorkspace.manualZoom = newScale
-                        Qt.callLater(function() {
-                            galleryFlick.contentX = Math.max(0, Math.min(galleryFlick.contentWidth - galleryFlick.width,
-                                galleryImage.x + sourceX * newScale - viewportPoint.x))
-                            galleryFlick.contentY = Math.max(0, Math.min(galleryFlick.contentHeight - galleryFlick.height,
-                                galleryImage.y + sourceY * newScale - viewportPoint.y))
-                            galleryWorkspace.updatePixelProbe(viewportPoint.x, viewportPoint.y)
-                        })
+                        galleryWorkspace.applyZoom(newScale, sourceX, sourceY, viewportPoint.x, viewportPoint.y)
+                        galleryWorkspace.updatePixelProbe(viewportPoint.x, viewportPoint.y)
                         wheel.accepted = true
                     }
                     onClicked: function(mouse) {
@@ -574,12 +573,16 @@ Item {
                         width: 48
                         horizontalAlignment: Text.AlignHCenter
                         text: {
-                            if (!stageRoot.controller.galleryImageReady || stageRoot.controller.galleryImageSize.width <= 0)
+                            const sourceSize = stageRoot.controller.galleryImageSize
+                            if (!stageRoot.controller.galleryImageReady || !sourceSize ||
+                                    sourceSize.width <= 0 || sourceSize.height <= 0)
                                 return "—"
                             if (galleryWorkspace.actualPixels)
                                 return Math.round(galleryWorkspace.manualZoom * 100) + "%"
-                            const scale = Math.min(galleryImage.displayWidth / stageRoot.controller.galleryImageSize.width,
-                                                   galleryImage.displayHeight / stageRoot.controller.galleryImageSize.height)
+                            if (galleryImage.displayWidth <= 0 || galleryImage.displayHeight <= 0)
+                                return "—"
+                            const scale = Math.min(galleryImage.displayWidth / sourceSize.width,
+                                                   galleryImage.displayHeight / sourceSize.height)
                             return Math.round(scale * 100) + "%"
                         }
                         color: Theme.inspectionText
@@ -692,6 +695,11 @@ Item {
                 property bool keyboardSelectPending: false
                 property bool keyboardExtendSelection: false
                 property bool keyboardKeepSelection: false
+                property Item hoveredDelegate: null
+                property string hoveredPath: ""
+                property string hoveredFileName: ""
+                property string hoveredTechnicalLabel: ""
+                property bool hoveredIsDirectory: false
                 readonly property var currentTile: currentItem
                 function tileAt(index: int) : var {
                     return itemAtIndex(index) || currentItem
@@ -886,6 +894,10 @@ Item {
                     width: galleryStrip.cellWidth
                     height: galleryStrip.cellHeight
 
+                    Component.onDestruction: {
+                        if (galleryStrip.hoveredDelegate === galleryCard)
+                            galleryStrip.hoveredDelegate = null
+                    }
                     Rectangle {
                         id: galleryCard
                         objectName: "galleryCard-" + galleryDelegate.index
@@ -904,15 +916,6 @@ Item {
                                         ? Theme.keyboardFocus
                                         : galleryDelegate.isSelected ? Theme.fileSelectionBorder : "transparent"
                         border.width: galleryDelegate.isActivePreview ? 2 : 1
-                        FileToolTip {
-                            objectName: "galleryFileToolTip"
-                            parent: galleryCard
-                            path: galleryDelegate.path
-                            fileName: galleryDelegate.fileName
-                            technicalLabel: galleryDelegate.technicalLabel
-                            directory: galleryDelegate.isDirectory
-                            visible: galleryMouse.containsMouse && !galleryDragHandler.active && galleryDelegate.path.length > 0
-                        }
                         Rectangle {
                             id: filmThumbWell
                             anchors.left: parent.left
@@ -1004,6 +1007,17 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
+                            onContainsMouseChanged: {
+                                if (containsMouse) {
+                                    galleryStrip.hoveredDelegate = galleryCard
+                                    galleryStrip.hoveredPath = galleryDelegate.path
+                                    galleryStrip.hoveredFileName = galleryDelegate.fileName
+                                    galleryStrip.hoveredTechnicalLabel = galleryDelegate.technicalLabel
+                                    galleryStrip.hoveredIsDirectory = galleryDelegate.isDirectory
+                                } else if (galleryStrip.hoveredDelegate === galleryCard) {
+                                    galleryStrip.hoveredDelegate = null
+                                }
+                            }
                             onClicked: function(mouse) {
                                 if (mouse.button === Qt.BackButton) {
                                     stageRoot.controller.navigateBack()
@@ -1041,6 +1055,8 @@ Item {
                             target: null
                             onActiveChanged: {
                                 if (!active) return
+                                if (galleryStrip.hoveredDelegate === galleryCard)
+                                    galleryStrip.hoveredDelegate = null
                                 if (!galleryDelegate.isSelected)
                                     stageRoot.controller.selectPath(galleryDelegate.path)
                                 const edge = galleryDelegate.thumbnailDemand && !galleryDelegate.isDirectory ? 256 : 0
@@ -1051,8 +1067,18 @@ Item {
                     }
                 }
 
-                ScrollBar.horizontal: ScrollBar {
-                    policy: ScrollBar.AsNeeded
+                ScrollBar.horizontal: AppScrollBar {}
+
+                // Shared strip tooltip avoids instantiating a Popup per delegate.
+                FileToolTip {
+                    objectName: "galleryFileToolTip"
+                    parent: galleryStrip.hoveredDelegate ? galleryStrip.hoveredDelegate : galleryStrip
+                    path: galleryStrip.hoveredPath
+                    fileName: galleryStrip.hoveredFileName
+                    technicalLabel: galleryStrip.hoveredTechnicalLabel
+                    directory: galleryStrip.hoveredIsDirectory
+                    visible: galleryStrip.visible && galleryStrip.hoveredDelegate !== null &&
+                             galleryStrip.hoveredPath.length > 0 && !stageRoot.contextMenusOpen
                 }
 
                 MouseArea {

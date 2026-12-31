@@ -16,13 +16,17 @@ Column {
     readonly property var pendingConflicts: panes.filter(pane => pane && pane.transferState.conflict)
     readonly property bool conflictPending: pendingConflicts.length > 0
 
-    MouseArea {
+    Rectangle {
         parent: root.parent
         anchors.fill: parent
         z: root.z - 1
         visible: root.visible && root.conflictPending
-        acceptedButtons: Qt.AllButtons
-        onWheel: wheel => { wheel.accepted = true }
+        color: Theme.overlay
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            onWheel: wheel => { wheel.accepted = true }
+        }
     }
     Shortcut {
         sequence: "Esc"
@@ -62,6 +66,7 @@ Column {
                 Text {
                     Layout.fillWidth: true
                     color: Theme.mutedInk
+                    font.family: Theme.uiFont
                     font.pixelSize: Theme.captionFontSize
                     elide: Text.ElideMiddle
                     text: panel.job.target || ""
@@ -70,6 +75,8 @@ Column {
                     Layout.fillWidth: true
                     visible: panel.conflict
                     color: Theme.mutedInk
+                    font.family: Theme.uiFont
+                    font.pixelSize: Theme.captionFontSize
                     wrapMode: Text.Wrap
                     text: qsTr("Apply to all conflicts. Replace sends existing items to Trash.")
                 }
@@ -99,10 +106,12 @@ Column {
                         onClicked: panel.modelData.resolveTransfer("skip")
                     }
                     SettingsButton {
+                        id: keepBothButton
                         visible: panel.conflict
                         primary: true
                         text: qsTr("Keep both")
                         onClicked: panel.modelData.resolveTransfer("keep")
+                        onVisibleChanged: if (visible && panel.visible) Qt.callLater(keepBothButton.forceActiveFocus)
                     }
                 }
             }

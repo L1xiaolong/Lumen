@@ -22,10 +22,14 @@ Dialog {
     modal: true
     focus: true
     width: Math.min(400, parent ? parent.width - 48 : 400)
-    height: dialogContent.implicitHeight + 24
+    height: Math.min(dialogContent.implicitHeight + topPadding + bottomPadding,
+                     parent ? Math.max(180, parent.height - 48) : 600)
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.round((parent.height - height) / 2) : 0
-    padding: 24
+    topPadding: 24
+    leftPadding: 24
+    rightPadding: 24
+    bottomPadding: 1
     closePolicy: Popup.CloseOnEscape
     onOpened: {
         if (destructive && showCancelButton && !completedWithError)
@@ -130,7 +134,7 @@ Dialog {
         }
         Text { id: errorLabel; visible: false }
         Item {
-            x: -root.padding + 1
+            x: -root.leftPadding + 1
             width: root.width - 2
             height: 58
             Rectangle {

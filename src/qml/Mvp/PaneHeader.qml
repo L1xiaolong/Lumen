@@ -164,16 +164,16 @@ Rectangle {
                         drop.acceptProposedAction()
                 }
             }
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 2
-                radius: 6
-                visible: headerDropArea.containsDrag
-                color: Theme.accentSurface
-                opacity: 0.75
-                border.width: 1
-                border.color: Theme.accent
-            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: 6
+            z: 30
+            visible: headerDropArea.containsDrag
+            color: Theme.dropHighlightOverlay
+            border.width: 1
+            border.color: Theme.dropHighlightBorder
         }
 
         MouseArea {
@@ -228,15 +228,30 @@ Rectangle {
                         id: paneBrandRow
                         anchors.centerIn: parent
                         spacing: 4
-                        Image {
+                        Item {
                             anchors.verticalCenter: parent.verticalCenter
                             width: 18
                             height: 18
-                            source: "qrc:/brand/logo.svg"
-                            sourceSize: Theme.iconSourceSize(18, 18, Screen.devicePixelRatio)
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
-                            mipmap: true
+                            Image {
+                                anchors.fill: parent
+                                source: "qrc:/brand/logo.svg"
+                                sourceSize: Theme.iconSourceSize(18, 18, Screen.devicePixelRatio)
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                            }
+                            Rectangle {
+                                visible: !!root.settingsController &&
+                                         ["available", "downloaded", "ready"].indexOf(root.settingsController.updateState) >= 0
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.rightMargin: -2
+                                anchors.topMargin: -1
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: Theme.accent
+                            }
                         }
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
@@ -419,7 +434,7 @@ Rectangle {
                 visible: !locationFrame.showTextInput
                 anchors.fill: parent
                 anchors.leftMargin: 6
-                anchors.rightMargin: 27
+                anchors.rightMargin: locationDropButton.visible ? 27 : 6
                 clip: true
                 contentWidth: Math.max(width, breadcrumbRow.implicitWidth)
                 contentHeight: height
@@ -787,7 +802,7 @@ Rectangle {
                     boundsBehavior: Flickable.StopAtBounds
                     visible: breadcrumbSubfolderPopup.subfolders.length > 0
                     model: breadcrumbSubfolderPopup.subfolders
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                    ScrollBar.vertical: AppScrollBar {}
 
                     delegate: Item {
                         id: subfolderRow

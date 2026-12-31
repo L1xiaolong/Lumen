@@ -1127,7 +1127,7 @@ Rectangle {
         }
 
         ScrollBar.vertical: AppScrollBar {}
-        ScrollBar.horizontal: ScrollBar {
+        ScrollBar.horizontal: AppScrollBar {
             id: detailsScrollBar
             objectName: "fileDetailsHorizontalScrollBar"
             parent: root
@@ -1140,6 +1140,7 @@ Rectangle {
             enabled: root.contentInteractionEnabled
             visible: root.detailsMode && contactSheet.visible && browserDetailsColumns.overflowing
             policy: ScrollBar.AlwaysOn
+            alwaysVisibleWhenOverflow: true
         }
 
 

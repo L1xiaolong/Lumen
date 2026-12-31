@@ -88,9 +88,28 @@ Rectangle {
         if (!loader.active) loader.active = true
         return loader.item
     }
+    function findSortButton(item) {
+        if (!item || !item.visible) return null
+        if (item.objectName === "sortButton") return item
+        const children = item.children || []
+        for (let i = 0; i < children.length; ++i) {
+            const match = findSortButton(children[i])
+            if (match) return match
+        }
+        return null
+    }
     function openSortMenu() {
         const menu = ensureLoaded(sortMenuLoader)
-        if (menu) menu.popup()
+        if (!menu) return
+        const anchor = toolbar.visible ? toolbar.sortControl : findSortButton(root)
+        if (anchor && anchor.visible) {
+            const pt = anchor.mapToItem(root, 0, anchor.height + 4)
+            const menuWidth = menu.implicitWidth > 0 ? Math.min(340, menu.implicitWidth) : 220
+            const clampedX = Math.max(8, Math.min(pt.x + anchor.width - menuWidth, root.width - menuWidth - 8))
+            menu.popup(clampedX, pt.y)
+        } else {
+            menu.popup()
+        }
     }
     function openImageResize(paneController) {
         const dlg = ensureLoaded(imageResizeDialogLoader)
@@ -276,6 +295,7 @@ Rectangle {
         id: toolbar
         objectName: "topToolbar"
         visible: root.useTopWindowBar
+        enabled: root.contentInteractionEnabled
         anchors.left: gutter.right
         anchors.leftMargin: root.navigatorVisible ? 0 : 8
         anchors.right: parent.right
@@ -412,7 +432,8 @@ Rectangle {
     // Codex full-height Project Navigator (reaches top edge; collapses with Cmd/Ctrl+B).
     FolderNavigator {
         id: navigator
-        enabled: !transferStatus.conflictPending
+        visible: width > 0
+        enabled: root.navigatorVisible && !transferStatus.conflictPending
         onNewFolderRequested: path => root.openNewFolder(path)
         onRenameFolderRequested: (path, name) => root.openRename(path, false, name)
         onTrashFolderRequested: path => root.openTrashFolder(path)
@@ -1005,7 +1026,20 @@ Rectangle {
     }
 
     Rectangle {
+        visible: root.inspectorVisible && root.inspectorOverlaysWorkspace && inspectorArea.width > 0
+        x: inspectorArea.x - 10
+        y: inspectorArea.y + 4
+        width: inspectorArea.width + 14
+        height: inspectorArea.height
+        radius: Theme.workspaceRadius + 6
+        z: inspectorArea.z - 1
+        color: Theme.shadowAmbient
+        opacity: 0.45
+    }
+    Rectangle {
         id: inspectorArea
+        visible: width > 0
+        enabled: root.inspectorVisible && !root.externalModalVisible
         anchors.right: parent.right
         anchors.rightMargin: root.inspectorVisible ? 8 : 0
         anchors.top: workspaceCard.top

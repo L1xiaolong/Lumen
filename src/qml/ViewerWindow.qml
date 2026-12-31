@@ -36,6 +36,7 @@ ApplicationWindow {
 
     property bool hudMotionAwake: false
     readonly property bool hudHovered: bottomPillHover.hovered
+    readonly property bool displayMenuVisible: displayMenu.visible
     readonly property bool hudModalHeld:
         displayMenu.visible || Boolean(controlsItem &&
             (controlsItem.hasBlockingModal || controlsItem.externalModalVisible))
@@ -500,8 +501,10 @@ ApplicationWindow {
                             displayMenu.dismiss()
                         } else {
                             const pt = displayMenuButton.mapToItem(viewerRoot, 0, 0)
+                            const menuWidth = displayMenu.implicitWidth > 0 ? displayMenu.implicitWidth : 196
                             const menuHeight = displayMenu.implicitHeight > 0 ? displayMenu.implicitHeight : 112
-                            displayMenu.popup(pt.x, Math.max(8, pt.y - menuHeight - 8))
+                            const clampedX = Math.max(8, Math.min(pt.x, viewerRoot.width - menuWidth - 8))
+                            displayMenu.popup(clampedX, Math.max(8, pt.y - menuHeight - 8))
                         }
                     }
                 }
@@ -601,8 +604,14 @@ ApplicationWindow {
         onTriggered: loadingIndicator.active = true
     }
 
+    WindowTrashShortcut {
+        targetWindow: viewer
+        sequences: ["Esc"]
+        enabled: viewer.visible && displayMenu.visible
+        onActivated: displayMenu.dismiss()
+    }
     Shortcut {
-        enabled: viewer.visible && !controls.item
+        enabled: viewer.visible && !controls.item && !displayMenu.visible
         sequence: "Esc"
         onActivated: {
             if (viewer.host.fullScreen)

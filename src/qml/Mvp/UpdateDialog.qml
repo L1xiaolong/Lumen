@@ -192,19 +192,8 @@ Dialog {
                 contentHeight: notesText.implicitHeight + 4
                 boundsBehavior: Flickable.StopAtBounds
                 flickableDirection: Flickable.VerticalFlick
-                ScrollBar.vertical: ScrollBar {
+                ScrollBar.vertical: AppScrollBar {
                     id: notesScrollBar
-                    policy: notesFlickable.contentHeight > notesFlickable.height
-                            ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
-                    implicitWidth: 6
-                    padding: 1
-                    contentItem: Rectangle {
-                        implicitWidth: 4
-                        radius: 2
-                        color: notesScrollBar.pressed ? Theme.mutedInk : Theme.faintInk
-                        opacity: notesScrollBar.active ? 0.8 : 0.35
-                        Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-                    }
                 }
 
                 activeFocusOnTab: contentHeight > height

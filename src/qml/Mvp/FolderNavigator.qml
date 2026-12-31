@@ -1350,36 +1350,38 @@ Rectangle {
             }
             dragHovering = false
         }
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: 6
-            visible: sidebarDropArea.dragHovering
-            radius: 10
-            color: Theme.dropHighlightOverlay
-            border.width: 2
-            border.color: Theme.dropHighlightBorder
-            z: 30
+    }
+    // Keep visual highlight as a direct child of root at z: 30 so it renders above
+    // the project list and controls instead of being trapped in sidebarDropArea's z: -1 layer.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 6
+        visible: sidebarDropArea.dragHovering
+        radius: 10
+        color: Theme.dropHighlightOverlay
+        border.width: 2
+        border.color: Theme.dropHighlightBorder
+        z: 30
 
-            Rectangle {
+        Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 24, sidebarDropHint.implicitWidth + 22)
+            height: sidebarDropHint.implicitHeight + 12
+            radius: 7
+            color: Theme.raisedSurface
+            border.width: 1
+            border.color: Theme.dropHighlightBorder
+            Text {
+                id: sidebarDropHint
                 anchors.centerIn: parent
-                width: Math.min(parent.width - 24, sidebarDropHint.implicitWidth + 22)
-                height: sidebarDropHint.implicitHeight + 12
-                radius: 7
-                color: Theme.raisedSurface
-                border.width: 1
-                border.color: Theme.dropHighlightBorder
-                Text {
-                    id: sidebarDropHint
-                    anchors.centerIn: parent
-                    width: parent.width - 16
-                    text: qsTr("Drop to add to Projects")
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    color: Theme.graphiteInk
-                    font.family: Theme.uiFont
-                    font.pixelSize: Theme.captionFontSize
-                    font.weight: Theme.emphasisFontWeight
-                }
+                width: parent.width - 16
+                text: qsTr("Drop to add to Projects")
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                color: Theme.graphiteInk
+                font.family: Theme.uiFont
+                font.pixelSize: Theme.captionFontSize
+                font.weight: Theme.emphasisFontWeight
             }
         }
     }

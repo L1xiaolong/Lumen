@@ -466,7 +466,9 @@ Item {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.rightMargin: 16
-        anchors.bottomMargin: root.panoramaActive && root.width < 920 ? 64 : 16
+        anchors.bottomMargin: (root.panoramaActive && root.width < 920)
+                              || (root.standaloneMode && root.windowedMode && root.width < 960)
+                              ? 68 : 16
         width: Math.min(pixelLabel.implicitWidth, Math.max(0, parent.width - 32))
         height: pixelLabel.implicitHeight
         z: 25
@@ -493,7 +495,10 @@ Item {
                  : root.navigationData.visible === true)
         anchors.left: parent.left
         anchors.bottom: parent.bottom
-        anchors.margins: 16
+        anchors.leftMargin: 16
+        anchors.bottomMargin: (root.panoramaActive && root.width < 920)
+                              || (root.standaloneMode && root.windowedMode && root.width < 960)
+                              ? 68 : 16
         width: panorama ? 96 : (root.navigationData.width || 0)
         height: panorama ? 51 : (root.navigationData.height || 0)
         z: 25

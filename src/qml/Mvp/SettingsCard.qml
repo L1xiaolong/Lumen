@@ -53,6 +53,8 @@ Popup {
     ]
 
     function shortcutLabel(action) {
+        const _lang = root.settingsController ? root.settingsController.effectiveLanguage : ""
+        void _lang
         const labels = {
             "openFolder": qsTr("Open folder"), "find": qsTr("Find files"),
             "settings": qsTr("Open settings"), "toggleNavigator": qsTr("Show or hide sidebar"),
@@ -131,6 +133,8 @@ Popup {
         captureArea.forceActiveFocus()
     }
     function shortcutValidationMessage(result) {
+        const _lang = root.settingsController ? root.settingsController.effectiveLanguage : ""
+        void _lang
         if (result === "invalid" || result === "unknown")
             return qsTr("Press a valid keyboard shortcut.")
         if (result === "reserved")
@@ -155,6 +159,8 @@ Popup {
         root.currentSection = section
     }
     function updateStatusText() {
+        const _lang = root.settingsController ? root.settingsController.effectiveLanguage : ""
+        void _lang
         if (!root.settingsController) return qsTr("Update service is unavailable.")
         switch (root.settingsController.updateState) {
         case "checking": return qsTr("Checking GitHub Releases…")
@@ -320,20 +326,7 @@ Popup {
         contentHeight: Math.max(height, pageLoader.y + (pageLoader.pageItem ? pageLoader.pageItem.implicitHeight : 0) + 24)
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {
-            id: settingsScrollBar
-            policy: pageFlickable.contentHeight > pageFlickable.height + 1
-                    ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            implicitWidth: 8
-            padding: 2
-            contentItem: Rectangle {
-                implicitWidth: 4
-                radius: 2
-                color: settingsScrollBar.pressed ? Theme.mutedInk : Theme.faintInk
-                opacity: settingsScrollBar.active || settingsScrollBar.hovered ? 0.85 : 0.42
-                Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-            }
-        }
+        ScrollBar.vertical: AppScrollBar { alwaysVisibleWhenOverflow: true }
         Loader {
             id: pageLoader
             objectName: "settingsPageLoader"
@@ -704,12 +697,7 @@ Popup {
         padding: 20
         closePolicy: Popup.CloseOnEscape
         Overlay.modal: Rectangle { color: Theme.overlay }
-        background: Rectangle {
-            color: Theme.paperWhite
-            radius: Theme.popupRadius
-            border.color: Theme.borderStrong
-            border.width: Theme.popupBorderWidth
-        }
+        background: ElevatedSurface { level: 1; color: Theme.paperWhite; radius: Theme.popupRadius }
         onClosed: {
             if (root.shortcutReturnFocus)
                 root.shortcutReturnFocus.forceActiveFocus()

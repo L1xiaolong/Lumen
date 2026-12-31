@@ -20,7 +20,7 @@ FullScreenPage {
     windowedMode: !viewerWindow.host.fullScreen
     actualPixelsAllowed: !windowedMode || viewerWindow.canvasNavigation.actualPixelsAllowed === true
     readonly property NativeFileDialog pickerDialog: picker.item as NativeFileDialog
-    externalModalVisible: !!pickerDialog && pickerDialog.visible
+    externalModalVisible: (!!pickerDialog && pickerDialog.visible) || viewerWindow.displayMenuVisible
     onImageFrameReady: viewerWindow.host.reportImageDrawn()
     onCloseRequested: viewerWindow.host.close()
     onToggleFullScreenRequested: viewerWindow.host.toggleFullScreen()

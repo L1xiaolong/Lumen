@@ -657,6 +657,9 @@ void CompareController::requestHistogram(int slot) {
     if (existing.value(QStringLiteral("valid")).toBool() ||
         existing.value(QStringLiteral("loading")).toBool()) return;
     displayHistograms_[slot] = {{QStringLiteral("loading"), true}};
+    ++histogramRevision_;
+    emit histogramRevisionChanged();
+    emit histogramChanged(slot);
     const quint64 generation = ++nextHistogramGeneration_;
     histogramGenerations_[slot] = generation;
     const ImageFramePtr frame = frames_.at(slot);
