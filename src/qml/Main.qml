@@ -502,7 +502,7 @@ ApplicationWindow {
     // asynchronously once the delayed update check finishes, so the binding stays live.
     Loader {
         objectName: "applicationNotices"
-        parent: window.presentationWindow.contentItem
+        parent: window.contentItem
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.rightMargin: 16
@@ -510,7 +510,7 @@ ApplicationWindow {
         width: Math.min(380, parent.width - 32)
         z: 100
         active: window.noticeContentPossible
-        visible: active && !window.fullScreenTransitioning
+        visible: active && !window.showingFullScreen && !window.fullScreenTransitioning
         sourceComponent: Component {
             ApplicationNotices {
                 updatesVisible: !window.showingFullScreen && !window.anyModalVisible

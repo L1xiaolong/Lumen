@@ -9,7 +9,6 @@ Rectangle {
     required property var workspaceController
     required property real availableWidth
     property string compareShortcutText: "C"
-    property string iconPrefix: Theme.iconPrefix
 
     readonly property var selectedPaths: workspaceController ? (workspaceController.workspaceSelectedPaths || []) : []
     readonly property int selectedCount: selectedPaths.length

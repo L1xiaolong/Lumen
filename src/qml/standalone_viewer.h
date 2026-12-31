@@ -74,7 +74,6 @@ signals:
     void undoStateChanged();
     void undoOperationFinished(const QString& message, bool failed);
     void windowPreparing(QQuickWindow* window);
-    void startupPreviewCancelled();
     void firstImageDrawn();
     void sessionImageDrawn();
     void closed();

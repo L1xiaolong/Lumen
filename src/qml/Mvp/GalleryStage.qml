@@ -102,7 +102,6 @@ Item {
         property url currentPreviewUrl: ""
         property string currentPreviewPath: ""
         property string currentPreviewName: ""
-        property string currentPreviewTechnicalLabel: ""
         property string pixelProbeText: ""
         property bool actualPixels: false
         property real manualZoom: 1.0
@@ -193,7 +192,6 @@ Item {
             currentPreviewPath = path
             currentPreviewUrl = previewUrl
             currentPreviewName = fileName
-            currentPreviewTechnicalLabel = technicalLabel
             pixelProbeText = ""
             actualPixels = false
             manualZoom = 1.0
@@ -204,7 +202,6 @@ Item {
             currentPreviewPath = ""
             currentPreviewUrl = ""
             currentPreviewName = ""
-            currentPreviewTechnicalLabel = ""
             stageRoot.galleryContextCleared()
             pixelProbeText = ""
             actualPixels = false
@@ -863,10 +860,6 @@ Item {
 
                     property url previewUrl: thumbnailUrl
 
-                    onTechnicalLabelChanged: {
-                        if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
-                            galleryWorkspace.currentPreviewTechnicalLabel = technicalLabel
-                    }
                     onThumbnailUrlChanged: {
                         if (galleryWorkspace.currentPreviewPath === galleryDelegate.path)
                             galleryWorkspace.currentPreviewUrl = thumbnailUrl

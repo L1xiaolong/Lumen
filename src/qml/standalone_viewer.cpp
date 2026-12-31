@@ -230,8 +230,6 @@ StandaloneViewer::StandaloneViewer(QQmlApplicationEngine& engine, ImageLoader* l
         if (initialImagePending_) {
             if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty() ||
                 (!controller_.loading() && controller_.imageSize().isValid() && firstImageDrawn_)) {
-                if (controller_.rawParametersRequired() || !controller_.errorText().isEmpty())
-                    emit startupPreviewCancelled();
                 startSiblingDiscovery();
             }
         } else {

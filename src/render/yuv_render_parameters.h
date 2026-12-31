@@ -8,7 +8,7 @@
 
 namespace mvpview {
 
-// Matches the std140 YuvParameters uniform block used by yuv_compare.frag and qml_side.frag.
+// Matches the std140 YuvParameters uniform block used by qml_side.frag.
 // Keeping the conversion in a testable function with compile-time layout assertions prevents
 // CPU and GPU paths from drifting when a new matrix, range, bit alignment, or display space is added.
 struct alignas(16) YuvRenderUniforms {

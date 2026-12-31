@@ -51,8 +51,8 @@ constexpr qsizetype kMinimumViewportTextureBytes = 64LL * 1024 * 1024;
 // current pointer.
 constexpr qreal kHoverPositionTolerance = 2.0;
 struct alignas(16) SourceRenderUniforms {
-    std::array<float, 4> detailBounds{};
     std::array<float, 4> modeFlags{};
+    std::array<float, 4> detailBounds{};
 };
 static_assert(alignof(SourceRenderUniforms) == 16, "SourceRenderUniforms must be 16-byte aligned");
 static_assert(sizeof(SourceRenderUniforms) == 32, "SourceRenderUniforms must match 32-byte std140 UBO");
@@ -1455,9 +1455,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
 
         commandBuffer->beginPass(renderTarget(), backgroundColor_, {1.F, 0}, updates);
+        commandBuffer->setGraphicsPipeline(sidePipeline_.get());
         commandBuffer->setViewport(QRhiViewport(0, 0, static_cast<float>(outputSize.width()),
                                                 static_cast<float>(outputSize.height())));
         const QRhiCommandBuffer::VertexInput input(vertices_.get(), 0);
+        commandBuffer->setVertexInput(0, 1, &input);
 
         for (int slot = 0; slot < frames_.size() && slot < kMaximumImages; ++slot) {
             if (!frames_.at(slot))
@@ -1466,17 +1468,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (scissor.scissor()[2] <= 0 || scissor.scissor()[3] <= 0)
                 continue;
             const auto index = static_cast<std::size_t>(slot);
-            QRhiGraphicsPipeline* pipeline = sidePipeline_.get();
             QRhiShaderResourceBindings* bindings = slot == 0 && referenceSourceSlot_ == 1
                 ? coverBindings_.get() : slots_[index].sideBindings.get();
-            commandBuffer->setGraphicsPipeline(pipeline);
-            // Viewport is dynamic RHI state. Re-issue it after every
-            // pipeline change; otherwise Metal can keep the first draw's
-            // state while a different encoded/YUV/Bayer pipeline is bound.
-            commandBuffer->setViewport(QRhiViewport(0, 0,
-                                                    static_cast<float>(outputSize.width()),
-                                                    static_cast<float>(outputSize.height())));
-            commandBuffer->setVertexInput(0, 1, &input);
             commandBuffer->setShaderResources(bindings);
             commandBuffer->setScissor(scissor);
             commandBuffer->draw(6);

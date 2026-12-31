@@ -150,12 +150,6 @@ class BrowseController final : public QObject {
     [[nodiscard]] QSize selectedImageSize() const;
     [[nodiscard]] ImageLoader* loader() const { return loader_; }
     [[nodiscard]] static bool hasPendingFileOperations();
-    [[nodiscard]] static bool canUndoGlobal();
-    [[nodiscard]] static bool canRedoGlobal();
-    static void addGlobalHistoryObserver(QObject* context, std::function<void()> callback);
-    using GlobalHistoryResult = FileHistoryResult;
-    static bool applyGlobalHistory(bool redo, ImageLoader* loader, QObject* receiver,
-                                   std::function<void(const GlobalHistoryResult&)> callback);
     static QString applyImageEdit(const QString& path, const std::optional<RawImageParameters>& loadedRaw,
                                   const std::function<QString()>& work);
     static bool renameFileWithUndo(const QString& source, const QString& destination, QString& error);

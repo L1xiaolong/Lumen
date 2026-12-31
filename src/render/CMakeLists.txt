@@ -27,8 +27,6 @@ qt_add_shaders(mvpview_render_backend "mvpview_image_shaders"
     BASE "shaders"
     FILES
         shaders/image.vert
-        shaders/image.frag
-        shaders/yuv_compare.frag
 )
 
 # Packed Bayer decoding needs integer bit operations and texelFetch, which are not
@@ -36,7 +34,6 @@ qt_add_shaders(mvpview_render_backend "mvpview_image_shaders"
 # Explicitly track shared GLSL include dependency so edits to bayer_highlights.glsl
 # trigger shader recompilation across all generators.
 set_source_files_properties(
-    shaders/bayer_compare.frag
     shaders/qml_side.frag
     PROPERTIES
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bayer_highlights.glsl"
@@ -46,7 +43,6 @@ qt_add_shaders(mvpview_render_backend "mvpview_bayer_shaders"
     BASE "shaders"
     GLSL "300 es,140,330"
     FILES
-        shaders/bayer_compare.frag
         shaders/qml_side.frag
 )
 

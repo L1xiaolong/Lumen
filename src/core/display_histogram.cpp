@@ -6,19 +6,11 @@
 #include "core/yuv_plane_view.h"
 #include <QColorSpace>
 #include <QColorTransform>
-#include <QCoreApplication>
-#include <QScopeGuard>
-#include <QSemaphore>
-#include <QThread>
-#include <QThreadPool>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstring>
-#include <memory>
-#include <mutex>
 #include <optional>
 
 namespace mvpview {
@@ -82,136 +74,24 @@ struct DisplayAccumulator {
         addSample(luma, (2126 * rgb[0] + 7152 * rgb[1] + 722 * rgb[2] + 5000) / 10000);
         ++count;
     }
-
-    void merge(const DisplayAccumulator& other, bool lumaOnly) {
-        const auto mergeChannel = [](ChannelAccumulator& to, const ChannelAccumulator& from) {
-            for (qsizetype i = 0; i < to.channel.bins.size(); ++i)
-                to.channel.bins[i] += from.channel.bins[i];
-            to.sum += from.sum;
-            to.squaredSum += from.squaredSum;
-        };
-        if (!lumaOnly) {
-            mergeChannel(red, other.red);
-            mergeChannel(green, other.green);
-            mergeChannel(blue, other.blue);
-        }
-        mergeChannel(luma, other.luma);
-        count += other.count;
-    }
 };
-
-// Shared across analyses: comparing several images cannot create a pool per image.
-// tryStart never queues work, so analysis cannot block behind another analysis's helpers.
-// Owned by an application-scoped lifetime (cleaned up on aboutToQuit / qAddPostRoutine)
-// so QThreadPool is never destroyed at process exit after QCoreApplication.
-class HistogramPool : public QThreadPool {
-  public:
-    HistogramPool() {
-        setMaxThreadCount(std::clamp(QThread::idealThreadCount() / 2 - 1, 1, 3));
-        setExpiryTimeout(10'000);
-        setThreadPriority(QThread::LowPriority);
-    }
-};
-
-struct HistogramPoolHolder {
-    std::mutex mutex;
-    std::shared_ptr<HistogramPool> pool;
-    QCoreApplication* owner = nullptr;
-    bool shuttingDown = false;
-};
-
-HistogramPoolHolder& histogramPoolHolder() {
-    static HistogramPoolHolder holder;
-    return holder;
-}
-
-void shutdownHistogramPool() {
-    std::shared_ptr<HistogramPool> pool;
-    {
-        auto& holder = histogramPoolHolder();
-        std::lock_guard lock(holder.mutex);
-        holder.shuttingDown = true;
-        pool = std::move(holder.pool);
-    }
-    if (pool) {
-        pool->clear();
-        pool->waitForDone();
-    }
-}
-
-std::shared_ptr<HistogramPool> acquireHistogramPool() {
-    auto* app = QCoreApplication::instance();
-    if (!app) return {};
-    auto& holder = histogramPoolHolder();
-    std::lock_guard lock(holder.mutex);
-    if (holder.owner != app) {
-        holder.owner = app;
-        holder.shuttingDown = false;
-        holder.pool.reset();
-        QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { shutdownHistogramPool(); });
-        qAddPostRoutine(shutdownHistogramPool);
-    }
-    if (holder.shuttingDown) return {};
-    if (!holder.pool) holder.pool = std::make_shared<HistogramPool>();
-    return holder.pool;
-}
 
 template <typename PixelReader>
 bool accumulateRawHistogram(DisplayAccumulator& total, const QRect& region,
                             int columns, int rows, const PixelReader& readPixel,
                             const std::function<bool()>& cancelled, bool lumaOnly) {
-    if (cancelled && cancelled()) return false;
-    std::array<DisplayAccumulator, 3> helpers;
-    std::atomic<int> nextRow{0};
-    std::atomic<bool> stopped{false};
-    QSemaphore finished;
-    int running = 0;
-    const auto process = [&](DisplayAccumulator& accumulator, bool caller) {
-        for (;;) {
-            const int first = nextRow.fetch_add(8, std::memory_order_relaxed);
-            if (first >= rows) return;
-            for (int row = first; row < std::min(first + 8, rows); ++row) {
-                // Invoke user callbacks only on the calling thread, as before.
-                if (caller && cancelled && cancelled())
-                    stopped.store(true, std::memory_order_relaxed);
-                if (stopped.load(std::memory_order_relaxed)) return;
-                const int y = region.top() + static_cast<int>(qint64(row) * region.height() / rows);
-                for (int column = 0; column < columns; ++column) {
-                    const int x = region.left() +
-                                  static_cast<int>(qint64(column) * region.width() / columns);
-                    const QPoint point = columns == region.width() && rows == region.height()
-                        ? QPoint(x, y)
-                        : detail::histogramSamplePoint(region, column, row, columns, rows);
-                    accumulator.add(readPixel(point), lumaOnly);
-                }
-            }
-        }
-    };
-    // Keep borrowed frame/converter/accumulator storage alive even if a caller callback throws.
-    const auto join = qScopeGuard([&] {
-        stopped.store(true, std::memory_order_relaxed);
-        finished.acquire(running);
-    });
-    std::shared_ptr<HistogramPool> pool;
-    if (qint64(columns) * rows >= 1'000'000 && QThread::idealThreadCount() >= 4) {
-        pool = acquireHistogramPool();
-    }
-    if (pool) {
-        for (auto& helper : helpers) {
-            if (!pool->tryStart([&, target = &helper] {
-                    process(*target, false);
-                    finished.release();
-                })) break;
-            ++running;
+    for (int row = 0; row < rows; ++row) {
+        if (cancelled && cancelled()) return false;
+        const int y = region.top() + static_cast<int>(qint64(row) * region.height() / rows);
+        for (int column = 0; column < columns; ++column) {
+            const int x = region.left() +
+                          static_cast<int>(qint64(column) * region.width() / columns);
+            const QPoint point = columns == region.width() && rows == region.height()
+                ? QPoint(x, y)
+                : detail::histogramSamplePoint(region, column, row, columns, rows);
+            total.add(readPixel(point), lumaOnly);
         }
     }
-    process(total, true);
-    while (running > 0) {
-        if (finished.tryAcquire(1, 10)) --running;
-        if (cancelled && cancelled()) stopped.store(true, std::memory_order_relaxed);
-    }
-    if (stopped.load(std::memory_order_relaxed)) return false;
-    for (const auto& helper : helpers) total.merge(helper, lumaOnly);
     return true;
 }
 

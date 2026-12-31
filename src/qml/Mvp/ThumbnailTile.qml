@@ -78,7 +78,7 @@ Item {
     // Quantize requested thumbnail resolution to discrete power-friendly tiers matching
     // rendered cellWidth * DPR so small grid cards never over-allocate 384x384 textures.
     readonly property int thumbnailSourceEdge: {
-        const physical = Math.ceil(Math.max(width, 64) * Screen.devicePixelRatio)
+        const physical = Math.ceil(Math.max(width, 64) * root.Screen.devicePixelRatio)
         if (physical <= 128) return 128
         if (physical <= 192) return 192
         if (physical <= 256) return 256
@@ -336,7 +336,7 @@ Item {
                         height: 18
                         visible: listPreview.status !== Image.Ready
                         source: root.directory ? root.thumbnailUrl : Theme.iconPrefix + "thumbnail-preview.svg"
-                        sourceSize: Theme.iconSourceSize(22, 18, Screen.devicePixelRatio)
+                        sourceSize: Theme.iconSourceSize(22, 18, root.Screen.devicePixelRatio)
                         fillMode: Image.PreserveAspectFit
                     }
                     Image {

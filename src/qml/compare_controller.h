@@ -99,7 +99,6 @@ class CompareController final : public QObject {
     void revisionChanged();
     void histogramRevisionChanged();
     void histogramChanged(int slot);
-    void imageTransformed(const QString& path);
     void rotationFinished(int slot, const QString& path, const QString& error);
 
   private:

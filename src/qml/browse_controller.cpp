@@ -427,18 +427,6 @@ bool BrowseController::canUndoOperation() const {
     return FileOperationsService::instance().canUndo();
 }
 
-bool BrowseController::canRedoGlobal() {
-    return FileOperationsService::instance().canRedo();
-}
-
-bool BrowseController::canUndoGlobal() {
-    return FileOperationsService::instance().canUndo();
-}
-
-void BrowseController::addGlobalHistoryObserver(QObject* context, std::function<void()> callback) {
-    FileOperationsService::instance().addHistoryObserver(context, std::move(callback));
-}
-
 QSize BrowseController::selectedImageSize() const {
     if (FileOperationsService::instance().hasActiveImageOperation()) return {};
     const auto paths = selectedImagePaths();
@@ -484,12 +472,6 @@ void BrowseController::clearDirectory() {
     navigationHistory_.clear();
     navigationHistoryIndex_ = -1;
     confirmedHistoryIndex_ = -1;
-    if (!filterText_.isEmpty()) {
-        filterTimer_->stop();
-        filterText_.clear();
-        filterModel_->setSearchFilter({});
-        emit filterTextChanged();
-    }
     if (!filterText_.isEmpty()) {
         filterTimer_->stop();
         filterText_.clear();
@@ -1738,16 +1720,6 @@ void BrowseController::applyHistory(bool redo) {
         emit self->undoOperationFinished(result.message, result.failed);
     };
     FileOperationsService::instance().applyHistory(std::move(options));
-}
-
-bool BrowseController::applyGlobalHistory(bool redo, ImageLoader* loader, QObject* receiver,
-                                          std::function<void(const GlobalHistoryResult&)> callback) {
-    FileOperationsService::HistoryApplyOptions options;
-    options.redo = redo;
-    options.loader = loader;
-    options.receiver = receiver;
-    options.onCompleted = std::move(callback);
-    return FileOperationsService::instance().applyHistory(std::move(options));
 }
 
 void BrowseController::openImageExportPicker(const QStringList& sources, QWindow* parentWindow) {

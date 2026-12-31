@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QAbstractNativeEventFilter>
 #include <QObject>
 #include <QPointer>
 #include <QWindow>
@@ -10,7 +9,7 @@ namespace mvpview {
 
 // QML paints the caption of a frameless window. Native hit targets
 // preserve Windows snap/drag gestures without mixing two caption click handlers.
-class WindowChromeController : public QObject, public QAbstractNativeEventFilter {
+class WindowChromeController : public QObject {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Managed by C++")
@@ -36,16 +35,12 @@ public:
     Q_INVOKABLE void activateCaptionButton(int index);
     void attach(QWindow* window);
     void setSuspended(bool suspended);
-    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
+    bool handleNativeMessage(void* message, qintptr* result);
 signals:
-    void aboutToChangeWindowState();
     void metricsChanged();
     void captionStateChanged();
     void captionButtonsEnabledChanged();
     void modalActiveChanged();
-    void mousePressed(const QPointF& position);
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
 private:
     QPointer<QWindow> window_;
     quintptr nativeHandle_ = 0;

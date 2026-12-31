@@ -461,7 +461,6 @@ QString CompareController::rotateSlot(int slot, bool clockwise) {
                     self->loader_->invalidatePaths({path});
                     if (updatedRaw) self->loader_->setRawParameters(path, *updatedRaw);
                 }
-                emit self->imageTransformed(path);
                 // FileCatalogBus::fileEdited triggers CompareController::reloadImage(path) once.
                 FileCatalogBus::instance().publishEdited(path);
                 emit self->rotationFinished(slot, path, {});

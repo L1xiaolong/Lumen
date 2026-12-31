@@ -14,7 +14,7 @@ enum class BayerRaw16Storage {
     BytePairsRG8 = 4,
 };
 
-// Matches the std140 BayerParameters uniform block used by bayer_compare.frag and qml_side.frag.
+// Matches the std140 BayerParameters uniform block used by qml_side.frag.
 // RAW bytes remain in their source packing; the shader uses these fields to unpack and reproduce
 // the CPU reference display transform without altering original values used by pixel inspection.
 struct alignas(16) BayerRenderUniforms {

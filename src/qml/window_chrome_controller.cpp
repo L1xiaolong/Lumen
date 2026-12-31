@@ -31,7 +31,7 @@ static LRESULT CALLBACK chromeWindowProc(HWND hwnd, UINT message, WPARAM wParam,
     msg.wParam = wParam;
     msg.lParam = lParam;
     qintptr result = 0;
-    if (chrome->nativeEventFilter({}, &msg, &result)) return result;
+    if (chrome->handleNativeMessage(&msg, &result)) return result;
     return DefSubclassProc(hwnd, message, wParam, lParam);
 }
 #endif
@@ -67,7 +67,6 @@ qreal WindowChromeController::captionButtonsWidth() const {
 
 void WindowChromeController::attach(QWindow* window) {
     if (window_) {
-        window_->removeEventFilter(this);
         disconnect(window_, &QWindow::screenChanged, this, &WindowChromeController::metricsChanged);
     }
 #ifdef Q_OS_WIN
@@ -83,7 +82,6 @@ void WindowChromeController::attach(QWindow* window) {
         emit metricsChanged();
         return;
     }
-    window_->installEventFilter(this);
     nativeHandle_ = static_cast<quintptr>(window->winId());
 #ifdef Q_OS_WIN
     if (supported()) {
@@ -104,15 +102,6 @@ void WindowChromeController::attach(QWindow* window) {
     connect(window, &QWindow::screenChanged, this, &WindowChromeController::metricsChanged);
     setSuspended(false);
     emit metricsChanged();
-}
-
-bool WindowChromeController::eventFilter(QObject* watched, QEvent* event) {
-    // Observe the press before Qt Quick delivers it to the clicked control.
-    if (watched == window_ && (event->type() == QEvent::MouseButtonPress ||
-                               event->type() == QEvent::NonClientAreaMouseButtonPress)) {
-        emit mousePressed(static_cast<QMouseEvent*>(event)->position());
-    }
-    return false;
 }
 
 void WindowChromeController::setSuspended(bool suspended) {
@@ -179,17 +168,12 @@ void WindowChromeController::activateCaptionButton(int index) {
     });
 }
 
-bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message, qintptr* result) {
+bool WindowChromeController::handleNativeMessage(void* message, qintptr* result) {
 #ifdef Q_OS_WIN
     if (!window_ || !supported()) return false;
     auto* msg = static_cast<MSG*>(message);
     const auto hwnd = reinterpret_cast<HWND>(nativeHandle_);
     if (msg->hwnd != hwnd) return false;
-    if (msg->message == WM_SYSCOMMAND) {
-        const auto command = msg->wParam & 0xfff0;
-        if (command == SC_MAXIMIZE || command == SC_MINIMIZE)
-            emit aboutToChangeWindowState();
-    }
     if (msg->message == WM_DPICHANGED) emit metricsChanged();
     const bool fullscreen = suspended_ || window_->visibility() == QWindow::FullScreen;
     if (msg->message == WM_GETMINMAXINFO && window_->flags().testFlag(Qt::FramelessWindowHint)) {
@@ -271,12 +255,6 @@ bool WindowChromeController::nativeEventFilter(const QByteArray&, void* message,
         setCaptionState(-1, pressedButton_);
         *result = 0;
         return true;
-    }
-    if (!fullscreen && (msg->message == WM_NCLBUTTONDOWN || msg->message == WM_NCRBUTTONDOWN ||
-                        msg->message == WM_NCMBUTTONDOWN)) {
-        const auto point = screenPoint();
-        const qreal scale = window_->devicePixelRatio();
-        emit mousePressed(QPointF(point.x / scale, point.y / scale));
     }
     if (msg->message == WM_NCLBUTTONDOWN && !fullscreen) {
         const int button = captionAt(screenPoint());

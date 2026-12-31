@@ -33,7 +33,6 @@
 
 #ifdef Q_OS_WIN
 #include "qml/windows_launch_bridge.h"
-#include "qml/windows_startup_preview.h"
 #elif defined(Q_OS_LINUX)
 #include "qml/linux_launch_bridge.h"
 #endif
@@ -105,31 +104,18 @@ class LaunchApplication final : public QGuiApplication {
     }
 };
 
-struct Startup {
-#ifdef Q_OS_WIN
-    mvpview::WindowsStartupPreview preview;
-#endif
-};
-
 int runApplication(int argc,
                    char* argv[],
                    mvpview::diagnostics::Service& diagnosticService,
-                   [[maybe_unused]] Startup& launch,
                    const mvpview::UiTestHooks* testHooks) {
     traceStartup("startup.qt_begin");
     LaunchApplication app(argc, argv);
-#ifdef Q_OS_WIN
-    const auto shutdownPreview = qScopeGuard([&] { launch.preview.shutdown(); });
-#endif
     traceStartup("startup.qt_ready");
     constexpr int minimumImageAllocationLimitMiB = 512;
     const int imageAllocationLimitMiB = QImageReader::allocationLimit();
     if (imageAllocationLimitMiB > 0 && imageAllocationLimitMiB < minimumImageAllocationLimitMiB) {
         QImageReader::setAllocationLimit(minimumImageAllocationLimitMiB);
     }
-#ifdef Q_OS_WIN
-    launch.preview.guiReady();
-#endif
     mvpview::FileClipboard::initialize();
 #ifdef Q_OS_WIN
     // Qt defaults to D3D11 on Windows. Some Intel drivers crash while Qt Quick creates
@@ -295,21 +281,6 @@ int runApplication(int argc,
             }
         }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
     };
-#ifdef Q_OS_WIN
-    QTimer previewPoll;
-    QString previewPath;
-    const auto watchPreview = [&](const QString& path) {
-        if (!launch.preview.running()) return;
-        previewPath = path;
-        if (viewer && viewer->window()) launch.preview.attach(viewer->window());
-        previewPoll.start(16);
-    };
-    QObject::connect(&previewPoll, &QTimer::timeout, &app, [&] {
-        if (!viewer || viewer->currentPath() != previewPath) launch.preview.finish();
-        if (!launch.preview.running()) previewPoll.stop();
-        else if (launch.preview.dismissed() && viewer) viewer->close();
-    });
-#endif
     const auto createWorkspace = [&](const QString& directory) -> bool {
         if (workspaceWindow) return true;
         // Restoration waits until the browser has rendered, even when a viewer opened first.
@@ -509,25 +480,6 @@ int runApplication(int argc,
             auto* viewerPtr = viewer.get();
             runtime->setStandaloneViewer(viewerPtr);
             QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, connectionScopePtr, trackWindow);
-#ifdef Q_OS_WIN
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::windowPreparing, connectionScopePtr, [&](QQuickWindow* window) {
-                QObject::connect(window, &QWindow::visibleChanged, connectionScopePtr, [&, window](bool visible) {
-                    if (visible) launch.preview.attach(window);
-                    else launch.preview.finish();
-                });
-            });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::sessionImageDrawn, connectionScopePtr, [&] {
-                if (launch.preview.running() && viewer)
-                    viewer->queueInitialNavigation(launch.preview.takeNavigation());
-                launch.preview.finish();
-            });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::closed, connectionScopePtr, [&] {
-                launch.preview.finish();
-            });
-            QObject::connect(viewerPtr, &mvpview::StandaloneViewer::startupPreviewCancelled, connectionScopePtr, [&] {
-                launch.preview.finish();
-            });
-#endif
             QObject::connect(viewerPtr, &mvpview::StandaloneViewer::firstImageDrawn, connectionScopePtr,
                              startStartupServices, Qt::QueuedConnection);
             if (testHooks && testHooks->onViewerCreated)
@@ -553,13 +505,6 @@ int runApplication(int argc,
 
     const auto dispatch = [&](const mvpview::LaunchIntent& intent) {
         if (quitting) return false;
-#ifdef Q_OS_WIN
-        const bool forwarded = intent.requestedAtMs > 0 &&
-            intent.requestedAtMs != startup.requestedAtMs;
-        if ((viewer && viewer->isActive()) || forwarded) launch.preview.finish();
-        // Standalone viewer launches open in windowed mode by default; skip starting the
-        // borderless full-screen GDI preview so launches never flash full-screen first.
-#endif
         const bool waking = loader.viewerStandby();
         if (waking) loader.setViewerStandby(false);
         bool opened;
@@ -569,11 +514,6 @@ int runApplication(int argc,
             opened = showWorkspace({}, {}, intent.paths);
         else
             opened = showWorkspace(intent.paths.value(0), {}, {});
-#ifdef Q_OS_WIN
-        if (!opened) launch.preview.finish();
-        else if (intent.mode == mvpview::LaunchMode::Viewer && intent.paths.size() == 1)
-            watchPreview(intent.paths.constFirst());
-#endif
         if (waking && !opened) checkLastViewerClosed();
         return opened;
     };
@@ -713,9 +653,7 @@ int runApplication(int argc,
     }
 #ifdef Q_OS_WIN
     if (mergeStartupFiles) {
-        if (launch.preview.dismissed()) return 0;
         if (!openSystemIntent(startup)) return 1;
-        if (launch.preview.dismissed() && viewer) viewer->close();
     } else
 #endif
     if (waitForFinder) {
@@ -793,10 +731,6 @@ int runLumenApplication(int argc, char* argv[], const UiTestHooks* testHooks) {
         if (result == Bridge::Result::Unconfirmed) return 1;
     }
 #endif
-    Startup launch;
-    // Standalone viewer launches open in windowed mode by default; skip the borderless
-    // full-screen GDI startup preview so launches never flash full-screen before settling
-    // into the restored window geometry.
     if (testHooks && !testHooks->testSettingsDirectory.isEmpty()) {
         QStandardPaths::setTestModeEnabled(true);
         QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -819,7 +753,7 @@ int runLumenApplication(int argc, char* argv[], const UiTestHooks* testHooks) {
             QStringLiteral("settings.migrated"), {{QStringLiteral("elapsedMs"), migrationElapsedMs}}, true);
         diagnostics::event(diagnostics::Level::Info, diagnostics::startup(), QStringLiteral("application.start"),
             diagnostics::startupContext(), true);
-        result = runApplication(argc, argv, diagnosticService, launch, testHooks);
+        result = runApplication(argc, argv, diagnosticService, testHooks);
         diagnosticService.markCleanExit();
     }
     // Active diagnostics and QML cache handles are closed at this point. Removing their parent
