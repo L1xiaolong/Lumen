@@ -5,6 +5,8 @@
 
 namespace mvpview {
 
+class PixelMemoryLedger;
+
 // Native source samples independent of the texture used to fit the image.
 // Providers may read compressed source blocks on demand.
 struct PngTiles {
@@ -21,6 +23,7 @@ struct PngTiles {
 struct PngRaster {
     QImage image;
     std::shared_ptr<const PngTiles> tiles;
+    std::weak_ptr<PixelMemoryLedger> pixelLedger;
     bool isNull() const { return !tiles && image.isNull(); }
     QSize size() const { return tiles ? tiles->extent : image.size(); }
     int width() const { return size().width(); }

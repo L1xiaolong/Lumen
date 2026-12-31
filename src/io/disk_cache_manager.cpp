@@ -1,4 +1,5 @@
 #include "io/disk_cache_manager.h"
+#include "io/panorama_source.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -102,7 +103,6 @@ bool DiskCacheManager::enforceGlobalQuota(const QString& keepPath, qint64 incomi
     const QDir thumbnails(directory(Category::Thumbnails));
     const qint64 fixedBytes = thumbnails.exists() ? directoryBytes(thumbnails) : 0;
 
-    if (fixedBytes > budget) return false;
     std::vector<CacheEntry> entries;
     qint64 evictableTotal = 0;
 
@@ -147,6 +147,7 @@ bool DiskCacheManager::enforceGlobalQuota(const QString& keepPath, qint64 incomi
         if (!lock.tryLock(0)) continue;
         bool removed = false;
         if (entry.isDirectory) {
+            const QWriteLocker panoLock(&panoramaCacheLock());
             removed = QDir(entry.path).removeRecursively();
         } else {
             removed = QFile::remove(entry.path);

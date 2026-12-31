@@ -79,21 +79,45 @@ QRhiTextureSubresourceUploadDescription planeUpload(const PlaneBufferSet& storag
 }
 
 QRhiTextureSubresourceUploadDescription uint16PlaneUpload(const PlaneBufferSet& storage, int index,
-                                                          const QSize& size, bool littleEndian) {
+                                                          const QSize& size, bool littleEndian,
+                                                          bool maskTenBitLsb = false) {
     const bool matchesHostEndian = littleEndian == (Q_BYTE_ORDER == Q_LITTLE_ENDIAN);
-    if (matchesHostEndian)
+    if (matchesHostEndian && !maskTenBitLsb)
         return planeUpload(storage, index, size);
     const PlaneBuffer& plane = storage.planes.at(index);
     QByteArray normalized(plane.byteSize, Qt::Uninitialized);
     const char* source = storage.storage.constData() + plane.offset;
     for (qsizetype offset = 0; offset + 1 < plane.byteSize; offset += 2) {
-        normalized[offset] = source[offset + 1];
-        normalized[offset + 1] = source[offset];
+        quint16 sample = 0;
+        if (matchesHostEndian) {
+            std::memcpy(&sample, source + offset, sizeof(sample));
+        } else {
+            const auto b0 = static_cast<quint8>(source[offset]);
+            const auto b1 = static_cast<quint8>(source[offset + 1]);
+            sample = static_cast<quint16>((b0 << 8) | b1);
+        }
+        if (maskTenBitLsb) sample &= 0x03FFU;
+        std::memcpy(normalized.data() + offset, &sample, sizeof(sample));
     }
     QRhiTextureSubresourceUploadDescription upload(std::move(normalized));
     upload.setDataStride(static_cast<quint32>(plane.stride));
     upload.setSourceSize(size);
     return upload;
+}
+
+bool validPlaneRange(const PlaneBufferSet& storage, int planeIndex, qsizetype minStride,
+                     int rows) {
+    if (planeIndex < 0 || planeIndex >= storage.planes.size() || rows <= 0 || minStride <= 0)
+        return false;
+    const PlaneBuffer& plane = storage.planes.at(planeIndex);
+    const qsizetype total = storage.storage.size();
+    if (plane.offset < 0 || plane.byteSize < 0 || plane.stride < minStride)
+        return false;
+    if (plane.offset > total || plane.byteSize > total - plane.offset)
+        return false;
+    if (plane.stride > std::numeric_limits<qsizetype>::max() / rows)
+        return false;
+    return plane.byteSize >= plane.stride * rows;
 }
 
 bool supportsGpuYuv(const ImageFramePtr& frame) {
@@ -102,18 +126,35 @@ bool supportsGpuYuv(const ImageFramePtr& frame) {
     const auto* storage = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&frame->storage);
     if (!storage || !*storage || (*storage)->renderFromDisplayImage)
         return false;
-    const bool planar = frame->rawParameters->format == RawPixelFormat::I420;
+    const RawImageParameters& params = *frame->rawParameters;
+    if (params.size.isEmpty())
+        return false;
+    const bool planar = params.format == RawPixelFormat::I420;
+    const bool highBitDepth = params.format == RawPixelFormat::P010;
     const int required = planar ? 3 : 2;
     if ((*storage)->planes.size() < required)
         return false;
-    if (frame->rawParameters->format == RawPixelFormat::P010) {
-        for (int index = 0; index < required; ++index) {
-            const PlaneBuffer& plane = (*storage)->planes.at(index);
-            if (plane.stride <= 0 || (plane.stride & 1) != 0 || (plane.byteSize & 1) != 0)
-                return false;
-        }
+    const int chromaW = (params.size.width() + 1) / 2;
+    const int chromaH = (params.size.height() + 1) / 2;
+    const PlaneBufferSet& buffer = **storage;
+    if (highBitDepth) {
+        if (!validPlaneRange(buffer, 0, qsizetype(params.size.width()) * 2, params.size.height()) ||
+            !validPlaneRange(buffer, 1, qsizetype(chromaW) * 4, chromaH))
+            return false;
+        const PlaneBuffer& y = buffer.planes.at(0);
+        const PlaneBuffer& uv = buffer.planes.at(1);
+        return (y.stride & 1) == 0 && (y.byteSize & 1) == 0 &&
+               (uv.stride & 3) == 0 && (uv.byteSize & 3) == 0;
     }
-    return true;
+    if (!validPlaneRange(buffer, 0, params.size.width(), params.size.height()))
+        return false;
+    if (planar) {
+        return validPlaneRange(buffer, 1, chromaW, chromaH) &&
+               validPlaneRange(buffer, 2, chromaW, chromaH);
+    }
+    if (!validPlaneRange(buffer, 1, qsizetype(chromaW) * 2, chromaH))
+        return false;
+    return (buffer.planes.at(1).stride & 1) == 0;
 }
 
 bool supportsGpuBayer(const ImageFramePtr& frame) {
@@ -121,11 +162,12 @@ bool supportsGpuBayer(const ImageFramePtr& frame) {
         return false;
     const auto* storage = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&frame->storage);
     if (!storage || !*storage || (*storage)->planes.isEmpty() ||
-        (*storage)->renderFromDisplayImage)
+        (*storage)->renderFromDisplayImage || frame->rawParameters->size.isEmpty())
         return false;
     const PlaneBuffer& plane = (*storage)->planes.constFirst();
-    return plane.stride > 0 && plane.stride <= std::numeric_limits<int>::max() &&
-           plane.byteSize >= plane.stride * frame->rawParameters->size.height();
+    if (plane.stride <= 0 || plane.stride > std::numeric_limits<int>::max())
+        return false;
+    return validPlaneRange(**storage, 0, 1, frame->rawParameters->size.height());
 }
 
 QImage displayImage(const ImageFramePtr& frame) {
@@ -142,8 +184,11 @@ QSize logicalSize(const ImageFramePtr& frame) {
 
 bool isHighBitDepthImageFormat(QImage::Format format) {
     return format == QImage::Format_RGBA64 || format == QImage::Format_RGBA64_Premultiplied ||
-           format == QImage::Format_Grayscale16 || format == QImage::Format_RGBA16FPx4 ||
-           format == QImage::Format_RGBA32FPx4;
+           format == QImage::Format_Grayscale16 ||
+           format == QImage::Format_RGBA16FPx4 || format == QImage::Format_RGBX16FPx4 ||
+           format == QImage::Format_RGBA16FPx4_Premultiplied ||
+           format == QImage::Format_RGBA32FPx4 || format == QImage::Format_RGBX32FPx4 ||
+           format == QImage::Format_RGBA32FPx4_Premultiplied;
 }
 
 bool frameNeedsHighBitDepth(const ImageFramePtr& frame) {
@@ -166,46 +211,124 @@ bool frameNeedsHighBitDepth(const ImageFramePtr& frame) {
 struct EncodedTextureUpload {
     QRhiTexture::Format format = QRhiTexture::RGBA8;
     QRhiTextureSubresourceUploadDescription description;
+    QImage backingImage;
 };
 
-EncodedTextureUpload encodedTextureUpload(const QImage& source, bool allowHighBitDepth) {
-    if (allowHighBitDepth && source.format() == QImage::Format_RGBA16FPx4) {
-        const QByteArray bytes = QByteArray::fromRawData(
-            reinterpret_cast<const char*>(source.constBits()), source.sizeInBytes());
-        QRhiTextureSubresourceUploadDescription upload(bytes);
-        upload.setDataStride(static_cast<quint32>(source.bytesPerLine()));
-        upload.setSourceSize(source.size());
-        return {QRhiTexture::RGBA16F, std::move(upload)};
-    }
-    if (allowHighBitDepth && source.format() == QImage::Format_RGBA32FPx4) {
-        const QByteArray bytes = QByteArray::fromRawData(
-            reinterpret_cast<const char*>(source.constBits()), source.sizeInBytes());
-        QRhiTextureSubresourceUploadDescription upload(bytes);
-        upload.setDataStride(static_cast<quint32>(source.bytesPerLine()));
-        upload.setSourceSize(source.size());
-        return {QRhiTexture::RGBA32F, std::move(upload)};
-    }
-    if (allowHighBitDepth && source.format() == QImage::Format_RGBA64) {
-        const qsizetype pixelStride = qsizetype(sizeof(QRgbaFloat16));
-        const qsizetype rowStride = qsizetype(source.width()) * pixelStride;
-        QByteArray bytes(rowStride * qsizetype(source.height()), Qt::Uninitialized);
-        for (int y = 0; y < source.height(); ++y) {
-            const auto* input = reinterpret_cast<const QRgba64*>(source.constScanLine(y));
-            auto* output = reinterpret_cast<QRgbaFloat16*>(bytes.data() + qsizetype(y) * rowStride);
-            for (int x = 0; x < source.width(); ++x) {
-                output[x] = QRgbaFloat16::fromRgba64(input[x].red(), input[x].green(),
-                                                     input[x].blue(), input[x].alpha());
+float clampHalfFloatChannel(float value) {
+    if (std::isnan(value)) return 0.0F;
+    return std::clamp(value, -65504.0F, 65504.0F);
+}
+
+EncodedTextureUpload encodedTextureUpload(const QImage& source, bool allowHighBitDepth,
+                                          bool preferHalfFloatForLinear) {
+    if (allowHighBitDepth) {
+        if (source.format() == QImage::Format_RGBA16FPx4 ||
+            source.format() == QImage::Format_RGBX16FPx4 ||
+            source.format() == QImage::Format_RGBA16FPx4_Premultiplied) {
+            QImage normalized = source.format() == QImage::Format_RGBA16FPx4
+                ? source : source.convertToFormat(QImage::Format_RGBA16FPx4);
+            if (!normalized.isNull()) {
+                const QByteArray bytes = QByteArray::fromRawData(
+                    reinterpret_cast<const char*>(normalized.constBits()), normalized.sizeInBytes());
+                QRhiTextureSubresourceUploadDescription upload(bytes);
+                upload.setDataStride(static_cast<quint32>(normalized.bytesPerLine()));
+                upload.setSourceSize(normalized.size());
+                return {QRhiTexture::RGBA16F, std::move(upload), std::move(normalized)};
             }
         }
-        QRhiTextureSubresourceUploadDescription upload(std::move(bytes));
-        upload.setDataStride(static_cast<quint32>(rowStride));
-        upload.setSourceSize(source.size());
-        return {QRhiTexture::RGBA16F, std::move(upload)};
+        if (source.format() == QImage::Format_RGBA32FPx4 ||
+            source.format() == QImage::Format_RGBX32FPx4 ||
+            source.format() == QImage::Format_RGBA32FPx4_Premultiplied) {
+            QImage normalized = source.format() == QImage::Format_RGBA32FPx4
+                ? source : source.convertToFormat(QImage::Format_RGBA32FPx4);
+            if (!normalized.isNull()) {
+                if (preferHalfFloatForLinear) {
+                    try {
+                        const qsizetype pixelStride = qsizetype(sizeof(QRgbaFloat16));
+                        const qsizetype rowStride = qsizetype(normalized.width()) * pixelStride;
+                        QByteArray bytes(rowStride * qsizetype(normalized.height()), Qt::Uninitialized);
+                        for (int y = 0; y < normalized.height(); ++y) {
+                            const auto* input = reinterpret_cast<const float*>(normalized.constScanLine(y));
+                            auto* output = reinterpret_cast<QRgbaFloat16*>(bytes.data() + qsizetype(y) * rowStride);
+                            for (int x = 0; x < normalized.width(); ++x, input += 4) {
+                                output[x] = QRgbaFloat16{
+                                    qfloat16(clampHalfFloatChannel(input[0])),
+                                    qfloat16(clampHalfFloatChannel(input[1])),
+                                    qfloat16(clampHalfFloatChannel(input[2])),
+                                    qfloat16(std::clamp(std::isnan(input[3]) ? 1.0F : input[3], 0.0F, 1.0F))};
+                            }
+                        }
+                        QRhiTextureSubresourceUploadDescription upload(std::move(bytes));
+                        upload.setDataStride(static_cast<quint32>(rowStride));
+                        upload.setSourceSize(normalized.size());
+                        return {QRhiTexture::RGBA16F, std::move(upload), {}};
+                    } catch (const std::bad_alloc&) {
+                        // Fall through to RGBA8 fallback.
+                    }
+                } else {
+                    const QByteArray bytes = QByteArray::fromRawData(
+                        reinterpret_cast<const char*>(normalized.constBits()), normalized.sizeInBytes());
+                    QRhiTextureSubresourceUploadDescription upload(bytes);
+                    upload.setDataStride(static_cast<quint32>(normalized.bytesPerLine()));
+                    upload.setSourceSize(normalized.size());
+                    return {QRhiTexture::RGBA32F, std::move(upload), std::move(normalized)};
+                }
+            }
+        }
+        if (source.format() == QImage::Format_RGBA64 ||
+            source.format() == QImage::Format_RGBA64_Premultiplied) {
+            QImage normalized = source.format() == QImage::Format_RGBA64
+                ? source : source.convertToFormat(QImage::Format_RGBA64);
+            if (!normalized.isNull()) {
+                try {
+                    const qsizetype pixelStride = qsizetype(sizeof(QRgbaFloat16));
+                    const qsizetype rowStride = qsizetype(normalized.width()) * pixelStride;
+                    QByteArray bytes(rowStride * qsizetype(normalized.height()), Qt::Uninitialized);
+                    for (int y = 0; y < normalized.height(); ++y) {
+                        const auto* input = reinterpret_cast<const QRgba64*>(normalized.constScanLine(y));
+                        auto* output = reinterpret_cast<QRgbaFloat16*>(bytes.data() + qsizetype(y) * rowStride);
+                        for (int x = 0; x < normalized.width(); ++x) {
+                            output[x] = QRgbaFloat16::fromRgba64(input[x].red(), input[x].green(),
+                                                                 input[x].blue(), input[x].alpha());
+                        }
+                    }
+                    QRhiTextureSubresourceUploadDescription upload(std::move(bytes));
+                    upload.setDataStride(static_cast<quint32>(rowStride));
+                    upload.setSourceSize(normalized.size());
+                    return {QRhiTexture::RGBA16F, std::move(upload), {}};
+                } catch (const std::bad_alloc&) {
+                    // Fall through to RGBA8 fallback.
+                }
+            }
+        }
+        if (source.format() == QImage::Format_Grayscale16) {
+            try {
+                const qsizetype pixelStride = qsizetype(sizeof(QRgbaFloat16));
+                const qsizetype rowStride = qsizetype(source.width()) * pixelStride;
+                QByteArray bytes(rowStride * qsizetype(source.height()), Qt::Uninitialized);
+                for (int y = 0; y < source.height(); ++y) {
+                    const auto* input = reinterpret_cast<const quint16*>(source.constScanLine(y));
+                    auto* output = reinterpret_cast<QRgbaFloat16*>(bytes.data() + qsizetype(y) * rowStride);
+                    for (int x = 0; x < source.width(); ++x) {
+                        const quint16 gray = input[x];
+                        output[x] = QRgbaFloat16::fromRgba64(gray, gray, gray, 65535);
+                    }
+                }
+                QRhiTextureSubresourceUploadDescription upload(std::move(bytes));
+                upload.setDataStride(static_cast<quint32>(rowStride));
+                upload.setSourceSize(source.size());
+                return {QRhiTexture::RGBA16F, std::move(upload), {}};
+            } catch (const std::bad_alloc&) {
+                // Fall through to RGBA8 fallback.
+            }
+        }
     }
     QImage normalized = source;
     if (normalized.format() != QImage::Format_RGBA8888)
         normalized = normalized.convertToFormat(QImage::Format_RGBA8888);
-    return {QRhiTexture::RGBA8, QRhiTextureSubresourceUploadDescription(std::move(normalized))};
+    if (normalized.isNull())
+        return {QRhiTexture::RGBA8, {}, {}};
+    return {QRhiTexture::RGBA8, QRhiTextureSubresourceUploadDescription(normalized), std::move(normalized)};
 }
 
 QRectF comparisonCell(int slot, int count, const QSize& itemSize) {
@@ -240,17 +363,74 @@ class Renderer final : public QQuickRhiItemRenderer {
         QRect encodedSourceRect;
         QRect detailRegion;
         qint64 detailKey = 0;
+        struct PlaneFingerprint {
+            std::weak_ptr<const PlaneBufferSet> storage;
+            bool fromUploadPlanes = false;
+            QSize size;
+            RawPixelFormat format = RawPixelFormat::NV12;
+            bool littleEndian = true;
+            bool msbAligned = true;
+            int planeCount = 0;
+            struct PlaneInfo { qsizetype offset = 0; qsizetype byteSize = 0; qsizetype stride = 0; };
+            std::array<PlaneInfo, 3> planes{};
+
+            bool matches(const std::shared_ptr<const PlaneBufferSet>& src, bool uploadPlanes,
+                         const RawImageParameters& params, int count) const {
+                if (count <= 0 || count > 3 || fromUploadPlanes != uploadPlanes ||
+                    size != params.size || format != params.format ||
+                    littleEndian != params.littleEndian || msbAligned != params.msbAligned ||
+                    planeCount != count)
+                    return false;
+                const auto current = storage.lock();
+                if (!current || current != src || src->planes.size() < count)
+                    return false;
+                for (int i = 0; i < count; ++i) {
+                    const auto& p = src->planes.at(i);
+                    if (planes[size_t(i)].offset != p.offset ||
+                        planes[size_t(i)].byteSize != p.byteSize ||
+                        planes[size_t(i)].stride != p.stride)
+                        return false;
+                }
+                return true;
+            }
+
+            void record(const std::shared_ptr<const PlaneBufferSet>& src, bool uploadPlanes,
+                        const RawImageParameters& params, int count) {
+                storage = src;
+                fromUploadPlanes = uploadPlanes;
+                size = params.size;
+                format = params.format;
+                littleEndian = params.littleEndian;
+                msbAligned = params.msbAligned;
+                planeCount = count;
+                for (int i = 0; i < count && i < 3; ++i) {
+                    const auto& p = src->planes.at(i);
+                    planes[size_t(i)] = {p.offset, p.byteSize, p.stride};
+                }
+            }
+
+            void clear() {
+                storage.reset();
+                planeCount = 0;
+            }
+        };
+
         bool gpuYuv = false;
         bool gpuBayer = false;
         bool encodedMipmapped = false;
         bool detailMipmapped = false;
+        bool yuvMipmapped = false;
         BayerRaw16Storage bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
+        PlaneFingerprint uploadedYuv;
+        PlaneFingerprint uploadedBayer;
         std::array<float, 16> lastMatrix{};
         std::array<float, 8> lastSource{};
-        ImageFramePtr lastRawUniformFrame;
-        BayerRaw16Storage lastRawUniformStorage = BayerRaw16Storage::BytePairsR8;
+        std::array<float, 28> lastYuvUniform{};
+        std::array<float, 48> lastBayerUniform{};
         bool matrixValid = false;
         bool sourceValid = false;
+        bool yuvUniformValid = false;
+        bool bayerUniformValid = false;
 
         void resetTextures() {
             sideBindings.reset();
@@ -267,7 +447,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             gpuBayer = false;
             encodedMipmapped = false;
             detailMipmapped = false;
+            yuvMipmapped = false;
             bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
+            uploadedYuv.clear();
+            uploadedBayer.clear();
         }
 
         void resetAll() {
@@ -276,9 +459,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             yuvUniform.reset();
             bayerUniform.reset();
             sourceUniform.reset();
-            lastRawUniformFrame.reset();
             matrixValid = false;
             sourceValid = false;
+            yuvUniformValid = false;
+            bayerUniformValid = false;
         }
     };
 
@@ -291,6 +475,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     QSize itemSize_;
     QmlImageCanvas* canvasKey_ = nullptr;
     std::shared_ptr<QPointer<QmlImageCanvas>> weakCanvas_;
+    std::shared_ptr<std::atomic_int> rgba16fSupport_;
     std::shared_ptr<std::atomic_bool> startupFirstFrameDrawn_;
     bool startupSubmissionTracked_ = false;
     bool notifyImageFrame_ = false;
@@ -344,10 +529,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         footprint.addResource(colorTexture(), textureBytes(colorTexture()));
         footprint.addResource(resolveTexture(), textureBytes(resolveTexture()));
-        for (const auto* buffer : {msaaColorBuffer(), depthStencilBuffer()}) {
-            if (buffer) footprint.addResource(buffer,
+        if (const auto* buffer = msaaColorBuffer())
+            footprint.addResource(buffer,
+                nominalGpuBytes(buffer->pixelSize(), highBitDepthBuffer_ ? 8 : 4, buffer->sampleCount()));
+        if (const auto* buffer = depthStencilBuffer())
+            footprint.addResource(buffer,
                 nominalGpuBytes(buffer->pixelSize(), 4, buffer->sampleCount()));
-        }
         gpuOwnership_.attach(gpuLedger_, std::move(footprint));
     }
 
@@ -428,7 +615,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                        QRhiTexture::Flags flags = {}) {
         const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
         if (size.isEmpty() || size.width() > maximum || size.height() > maximum ||
-            !rhi_->isTextureFormatSupported(format)) {
+            !rhi_->isTextureFormatSupported(format, flags)) {
             texture.reset();
             return false;
         }
@@ -445,18 +632,52 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!supportsGpuYuv(frame))
             return false;
         const auto* source = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&frame->storage);
+        const bool fromUploadPlanes = bool(frame->uploadPlanes);
+        const auto& activeSet = fromUploadPlanes ? frame->uploadPlanes : *source;
         const PlaneBufferSet& storage = **source;
         const RawImageParameters& parameters = *frame->rawParameters;
         const bool highBitDepth = parameters.format == RawPixelFormat::P010;
         const bool planar = parameters.format == RawPixelFormat::I420;
+        const int requiredPlanes = planar ? 3 : 2;
+        if (slot.y && slot.u && slot.v &&
+            slot.uploadedYuv.matches(activeSet, fromUploadPlanes, parameters, requiredPlanes)) {
+            return true;
+        }
         const QSize chroma((parameters.size.width() + 1) / 2, (parameters.size.height() + 1) / 2);
-        if (!ensureTexture(slot.y, highBitDepth ? QRhiTexture::R16 : QRhiTexture::R8, parameters.size) ||
-            !ensureTexture(slot.u, planar ? QRhiTexture::R8 : (highBitDepth ? QRhiTexture::RG16 : QRhiTexture::RG8), chroma) ||
-            !ensureTexture(slot.v, QRhiTexture::R8, planar ? chroma : QSize(1, 1))) return false;
-        const auto plane = [&storage, &parameters, highBitDepth, &frame](int index, const QSize& size) {
-            if (frame->uploadPlanes) return planeUpload(*frame->uploadPlanes, index, size);
-            return highBitDepth ? uint16PlaneUpload(storage, index, size, parameters.littleEndian)
-                                : planeUpload(storage, index, size);
+        const QRhiTexture::Format yFmt = highBitDepth ? QRhiTexture::R16 : QRhiTexture::R8;
+        const QRhiTexture::Format uFmt = planar ? QRhiTexture::R8 : (highBitDepth ? QRhiTexture::RG16 : QRhiTexture::RG8);
+        const QRhiTexture::Flags mipFlags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+        bool mipmap = !highBitDepth && chroma.width() > 1 && chroma.height() > 1 &&
+                      rhi_->isTextureFormatSupported(yFmt, mipFlags) &&
+                      rhi_->isTextureFormatSupported(uFmt, mipFlags);
+        if (mipmap) {
+            if (!ensureTexture(slot.y, yFmt, parameters.size, mipFlags) ||
+                !ensureTexture(slot.u, uFmt, chroma, mipFlags) ||
+                !ensureTexture(slot.v, QRhiTexture::R8, planar ? chroma : QSize(1, 1),
+                               planar ? mipFlags : QRhiTexture::Flags{})) {
+                mipmap = false;
+            }
+        }
+        if (!mipmap &&
+            (!ensureTexture(slot.y, yFmt, parameters.size) ||
+             !ensureTexture(slot.u, uFmt, chroma) ||
+             !ensureTexture(slot.v, QRhiTexture::R8, planar ? chroma : QSize(1, 1)))) {
+            slot.uploadedYuv.clear();
+            slot.yuvMipmapped = false;
+            return false;
+        }
+        slot.yuvMipmapped = mipmap;
+        const bool maskP010Lsb = highBitDepth && !parameters.msbAligned;
+        const auto plane = [&storage, &parameters, highBitDepth, maskP010Lsb, &frame](int index, const QSize& size) {
+            if (frame->uploadPlanes) {
+                return maskP010Lsb
+                    ? uint16PlaneUpload(*frame->uploadPlanes, index, size,
+                                        Q_BYTE_ORDER == Q_LITTLE_ENDIAN, true)
+                    : planeUpload(*frame->uploadPlanes, index, size);
+            }
+            return highBitDepth
+                ? uint16PlaneUpload(storage, index, size, parameters.littleEndian, maskP010Lsb)
+                : planeUpload(storage, index, size);
         };
         updates->uploadTexture(slot.y.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                                                  0, 0, plane(0, parameters.size))));
@@ -466,7 +687,20 @@ class Renderer final : public QQuickRhiItemRenderer {
             updates->uploadTexture(
                 slot.v.get(), QRhiTextureUploadDescription(
                                   QRhiTextureUploadEntry(0, 0, planeUpload(storage, 2, chroma))));
+        } else {
+            QByteArray zeroed(1, '\0');
+            QRhiTextureSubresourceUploadDescription placeholder(std::move(zeroed));
+            placeholder.setDataStride(1);
+            placeholder.setSourceSize(QSize(1, 1));
+            updates->uploadTexture(slot.v.get(),
+                                   QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, placeholder)));
         }
+        if (mipmap) {
+            updates->generateMips(slot.y.get());
+            updates->generateMips(slot.u.get());
+            if (planar) updates->generateMips(slot.v.get());
+        }
+        slot.uploadedYuv.record(activeSet, fromUploadPlanes, parameters, requiredPlanes);
         uploadedBytes += storage.planes.at(0).byteSize + storage.planes.at(1).byteSize;
         if (planar) uploadedBytes += storage.planes.at(2).byteSize;
         return true;
@@ -479,6 +713,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         const auto* source = std::get_if<std::shared_ptr<const PlaneBufferSet>>(&frame->storage);
         const PlaneBufferSet& storage = **source;
         const RawImageParameters& parameters = *frame->rawParameters;
+        if (slot.raw && slot.uploadedBayer.matches(*source, false, parameters, 1))
+            return true;
         const PlaneBuffer& plane = storage.planes.constFirst();
         slot.bayerRaw16Storage = BayerRaw16Storage::BytePairsR8;
 
@@ -495,6 +731,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     slot.raw.get(),
                     QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                         0, 0, uint16PlaneUpload(storage, 0, parameters.size, parameters.littleEndian))));
+                slot.uploadedBayer.record(*source, false, parameters, 1);
                 uploadedBytes += plane.byteSize;
                 return true;
             }
@@ -504,6 +741,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     slot.raw.get(),
                     QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                         0, 0, planeUpload(storage, 0, parameters.size))));
+                slot.uploadedBayer.record(*source, false, parameters, 1);
                 uploadedBytes += plane.byteSize;
                 return true;
             }
@@ -511,9 +749,13 @@ class Renderer final : public QQuickRhiItemRenderer {
 
         const int stride = static_cast<int>(plane.stride);
         const QSize storageSize(stride, parameters.size.height());
-        if (!ensureTexture(slot.raw, QRhiTexture::R8, storageSize)) return false;
+        if (!ensureTexture(slot.raw, QRhiTexture::R8, storageSize)) {
+            slot.uploadedBayer.clear();
+            return false;
+        }
         updates->uploadTexture(slot.raw.get(), QRhiTextureUploadDescription(QRhiTextureUploadEntry(
                                                    0, 0, planeUpload(storage, 0, storageSize))));
+        slot.uploadedBayer.record(*source, false, parameters, 1);
         uploadedBytes += plane.byteSize;
         return true;
     }
@@ -549,6 +791,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!bindings)
             bindings.reset(rhi_->newShaderResourceBindings());
         QRhiSampler* encodedSamp = source.encodedMipmapped ? encodedSampler_.get() : sampler_.get();
+        QRhiSampler* yuvSamp = source.yuvMipmapped ? encodedSampler_.get() : sampler_.get();
         QRhiTexture* detailTex = source.detail ? source.detail.get() : source.encoded.get();
         QRhiSampler* detailSamp = (source.detail ? source.detailMipmapped : source.encodedMipmapped)
             ? encodedSampler_.get() : sampler_.get();
@@ -558,11 +801,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             QRhiShaderResourceBinding::sampledTexture(
                 1, QRhiShaderResourceBinding::FragmentStage, source.encoded.get(), encodedSamp),
             QRhiShaderResourceBinding::sampledTexture(
-                2, QRhiShaderResourceBinding::FragmentStage, source.y.get(), sampler_.get()),
+                2, QRhiShaderResourceBinding::FragmentStage, source.y.get(), yuvSamp),
             QRhiShaderResourceBinding::sampledTexture(
-                3, QRhiShaderResourceBinding::FragmentStage, source.u.get(), sampler_.get()),
+                3, QRhiShaderResourceBinding::FragmentStage, source.u.get(), yuvSamp),
             QRhiShaderResourceBinding::sampledTexture(
-                4, QRhiShaderResourceBinding::FragmentStage, source.v.get(), sampler_.get()),
+                4, QRhiShaderResourceBinding::FragmentStage, source.v.get(), yuvSamp),
             QRhiShaderResourceBinding::sampledTexture(
                 5, QRhiShaderResourceBinding::FragmentStage, source.raw.get(), sampler_.get()),
             QRhiShaderResourceBinding::uniformBuffer(
@@ -618,22 +861,24 @@ class Renderer final : public QQuickRhiItemRenderer {
             const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
             if (maximum > 0 && (image.width() > maximum || image.height() > maximum))
                 image = image.scaled(maximum, maximum, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            auto upload = encodedTextureUpload(image, highBitDepthBuffer_);
+            auto upload = encodedTextureUpload(image, highBitDepthBuffer_, smoothDisplay_);
             if (!rhi_->isTextureFormatSupported(upload.format)) {
                 image.convertTo(QImage::Format_RGBA8888);
-                upload = encodedTextureUpload(image, false);
+                upload = encodedTextureUpload(image, false, false);
             }
-            const bool mipmap = upload.format == QRhiTexture::RGBA8 &&
-                                image.width() > 1 && image.height() > 1;
-            const QRhiTexture::Flags texFlags = mipmap
-                ? (QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips)
-                : QRhiTexture::Flags{};
+            const QRhiTexture::Flags mipFlags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+            bool mipmap = (upload.format == QRhiTexture::RGBA8 || upload.format == QRhiTexture::RGBA16F) &&
+                          image.width() > 1 && image.height() > 1 &&
+                          rhi_->isTextureFormatSupported(upload.format, mipFlags);
             const bool replace = !slot.detail || slot.detail->format() != upload.format ||
                 slot.detail->pixelSize() != image.size() || slot.detailMipmapped != mipmap;
-            if (ensureTexture(slot.detail, upload.format, image.size(), texFlags)) {
-                // Keep float QImage buffers alive across non-owning fromRawData() uploads until
-                // resourceUpdate() consumes the batch below.
-                pinnedImages.push_back(image);
+            bool created = mipmap && ensureTexture(slot.detail, upload.format, image.size(), mipFlags);
+            if (!created) {
+                mipmap = false;
+                created = ensureTexture(slot.detail, upload.format, image.size());
+            }
+            if (created) {
+                if (!upload.backingImage.isNull()) pinnedImages.push_back(upload.backingImage);
                 if (!updates) updates = rhi_->nextResourceUpdateBatch();
                 updates->uploadTexture(slot.detail.get(), QRhiTextureUploadDescription(
                     QRhiTextureUploadEntry(0, 0, upload.description)));
@@ -693,8 +938,18 @@ class Renderer final : public QQuickRhiItemRenderer {
             return;
         }
         const int margin = 64 * sampleStep;
-        viewportSourceRect_ = visible.isEmpty() ? QRect{} :
+        QRect nextRect = visible.isEmpty() ? QRect{} :
             visible.adjusted(-margin, -margin, margin, margin).intersected(image.rect());
+        if (sampleStep > 1 && !nextRect.isEmpty()) {
+            const int left = (nextRect.left() / sampleStep) * sampleStep;
+            const int top = (nextRect.top() / sampleStep) * sampleStep;
+            const int right = std::min(image.width(),
+                ((nextRect.right() + 1 + sampleStep - 1) / sampleStep) * sampleStep);
+            const int bottom = std::min(image.height(),
+                ((nextRect.bottom() + 1 + sampleStep - 1) / sampleStep) * sampleStep);
+            nextRect = QRect(left, top, right - left, bottom - top);
+        }
+        viewportSourceRect_ = nextRect;
         viewportSampleStep_ = sampleStep;
         slotDirty_[0] = resourcesDirty_ = true;
     }
@@ -805,58 +1060,87 @@ class Renderer final : public QQuickRhiItemRenderer {
             slot.gpuBayer = uploadBayer(frame, slot, updates, uploadedBytes);
             // Partial native-plane allocation failure must release those resources
             // before binding the bounded CPU fallback and small dummy textures.
-            if (!slot.gpuYuv) { slot.y.reset(); slot.u.reset(); slot.v.reset(); }
-            if (!slot.gpuBayer) slot.raw.reset();
+            if (!slot.gpuYuv) { slot.y.reset(); slot.u.reset(); slot.v.reset(); slot.uploadedYuv.clear(); slot.yuvMipmapped = false; }
+            if (!slot.gpuBayer) { slot.raw.reset(); slot.uploadedBayer.clear(); }
 
-            QImage encoded = displayImages_.value(index);
-            if (encoded.isNull() || slot.gpuYuv || slot.gpuBayer) {
-                encoded = QImage(1, 1, QImage::Format_RGBA8888);
-                encoded.fill(Qt::transparent);
-            }
+            const bool useDummyEncoded = slot.gpuYuv || slot.gpuBayer || displayImages_.value(index).isNull();
             slot.encodedSourceRect = frame ? frame->decodedRegion : QRect{};
-            if (index == 0 && !viewportSourceRect_.isEmpty() && !slot.gpuYuv && !slot.gpuBayer) {
-                QImage region = viewportImage(encoded);
-                if (!region.isNull()) {
-                    encoded = std::move(region);
-                    slot.encodedSourceRect = viewportSourceRect_;
+            const bool keepDummyEncoded = useDummyEncoded && slot.encoded &&
+                slot.encoded->format() == QRhiTexture::RGBA8 &&
+                slot.encoded->pixelSize() == QSize(1, 1) && !slot.encodedMipmapped;
+            if (!keepDummyEncoded) {
+                QImage encoded = useDummyEncoded ? QImage(1, 1, QImage::Format_RGBA8888)
+                                                 : displayImages_.value(index);
+                if (useDummyEncoded) encoded.fill(Qt::transparent);
+                if (index == 0 && !viewportSourceRect_.isEmpty() && !slot.gpuYuv && !slot.gpuBayer) {
+                    QImage region = viewportImage(encoded);
+                    if (!region.isNull()) {
+                        encoded = std::move(region);
+                        slot.encodedSourceRect = viewportSourceRect_;
+                    }
                 }
-            }
-            const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
-            if (maximum > 0 && (encoded.width() > maximum || encoded.height() > maximum))
-                encoded = encoded.scaled(QSize(maximum, maximum), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            EncodedTextureUpload upload = encodedTextureUpload(encoded, highBitDepthBuffer_);
-            bool mipmap = upload.format == QRhiTexture::RGBA8 &&
-                          encoded.width() > 1 && encoded.height() > 1;
-            QRhiTexture::Flags texFlags = mipmap
-                ? (QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips)
-                : QRhiTexture::Flags{};
-            if (!ensureTexture(slot.encoded, upload.format, encoded.size(), texFlags)) {
-                // Unsupported HDR formats and allocation pressure can still display
-                // an inexpensive RGBA8 preview. Never submit a null texture.
-                encoded = encoded.scaled(QSize(256, 256), Qt::KeepAspectRatio, Qt::SmoothTransformation)
-                              .convertedTo(QImage::Format_RGBA8888);
-                upload = encodedTextureUpload(encoded, false);
-                mipmap = false;
-                if (!resourceCreated(ensureTexture(slot.encoded, upload.format, encoded.size()), "encoded")) {
-                    updates->release();
-                    return;
+                const int maximum = rhi_->resourceLimit(QRhi::TextureSizeMax);
+                if (maximum > 0 && (encoded.width() > maximum || encoded.height() > maximum))
+                    encoded = encoded.scaled(QSize(maximum, maximum), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                const QRhiTexture::Flags mipFlags = QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips;
+                const auto tryUploadEncoded = [&](const QImage& img, bool allowHdr, bool preferHalf,
+                                                  bool& outMipmap, EncodedTextureUpload& outUpload) -> bool {
+                    outUpload = encodedTextureUpload(img, allowHdr, preferHalf);
+                    if (outUpload.description.data().isEmpty() && outUpload.description.image().isNull())
+                        return false;
+                    outMipmap = (outUpload.format == QRhiTexture::RGBA8 || outUpload.format == QRhiTexture::RGBA16F) &&
+                                img.width() > 1 && img.height() > 1 &&
+                                rhi_->isTextureFormatSupported(outUpload.format, mipFlags);
+                    if (outMipmap && ensureTexture(slot.encoded, outUpload.format, img.size(), mipFlags))
+                        return true;
+                    outMipmap = false;
+                    return ensureTexture(slot.encoded, outUpload.format, img.size());
+                };
+                EncodedTextureUpload upload;
+                bool mipmap = false;
+                bool ok = tryUploadEncoded(encoded, highBitDepthBuffer_, smoothDisplay_, mipmap, upload);
+                if (!ok && highBitDepthBuffer_ && upload.format == QRhiTexture::RGBA32F)
+                    ok = tryUploadEncoded(encoded, true, true, mipmap, upload);
+                if (!ok) {
+                    const QImage rgba8 = encoded.format() == QImage::Format_RGBA8888
+                        ? encoded : encoded.convertToFormat(QImage::Format_RGBA8888);
+                    if (!rgba8.isNull()) {
+                        encoded = rgba8;
+                        ok = tryUploadEncoded(encoded, false, false, mipmap, upload);
+                    }
                 }
+                if (!ok && (encoded.width() > 2048 || encoded.height() > 2048)) {
+                    const QImage medium = encoded.scaled(QSize(2048, 2048), Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                                 .convertedTo(QImage::Format_RGBA8888);
+                    if (!medium.isNull()) {
+                        encoded = medium;
+                        ok = tryUploadEncoded(encoded, false, false, mipmap, upload);
+                    }
+                }
+                if (!ok) {
+                    encoded = encoded.scaled(QSize(256, 256), Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                     .convertedTo(QImage::Format_RGBA8888);
+                    upload = encodedTextureUpload(encoded, false, false);
+                    mipmap = false;
+                    if (!resourceCreated(ensureTexture(slot.encoded, upload.format, encoded.size()), "encoded")) {
+                        updates->release();
+                        return;
+                    }
+                }
+                slot.encodedMipmapped = mipmap;
+                if (!upload.backingImage.isNull()) pinnedImages.push_back(upload.backingImage);
+                updates->uploadTexture(
+                    slot.encoded.get(),
+                    QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload.description)));
+                if (mipmap) updates->generateMips(slot.encoded.get());
+                uploadedBytes += encoded.sizeInBytes();
             }
-            slot.encodedMipmapped = mipmap;
-            // Pin the owning QImage until commandBuffer->resourceUpdate(updates) completes so
-            // non-owning float uploads never dangle after the loop iteration ends.
-            pinnedImages.push_back(encoded);
-            updates->uploadTexture(
-                slot.encoded.get(),
-                QRhiTextureUploadDescription(QRhiTextureUploadEntry(0, 0, upload.description)));
-            if (mipmap) updates->generateMips(slot.encoded.get());
 
             ensurePlaceholder(slot.y, QRhiTexture::R8, updates);
             ensurePlaceholder(slot.u, QRhiTexture::RG8, updates);
             ensurePlaceholder(slot.v, QRhiTexture::R8, updates);
             ensurePlaceholder(slot.raw, QRhiTexture::R8, updates);
             if (resourceFailure_) { updates->release(); return; }
-            uploadedBytes += encoded.sizeInBytes();
             slotDirty_[static_cast<std::size_t>(index)] = false;
         }
         commandBuffer->resourceUpdate(updates);
@@ -977,10 +1261,21 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (rhi_ != rhi()) {
             resetAll();
             rhi_ = rhi();
-            if (rhi_) diagnostics::event(diagnostics::Level::Info, diagnostics::render(), QStringLiteral("rhi.initialized"),
-                {{"backend", static_cast<int>(rhi_->backend())},
-                 {"backendName", QString::fromLatin1(rhi_->backendName())},
-                 {"device", QString::fromUtf8(rhi_->driverInfo().deviceName)}}, true);
+            if (rhi_) {
+                const int supported = rhi_->isTextureFormatSupported(QRhiTexture::RGBA16F) ? 1 : 0;
+                if (rgba16fSupport_ && rgba16fSupport_->exchange(supported, std::memory_order_acq_rel) != supported) {
+                    if (auto* app = QCoreApplication::instance(); app && weakCanvas_) {
+                        const auto weakCanvas = weakCanvas_;
+                        QMetaObject::invokeMethod(app, [weakCanvas] {
+                            if (auto* canvas = weakCanvas->data()) canvas->updateColorBufferFormat();
+                        }, Qt::QueuedConnection);
+                    }
+                }
+                diagnostics::event(diagnostics::Level::Info, diagnostics::render(), QStringLiteral("rhi.initialized"),
+                    {{"backend", static_cast<int>(rhi_->backend())},
+                     {"backendName", QString::fromLatin1(rhi_->backendName())},
+                     {"device", QString::fromUtf8(rhi_->driverInfo().deviceName)}}, true);
+            }
             resourcesDirty_ = true;
             slotDirty_.fill(true);
         }
@@ -995,6 +1290,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             canvasKey_ = canvas;
             weakCanvas_ = std::make_shared<QPointer<QmlImageCanvas>>(canvas);
         }
+        rgba16fSupport_ = canvas->rgba16fSupport();
         if (!startupSubmissionTracked_ && qEnvironmentVariableIsSet("LUMEN_STARTUP_TRACE") &&
             canvas->window() && canvas->window()->objectName() == QStringLiteral("standaloneViewerWindow")) {
             startupSubmissionTracked_ = true;
@@ -1121,18 +1417,23 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
             const ImageFramePtr frame = frames_.value(slot);
             if (frame && frame->rawParameters) {
-                if (res.lastRawUniformFrame != frame ||
-                    res.lastRawUniformStorage != res.bayerRaw16Storage) {
-                    res.lastRawUniformFrame = frame;
-                    res.lastRawUniformStorage = res.bayerRaw16Storage;
-                    if (frame->rawParameters->isYuv()) {
-                        const auto values = makeYuvRenderUniformData(*frame->rawParameters);
+                if (frame->rawParameters->isYuv()) {
+                    const auto values = makeYuvRenderUniformData(*frame->rawParameters);
+                    if (!res.yuvUniformValid ||
+                        std::memcmp(res.lastYuvUniform.data(), values.data(), sizeof(values)) != 0) {
+                        res.lastYuvUniform = values;
+                        res.yuvUniformValid = true;
                         ensureUpdates()->updateDynamicBuffer(
                             res.yuvUniform.get(), 0,
                             static_cast<quint32>(sizeof(values)), values.data());
-                    } else {
-                        const auto values = makeBayerRenderUniformData(
-                            *frame->rawParameters, res.bayerRaw16Storage);
+                    }
+                } else {
+                    const auto values = makeBayerRenderUniformData(
+                        *frame->rawParameters, res.bayerRaw16Storage);
+                    if (!res.bayerUniformValid ||
+                        std::memcmp(res.lastBayerUniform.data(), values.data(), sizeof(values)) != 0) {
+                        res.lastBayerUniform = values;
+                        res.bayerUniformValid = true;
                         ensureUpdates()->updateDynamicBuffer(
                             res.bayerUniform.get(), 0,
                             static_cast<quint32>(sizeof(values)), values.data());
@@ -1415,7 +1716,18 @@ void QmlImageCanvas::setPreventZoomBelowFit(bool enabled) {
         return;
     preventZoomBelowFit_ = enabled;
     emit preventZoomBelowFitChanged();
+    if (preventZoomBelowFit_) {
+        for (int slot = 0; slot < viewStates_.size(); ++slot) {
+            const ViewState previous = viewStates_.at(slot);
+            const ViewState clamped = resolvedViewState(slot, previous);
+            if (clamped != previous) {
+                viewStates_[slot] = clamped;
+                emit viewStateChanged(slot, clamped);
+            }
+        }
+    }
     notifyNavigationChanged();
+    update();
 }
 
 void QmlImageCanvas::setHoldCandidate(bool active) {
@@ -1451,8 +1763,7 @@ void QmlImageCanvas::setViewportTextureEnabled(bool enabled) {
 void QmlImageCanvas::updateColorBufferFormat() {
     bool wantHighBitDepth = DecodeOptions::preserveHighBitDepth() &&
         std::any_of(frames_.cbegin(), frames_.cend(), frameNeedsHighBitDepth);
-    if (wantHighBitDepth && window() && window()->rhi() &&
-        !window()->rhi()->isTextureFormatSupported(QRhiTexture::RGBA16F)) {
+    if (wantHighBitDepth && rgba16fSupport_->load(std::memory_order_acquire) == 0) {
         wantHighBitDepth = false;
     }
     const auto targetFormat = wantHighBitDepth
@@ -1466,11 +1777,16 @@ void QmlImageCanvas::updateColorBufferFormat() {
 void QmlImageCanvas::setFrames(const QVector<ImageFramePtr>& frames, int changedSlot,
                                bool resetChangedView) {
     const int oldCount = static_cast<int>(frames_.size());
+    const QVector<ImageFramePtr> oldFrames = frames_;
     frames_ = frames.mid(0, kMaximumImages);
     updateColorBufferFormat();
     updateHoverPolling();
     viewStates_.resize(frames_.size());
     probeFullResolutionRequested_.resize(frames_.size());
+    for (int i = 0; i < frames_.size(); ++i) {
+        if (oldFrames.value(i) != frames_.at(i))
+            probeFullResolutionRequested_[i] = nullptr;
+    }
     if (resetChangedView && changedSlot >= 0 && changedSlot < viewStates_.size()) {
         viewStates_[changedSlot] = {};
         viewStates_[changedSlot].fitMode = FitMode::Fit;
@@ -1506,7 +1822,7 @@ double QmlImageCanvas::fitScaleForSlot(int slot) const {
     const QRectF cell = cellRect(slot);
     if (imageSize.isEmpty() || cell.isEmpty())
         return 0.0;
-    const double scale = ViewTransform::fitScale(imageSize, cell.size().toSize());
+    const double scale = ViewTransform::fitScale(imageSize, cell.size());
     return preventFitUpscale_ ? std::min(1.0, scale) : scale;
 }
 
@@ -1614,8 +1930,13 @@ void QmlImageCanvas::setViewState(int slot, const ViewState& state, bool notify,
             const QSize targetImageSize = logicalImageSize(target);
             if (targetImageSize.isEmpty())
                 continue;
-            viewStates_[target] = syncGroup_.relativelySynchronizedState(
-                previousSource, next, sourceImageSize, effectiveViewState(target), targetImageSize);
+            const ViewState previousTarget = viewStates_.at(target);
+            const ViewState synced = resolvedViewState(
+                target, syncGroup_.relativelySynchronizedState(
+                    previousSource, next, sourceImageSize, effectiveViewState(target), targetImageSize));
+            viewStates_[target] = synced;
+            if (notify && synced != previousTarget)
+                emit viewStateChanged(target, synced);
         }
     }
     if (notify)
@@ -1740,6 +2061,10 @@ void QmlImageCanvas::clearPixelProbe() {
 }
 
 void QmlImageCanvas::wheelEvent(QWheelEvent* event) {
+    if (event->angleDelta().y() == 0) {
+        event->ignore();
+        return;
+    }
     const int slot = slotAt(event->position());
     const int sourceSlot = displayedSourceSlot(slot);
     const QSize imageSize = logicalImageSize(sourceSlot);

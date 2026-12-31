@@ -339,12 +339,18 @@ DecodeResult decodeJxl(QFile& file, const DecodeRequest& request) {
             auto frame = makeFrame(request, source, QStringLiteral("JXL"), QStringLiteral("libjxl"),
                                    jxlVersion());
             if (presentation != source) frame.descriptor.presentationSize = presentation;
+            if (source != output) {
+                const bool swapsAxes = info.orientation >= 5 && info.orientation <= 8;
+                const QSize preOrientOutput = swapsAxes ? output.transposed() : output;
+                if (image.size() != preOrientOutput)
+                    image = image.scaled(preOrientOutput, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
             if (hdr) applyJxlHdr(image, colorSpace, colorSpace.transferFunction() == QColorSpace::TransferFunction::Hlg,
                                  info.intensity_target, frame, request);
             else image.setColorSpace(colorSpace);
             if (request.isCancelled()) return {{}, QStringLiteral("Cancelled")};
             if (applyOrientation) image = orientJxl(std::move(image), info.orientation);
-            if (source != output) image = image.scaled(output, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            if (image.size() != output) image = image.scaled(output, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
             if (!hdr) EncodedColorManagement::normalizeToDisplay(image, frame.metadata);
             if (frame.metadata.colorProfile) {
                 frame.descriptor.sourceColor.colorSpace = frame.metadata.colorProfile->sourceDescription;
@@ -587,7 +593,7 @@ void applyExrColor(QImage& image, ExrColor color, const ExrChannels& channels,
         auto* pixel = reinterpret_cast<float*>(image.scanLine(y));
         for (int x = 0; x < image.width(); ++x, pixel += 4) {
             if (channels.grayscale) pixel[2] = pixel[1] = pixel[0];
-            if (unassociate && pixel[3] > 0.0f && pixel[3] != 1.0f) {
+            if (unassociate && std::isfinite(pixel[3]) && pixel[3] > 1e-6f && pixel[3] != 1.0f) {
                 pixel[0] /= pixel[3]; pixel[1] /= pixel[3]; pixel[2] /= pixel[3];
             }
             if (!convert) continue;

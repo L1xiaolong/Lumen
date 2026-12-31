@@ -4,8 +4,12 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QUrl>
@@ -80,32 +84,70 @@ bool PlatformServices::isRemoteNetworkPath(const QString& path) {
     }
     return false;
 #elif defined(Q_OS_MACOS)
-    QString probe = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    struct CachedMountEntry { bool remote = false; qint64 timestampMs = 0; };
+    static QMutex cacheMutex;
+    static QHash<QString, CachedMountEntry> cache;
+    static QElapsedTimer clock;
+    const QString cleaned = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (!clock.isValid()) clock.start();
+        const qint64 now = clock.elapsed();
+        const auto it = cache.constFind(cleaned);
+        if (it != cache.cend() && now - it->timestampMs < 5000) return it->remote;
+    }
+    QString probe = cleaned;
     while (!probe.isEmpty() && !QFileInfo::exists(probe)) {
         const QString parent = QFileInfo(probe).absolutePath();
         if (parent == probe) break;
         probe = parent;
     }
     struct statfs fs{};
-    if (statfs(QFile::encodeName(probe).constData(), &fs) != 0) return false;
-    return (fs.f_flags & MNT_LOCAL) == 0;
+    const bool remote = statfs(QFile::encodeName(probe).constData(), &fs) == 0 &&
+                        (fs.f_flags & MNT_LOCAL) == 0;
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (cache.size() >= 64) cache.clear();
+        cache.insert(cleaned, {remote, clock.elapsed()});
+    }
+    return remote;
 #elif defined(Q_OS_LINUX)
-    QString probe = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    struct CachedMountEntry { bool remote = false; qint64 timestampMs = 0; };
+    static QMutex cacheMutex;
+    static QHash<QString, CachedMountEntry> cache;
+    static QElapsedTimer clock;
+    const QString cleaned = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (!clock.isValid()) clock.start();
+        const qint64 now = clock.elapsed();
+        const auto it = cache.constFind(cleaned);
+        if (it != cache.cend() && now - it->timestampMs < 5000) return it->remote;
+    }
+    QString probe = cleaned;
     while (!probe.isEmpty() && !QFileInfo::exists(probe)) {
         const QString parent = QFileInfo(probe).absolutePath();
         if (parent == probe) break;
         probe = parent;
     }
     struct statfs fs{};
-    if (statfs(QFile::encodeName(probe).constData(), &fs) != 0) return false;
-    const auto magic = static_cast<unsigned long>(fs.f_type);
-    constexpr unsigned long kNfsMagic = 0x6969UL;
-    constexpr unsigned long kSmbMagic = 0x517BUL;
-    constexpr unsigned long kCifsMagic = 0xFF534D42UL;
-    constexpr unsigned long kSmb2Magic = 0xFE534D42UL;
-    constexpr unsigned long kFuseMagic = 0x65735546UL;
-    return magic == kNfsMagic || magic == kSmbMagic || magic == kCifsMagic ||
-           magic == kSmb2Magic || magic == kFuseMagic;
+    bool remote = false;
+    if (statfs(QFile::encodeName(probe).constData(), &fs) == 0) {
+        const auto magic = static_cast<unsigned long>(fs.f_type);
+        constexpr unsigned long kNfsMagic = 0x6969UL;
+        constexpr unsigned long kSmbMagic = 0x517BUL;
+        constexpr unsigned long kCifsMagic = 0xFF534D42UL;
+        constexpr unsigned long kSmb2Magic = 0xFE534D42UL;
+        constexpr unsigned long kFuseMagic = 0x65735546UL;
+        remote = magic == kNfsMagic || magic == kSmbMagic || magic == kCifsMagic ||
+                 magic == kSmb2Magic || magic == kFuseMagic;
+    }
+    {
+        QMutexLocker lock(&cacheMutex);
+        if (cache.size() >= 64) cache.clear();
+        cache.insert(cleaned, {remote, clock.elapsed()});
+    }
+    return remote;
 #else
     Q_UNUSED(path);
     return false;

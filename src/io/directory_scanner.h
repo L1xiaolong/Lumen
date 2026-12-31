@@ -42,6 +42,8 @@ class DirectoryScanner final : public QObject {
     void setBatchBackpressure(bool enabled) { batchBackpressure_ = enabled; }
     void acknowledgeBatch(quint64 generation);
     [[nodiscard]] static QVector<ImageFileRecord> scan(const QString& directory);
+    [[nodiscard]] static int fastNaturalCompare(const QString& a, const QString& b,
+                                                const QCollator& collator);
     [[nodiscard]] static bool isSupportedImageFile(const QString& path);
     [[nodiscard]] static bool isBrowsableEntry(const QFileInfo& info);
 

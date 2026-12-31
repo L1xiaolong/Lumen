@@ -121,7 +121,9 @@ std::optional<QVector<ImageFileRecord>> DirectorySnapshotStore::load(
     const QString& directory) const {
     const QReadLocker lock(&ioLock_);
     QFile file(pathForDirectory(directory));
-    if (!file.open(QIODevice::ReadOnly)) return std::nullopt;
+    constexpr qint64 kMaxSnapshotBytes = 32LL * 1024 * 1024;
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > kMaxSnapshotBytes)
+        return std::nullopt;
     QDataStream stream(&file);
     stream.setVersion(QDataStream::Qt_6_5);
     quint32 magic = 0;

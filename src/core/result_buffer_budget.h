@@ -38,6 +38,16 @@ public:
         QMutexLocker lock(&mutex_);
         Waiter waiter{std::move(priority)};
         queue_.push_back(&waiter);
+        struct QueueGuard {
+            std::vector<Waiter*>& queue;
+            QWaitCondition& changed;
+            Waiter* entry;
+            ~QueueGuard() {
+                const auto it = std::find(queue.begin(), queue.end(), entry);
+                if (it != queue.end()) queue.erase(it);
+                changed.wakeAll();
+            }
+        } queueGuard{queue_, changed_, &waiter};
         const auto eligible = [&] {
             const int ownPriority = waiter.priority();
             bool preceding = true;
@@ -52,8 +62,6 @@ public:
                (bytes_ >= maximumBytes_ || bytes > maximumBytes_ - bytes_)))) {
             changed_.wait(&mutex_, 25);
         }
-        queue_.erase(std::find(queue_.begin(), queue_.end(), &waiter));
-        changed_.wakeAll();
         if (closed_ || cancelled()) return {};
         bytes_ += bytes;
         reservation->bytes_ = bytes;

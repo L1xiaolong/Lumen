@@ -35,6 +35,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVersionNumber>
 
@@ -283,6 +284,8 @@ QUrl AppSettings::latestReleaseApiUrl() {
 
 AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
     : QObject(parent), application_(application) {
+    updateVerifyPool_.setMaxThreadCount(1);
+    updateVerifyPool_.setExpiryTimeout(10'000);
     QSettings settings;
     loggingEnabled_ = settings.value(QStringLiteral("diagnostics/loggingEnabled"), true).toBool();
     crashReportingEnabled_ = settings.value(QStringLiteral("diagnostics/crashReportingEnabled"), true).toBool();
@@ -340,6 +343,8 @@ AppSettings::AppSettings(QGuiApplication* application, QObject* parent)
 }
 
 AppSettings::~AppSettings() {
+    updateVerifyPool_.clear();
+    updateVerifyPool_.waitForDone();
     updateCheckThread_.quit();
     updateCheckThread_.wait();
 }
@@ -406,7 +411,7 @@ void AppSettings::setLanguage(const QString& language) {
     if (language_ == normalized)
         return;
     language_ = normalized;
-    QSettings().setValue(QLatin1String(kLanguageKey), language_);
+    PreferencesStore::setValue(PreferencesStore::Keys::kLanguage, language_);
     applyLanguage();
     emit languageChanged();
 }
@@ -417,7 +422,7 @@ void AppSettings::setTheme(const QString& theme) {
         return;
     theme_ = normalized;
     diagnostics::event(diagnostics::Level::Info, diagnostics::settings(), QStringLiteral("settings.theme"), {{"theme", normalized}}, true);
-    QSettings().setValue(QLatin1String(kThemeKey), theme_);
+    PreferencesStore::setValue(PreferencesStore::Keys::kTheme, theme_);
     emit themeChanged();
 }
 
@@ -425,7 +430,7 @@ void AppSettings::setRestoreLastDirectory(bool restore) {
     if (restoreLastDirectory_ == restore)
         return;
     restoreLastDirectory_ = restore;
-    QSettings().setValue(QLatin1String(kRestoreLastDirectoryKey), restore);
+    PreferencesStore::setValue(PreferencesStore::Keys::kRestoreLastDirectory, restore);
     emit restoreLastDirectoryChanged();
 }
 
@@ -433,7 +438,7 @@ void AppSettings::setKeepViewerRunning(bool enabled) {
     if (keepViewerRunning_ == enabled)
         return;
     keepViewerRunning_ = enabled;
-    QSettings().setValue(QLatin1String(kKeepViewerRunningKey), enabled);
+    PreferencesStore::setValue(PreferencesStore::Keys::kKeepViewerRunning, enabled);
     emit keepViewerRunningChanged();
 }
 
@@ -441,7 +446,7 @@ void AppSettings::setConfirmTrash(bool confirm) {
     if (confirmTrash_ == confirm)
         return;
     confirmTrash_ = confirm;
-    QSettings().setValue(QLatin1String(kConfirmTrashKey), confirm);
+    PreferencesStore::setValue(PreferencesStore::Keys::kConfirmTrash, confirm);
     emit confirmTrashChanged();
 }
 
@@ -449,7 +454,7 @@ void AppSettings::setAutomaticUpdateChecks(bool enabled) {
     if (automaticUpdateChecks_ == enabled)
         return;
     automaticUpdateChecks_ = enabled;
-    QSettings().setValue(QLatin1String(kAutomaticUpdateChecksKey), enabled);
+    PreferencesStore::setValue(PreferencesStore::Keys::kAutomaticUpdateChecks, enabled);
     emit automaticUpdateChecksChanged();
 }
 
@@ -474,7 +479,7 @@ void AppSettings::setCanvasBackground(const QString& background) {
     if (canvasBackground_ == normalized)
         return;
     canvasBackground_ = normalized;
-    QSettings().setValue(QLatin1String(kCanvasBackgroundKey), normalized);
+    PreferencesStore::setValue(PreferencesStore::Keys::kCanvasBackground, normalized);
     emit canvasBackgroundChanged();
 }
 
@@ -482,14 +487,14 @@ void AppSettings::setThumbnailPresentation(const QString& mode) {
     const QString normalized = mode == QStringLiteral("fill") ? mode : QStringLiteral("fit");
     if (thumbnailPresentation_ == normalized) return;
     thumbnailPresentation_ = normalized;
-    QSettings().setValue(QLatin1String(kThumbnailPresentationKey), normalized);
+    PreferencesStore::setValue(PreferencesStore::Keys::kThumbnailPresentation, normalized);
     emit thumbnailPresentationChanged();
 }
 
 void AppSettings::setShowThumbnailFormatBadges(bool show) {
     if (showThumbnailFormatBadges_ == show) return;
     showThumbnailFormatBadges_ = show;
-    QSettings().setValue(QLatin1String(kShowThumbnailFormatBadgesKey), show);
+    PreferencesStore::setValue(PreferencesStore::Keys::kShowThumbnailFormatBadges, show);
     emit showThumbnailFormatBadgesChanged();
 }
 
@@ -498,7 +503,7 @@ void AppSettings::setSmoothDisplay(bool enabled) {
         return;
     smoothDisplay_ = enabled;
     diagnostics::event(diagnostics::Level::Info, diagnostics::settings(), QStringLiteral("settings.smoothing"), {{"enabled", enabled}}, true);
-    QSettings().setValue(QLatin1String(kSmoothDisplayKey), enabled);
+    PreferencesStore::setValue(PreferencesStore::Keys::kSmoothDisplay, enabled);
     emit smoothDisplayChanged();
 }
 
@@ -665,7 +670,7 @@ void AppSettings::checkForUpdates(bool showDetails) {
 }
 
 void AppSettings::finishUpdateCheck(const QByteArray& releaseData, bool fromCos) {
-    QSettings().setValue(QLatin1String(kLastUpdateCheckKey), QDateTime::currentDateTimeUtc());
+    PreferencesStore::setValue(PreferencesStore::Keys::kLastUpdateCheckUtc, QDateTime::currentDateTimeUtc());
     const QJsonObject release = QJsonDocument::fromJson(releaseData).object();
     const bool showDetails = std::exchange(showUpdateDetails_, false);
     const QString tag = release.value(QStringLiteral("tag_name")).toString();
@@ -760,7 +765,7 @@ void AppSettings::finishUpdateCheck(const QByteArray& releaseData, bool fromCos)
 void AppSettings::ignoreUpdate() {
     if (updateState_ != QStringLiteral("available")) return;
     ignoredUpdateVersion_ = latestVersion_;
-    QSettings().setValue(QLatin1String(kIgnoredUpdateVersionKey), ignoredUpdateVersion_);
+    PreferencesStore::setValue(PreferencesStore::Keys::kIgnoredUpdateVersion, ignoredUpdateVersion_);
     emit updateStateChanged();
 }
 
@@ -786,9 +791,8 @@ void AppSettings::startUpdate() {
                     updateDownloadProgress_ = -1;
                     setUpdateState(QStringLiteral("available"), latestVersion_, releaseUrl_);
                 } else {
-                    QSettings settings;
-                    settings.remove(QLatin1String(kPendingUpdateVersionKey));
-                    settings.remove(QLatin1String(kPendingReleaseUrlKey));
+                    PreferencesStore::remove(PreferencesStore::Keys::kPendingUpdateVersion);
+                    PreferencesStore::remove(PreferencesStore::Keys::kPendingReleaseUrl);
                     failUpdate(error);
                 }
             });
@@ -952,25 +956,42 @@ void AppSettings::cancelUpdateDownload() {
 }
 
 void AppSettings::openDownloadedUpdate() {
-    if (updateState_ != QStringLiteral("downloaded")) return;
-    if (!verifyCommittedInstallerFile(downloadedUpdatePath_, installerTag_, installerAssetName_,
-                                      installerAssetSize_, expectedInstallerSha256_,
-                                      expectedInstallerSignature_, false)) {
-        failUpdate(QCoreApplication::translate(
-            "UpdateErrors", "The downloaded installer failed verification. Download it again."));
-        return;
-    }
+    if (updateState_ != QStringLiteral("downloaded") || verifyingUpdate_) return;
+    verifyingUpdate_ = true;
+    const QPointer<AppSettings> self(this);
+    const QString path = downloadedUpdatePath_;
+    const QString tag = installerTag_;
+    const QString assetName = installerAssetName_;
+    const qint64 assetSize = installerAssetSize_;
+    const QString expectedSha = expectedInstallerSha256_;
+    const QByteArray expectedSig = expectedInstallerSignature_;
+    updateVerifyPool_.start([self, path, tag, assetName, assetSize, expectedSha, expectedSig] {
+        const bool verified = verifyCommittedInstallerFile(
+            path, tag, assetName, assetSize, expectedSha, expectedSig, false);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, path, verified] {
+            if (!self) return;
+            self->verifyingUpdate_ = false;
+            if (self->updateState_ != QStringLiteral("downloaded") ||
+                self->downloadedUpdatePath_ != path) return;
+            if (!verified) {
+                self->failUpdate(QCoreApplication::translate(
+                    "UpdateErrors", "The downloaded installer failed verification. Download it again."));
+                return;
+            }
 #ifdef Q_OS_WIN
-    const bool opened = QProcess::startDetached(downloadedUpdatePath_, {});
+            const bool opened = QProcess::startDetached(path, {});
 #else
-    const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(downloadedUpdatePath_));
+            const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 #endif
-    if (!opened)
-        failUpdate(QCoreApplication::translate("UpdateErrors", "Could not open the downloaded installer. Try downloading it again."));
+            if (!opened)
+                self->failUpdate(QCoreApplication::translate("UpdateErrors", "Could not open the downloaded installer. Try downloading it again."));
+        }, Qt::QueuedConnection);
+    });
 }
 
 void AppSettings::installPreparedUpdate() {
-    if (updateState_ != QStringLiteral("ready")) return;
+    if (updateState_ != QStringLiteral("ready") || verifyingUpdate_) return;
 #ifdef MVPVIEW_HAS_SPARKLE
     rememberPendingUpdate();
     setUpdateState(QStringLiteral("installing"), latestVersion_, releaseUrl_);
@@ -982,23 +1003,44 @@ void AppSettings::installPreparedUpdate() {
 #else
         true;
 #endif
-    if (!isInstalledWindowsCopy() || !hasVerifiedUpdateSignature() ||
-        !verifyCommittedInstallerFile(downloadedUpdatePath_, installerTag_, installerAssetName_,
-                                      installerAssetSize_, expectedInstallerSha256_,
-                                      expectedInstallerSignature_, requireSignature)) {
+    if (!isInstalledWindowsCopy() || !hasVerifiedUpdateSignature()) {
         failUpdate(QCoreApplication::translate(
             "UpdateErrors", "The update installer could not be verified. Download it again."));
         return;
     }
-    if (!QProcess::startDetached(downloadedUpdatePath_,
-                                 {QStringLiteral("/S"),
-                                  QStringLiteral("/UPDATEPID=%1").arg(QCoreApplication::applicationPid())})) {
-        failUpdate(QCoreApplication::translate("UpdateErrors", "Could not start the update installer. Try again."));
-        return;
-    }
-    rememberPendingUpdate();
-    setUpdateState(QStringLiteral("installing"), latestVersion_, releaseUrl_);
-    emit quitForUpdateRequested();
+    verifyingUpdate_ = true;
+    const QPointer<AppSettings> self(this);
+    const QString path = downloadedUpdatePath_;
+    const QString tag = installerTag_;
+    const QString assetName = installerAssetName_;
+    const qint64 assetSize = installerAssetSize_;
+    const QString expectedSha = expectedInstallerSha256_;
+    const QByteArray expectedSig = expectedInstallerSignature_;
+    updateVerifyPool_.start([self, path, tag, assetName, assetSize, expectedSha, expectedSig, requireSignature] {
+        const bool verified = verifyCommittedInstallerFile(
+            path, tag, assetName, assetSize, expectedSha, expectedSig, requireSignature);
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, path, verified] {
+            if (!self) return;
+            self->verifyingUpdate_ = false;
+            if (self->updateState_ != QStringLiteral("ready") ||
+                self->downloadedUpdatePath_ != path) return;
+            if (!verified) {
+                self->failUpdate(QCoreApplication::translate(
+                    "UpdateErrors", "The update installer could not be verified. Download it again."));
+                return;
+            }
+            if (!QProcess::startDetached(path,
+                                         {QStringLiteral("/S"),
+                                          QStringLiteral("/UPDATEPID=%1").arg(QCoreApplication::applicationPid())})) {
+                self->failUpdate(QCoreApplication::translate("UpdateErrors", "Could not start the update installer. Try again."));
+                return;
+            }
+            self->rememberPendingUpdate();
+            self->setUpdateState(QStringLiteral("installing"), self->latestVersion_, self->releaseUrl_);
+            emit self->quitForUpdateRequested();
+        }, Qt::QueuedConnection);
+    });
 #endif
 }
 
@@ -1070,7 +1112,7 @@ void AppSettings::openRepository() const {
 void AppSettings::setLoggingEnabled(bool enabled) {
     if (loggingEnabled_ == enabled) return;
     loggingEnabled_ = enabled;
-    QSettings().setValue(QStringLiteral("diagnostics/loggingEnabled"), enabled);
+    PreferencesStore::setValue(PreferencesStore::Keys::kDiagnosticsLoggingEnabled, enabled);
     emit diagnosticsChanged();
     diagnostics::event(diagnostics::Level::Info, diagnostics::settings(), QStringLiteral("settings.logging"), {{"enabled", enabled}}, true);
 }
@@ -1078,14 +1120,14 @@ void AppSettings::setLogLevel(const QString& level) {
     const QString normalized = diagnostics::levelName(diagnostics::parseLevel(level));
     if (logLevel_ == normalized) return;
     logLevel_ = normalized;
-    QSettings().setValue(QStringLiteral("diagnostics/logLevel"), normalized);
+    PreferencesStore::setValue(PreferencesStore::Keys::kDiagnosticsLogLevel, normalized);
     emit diagnosticsChanged();
     diagnostics::event(diagnostics::Level::Info, diagnostics::settings(), QStringLiteral("settings.log_level"), {{"level", normalized}}, true);
 }
 void AppSettings::setCrashReportingEnabled(bool enabled) {
     if (crashReportingEnabled_ == enabled) return;
     crashReportingEnabled_ = enabled;
-    QSettings().setValue(QStringLiteral("diagnostics/crashReportingEnabled"), enabled);
+    PreferencesStore::setValue(PreferencesStore::Keys::kDiagnosticsCrashReportingEnabled, enabled);
     emit diagnosticsChanged();
     diagnostics::event(diagnostics::Level::Info, diagnostics::settings(), QStringLiteral("settings.crash_capture"), {{"enabledNextStart", enabled}}, true);
 }
@@ -1102,7 +1144,7 @@ void AppSettings::restoreDefaults() {
     setAutomaticUpdateChecks(true);
     if (!ignoredUpdateVersion_.isEmpty()) {
         ignoredUpdateVersion_.clear();
-        QSettings().remove(QLatin1String(kIgnoredUpdateVersionKey));
+        PreferencesStore::remove(PreferencesStore::Keys::kIgnoredUpdateVersion);
         emit updateStateChanged();
     }
     setApplyEmbeddedColorProfiles(true);

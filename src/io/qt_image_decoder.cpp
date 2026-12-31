@@ -288,13 +288,22 @@ DecodeResult QtImageDecoder::decode(const DecodeRequest& request) const {
     const bool highBitDepth = sourceHighBitDepth && preserveHighBitDepth();
     const bool mappedFull = !mappedPixels.isNull() && image.constBits() == mappedPixels.constBits();
     if (highBitDepth) {
-        if (image.format() != QImage::Format_RGBA64 &&
-            image.format() != QImage::Format_RGBA16FPx4 &&
-            image.format() != QImage::Format_RGBA32FPx4) {
+        if (image.format() == QImage::Format_RGBX16FPx4 ||
+            image.format() == QImage::Format_RGBA16FPx4_Premultiplied) {
+            image.convertTo(QImage::Format_RGBA16FPx4);
+        } else if (image.format() == QImage::Format_RGBX32FPx4 ||
+                   image.format() == QImage::Format_RGBA32FPx4_Premultiplied) {
+            image.convertTo(QImage::Format_RGBA32FPx4);
+        } else if (image.format() != QImage::Format_RGBA64 &&
+                   image.format() != QImage::Format_RGBA16FPx4 &&
+                   image.format() != QImage::Format_RGBA32FPx4) {
             image.convertTo(QImage::Format_RGBA64);
         }
     } else if (!mappedFull && image.format() != QImage::Format_RGBA8888) {
         image.convertTo(QImage::Format_RGBA8888);
+    }
+    if (image.isNull()) {
+        return {{}, QCoreApplication::translate("ImageDecoder", "Could not convert image pixel format")};
     }
 
     const QFileInfo fileInfo(request.path);

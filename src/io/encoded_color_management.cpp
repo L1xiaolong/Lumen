@@ -308,7 +308,11 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
     qsizetype bytesPerPixel = 4;
     if (image.depth() > 32) {
         if (image.format() == QImage::Format_RGBA16FPx4 ||
-            image.format() == QImage::Format_RGBA32FPx4) {
+            image.format() == QImage::Format_RGBX16FPx4 ||
+            image.format() == QImage::Format_RGBA16FPx4_Premultiplied ||
+            image.format() == QImage::Format_RGBA32FPx4 ||
+            image.format() == QImage::Format_RGBX32FPx4 ||
+            image.format() == QImage::Format_RGBA32FPx4_Premultiplied) {
             // LittleCMS consumes native float32 values. Promote half-float images so the
             // conversion itself does not introduce an intermediate 8-bit quantization.
             sampleFormat = TransformSampleFormat::RgbaFloat;
@@ -336,6 +340,11 @@ void EncodedColorManagement::normalizeToDisplay(QImage& image, ImageMetadata& me
 
     if (image.format() != targetFormat) {
         image = image.convertToFormat(targetFormat);
+        if (image.isNull()) {
+            metadata.colorWarning = QStringLiteral(QT_TRANSLATE_NOOP("ImageProperties", "Could not allocate buffer for ICC transform"));
+            metadata.colorProfile = std::move(colorProfile);
+            return;
+        }
     }
     image.detach();
     const qsizetype rowBytes = static_cast<qsizetype>(image.width()) * bytesPerPixel;

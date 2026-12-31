@@ -44,6 +44,12 @@ class PreferencesStore final {
 
         static constexpr auto kWindowMaximized = "window/maximized";
 
+        static constexpr auto kCompareFileInfoVisible = "compare/fileInformationVisible";
+        static constexpr auto kCompareExifVisible = "compare/exifVisible";
+        static constexpr auto kCompareHistogramVisible = "compare/histogramVisible";
+        static constexpr auto kComparePixelValueVisible = "compare/pixelValueVisible";
+        static constexpr auto kCompareThumbnailVisible = "compare/thumbnailVisible";
+
         static constexpr auto kBrowserLastDirectory = "browser/lastDirectory";
         static constexpr auto kBrowserRecentFolders = "browser/recentFolders";
         static constexpr auto kBrowserRecentLocations = "browser/recentLocations";

@@ -65,6 +65,7 @@ endif()
 if(EXISTS "${MVPVIEW_FLOW_TEST_IMAGE_ROOT}")
     add_executable(properties_export_flow_test
         properties_export_flow_test.cpp
+        ${PROJECT_SOURCE_DIR}/src/qml/file_catalog_bus.h
         ${PROJECT_SOURCE_DIR}/src/qml/image_properties_controller.cpp
         ${PROJECT_SOURCE_DIR}/src/qml/image_properties_controller.h
         ${PROJECT_SOURCE_DIR}/src/qml/properties_export.cpp

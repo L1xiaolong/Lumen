@@ -9,8 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLockFile>
 #include <QSaveFile>
 
+#include <mutex>
 #include <vector>
 
 namespace mvpview {
@@ -46,12 +48,33 @@ bool copyContents(QFile& source, QSaveFile& destination) {
     return destination.setPermissions(source.permissions());
 }
 
+void sweepOrphanUndoSnapshots() {
+    static std::once_flag swept;
+    std::call_once(swept, [] {
+        const QDir root(DiskCacheManager::undoSnapshotsDirectory());
+        if (!root.exists()) return;
+        const QDateTime cutoff = QDateTime::currentDateTimeUtc().addSecs(-3600);
+        for (const auto& info : root.entryInfoList({QStringLiteral("lumen-undo-*")},
+                                                   QDir::Dirs | QDir::NoSymLinks | QDir::NoDotAndDotDot)) {
+            if (info.lastModified().toUTC() > cutoff) continue;
+            QLockFile lock(info.absoluteFilePath() + QStringLiteral(".lock"));
+            lock.setStaleLockTime(0);
+            if (!lock.tryLock(0)) continue;
+            QDir(info.absoluteFilePath()).removeRecursively();
+            lock.unlock();
+        }
+    });
+}
+
 } // namespace
 
 ImageEditSnapshot::ImageEditSnapshot(const QString& path)
     : path_(path),
-      directory_(QDir(DiskCacheManager::undoSnapshotsDirectory())
-                     .filePath(QStringLiteral("lumen-undo-XXXXXX"))) {}
+      directory_([] {
+          sweepOrphanUndoSnapshots();
+          return QDir(DiskCacheManager::undoSnapshotsDirectory())
+              .filePath(QStringLiteral("lumen-undo-XXXXXX"));
+      }()) {}
 
 std::shared_ptr<ImageEditSnapshot> ImageEditSnapshot::capture(const QString& path, bool restoringOriginal,
                                                               QString& error) {

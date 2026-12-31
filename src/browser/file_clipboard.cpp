@@ -79,15 +79,30 @@ bool FileClipboard::hasFiles() {
             return false;
         }
 #endif
-        // Snapshot advertised formats once. Querying absent Windows clipboard formats
-        // repeatedly can retry OpenClipboard and stall the first UI bindings.
-        QMimeData snapshot;
+        // Snapshot advertised formats lazily: check text/uri-list first so huge plain-text
+        // clipboard buffers are never copied when URL data already resolves (or absent).
         const QMimeData* source = QGuiApplication::clipboard()->mimeData();
         const QStringList formats = source ? source->formats() : QStringList{};
-        for (const QString& format : {QStringLiteral("text/uri-list"), QStringLiteral("text/plain")}) {
-            if (formats.contains(format)) snapshot.setData(format, source->data(format));
+        QMimeData snapshot;
+        bool found = false;
+        if (formats.contains(QStringLiteral("text/uri-list"))) {
+            snapshot.setData(QStringLiteral("text/uri-list"),
+                             source->data(QStringLiteral("text/uri-list")));
+            found = !localFileDropPaths(&snapshot).isEmpty();
         }
-        cachedHasFiles = !localFileDropPaths(&snapshot).isEmpty();
+        if (!found) {
+            for (const QString& plainFormat :
+                 {QStringLiteral("text/plain;charset=utf-8"), QStringLiteral("text/plain")}) {
+                if (!formats.contains(plainFormat)) continue;
+                const QByteArray bytes = source->data(plainFormat);
+                if (bytes.size() <= 32 * 1024) {
+                    snapshot.setData(QStringLiteral("text/plain"), bytes);
+                    found = !localFileDropPaths(&snapshot).isEmpty();
+                }
+                break;
+            }
+        }
+        cachedHasFiles = found;
         filesCached = true;
     }
     return cachedHasFiles;

@@ -88,10 +88,12 @@ private:
     quint64 tileRevision_ = 0;
     QList<PanoramaTile> wanted_;
     QHash<PanoramaTile, QImage> tiles_;
-    QVector<std::pair<PanoramaTile, QImage>> pendingTileAdditions_;
-    QVector<PanoramaTile> pendingTileRemovals_;
+    QHash<PanoramaTile, quint64> tileLastUsed_;
+    quint64 tileUseStamp_ = 0;
+    QHash<PanoramaTile, std::optional<QImage>> pendingTileDeltas_;
     QSet<PanoramaTile> unreadable_;
     QSet<int> availableRows_;
+    std::shared_ptr<std::atomic_int> maxAtlasSlots_ = std::make_shared<std::atomic_int>(49);
     std::shared_ptr<PixelMemoryLedger> ledger_;
     std::shared_ptr<PixelMemoryLedger::Lease> imageLease_;
     void accountPixels();

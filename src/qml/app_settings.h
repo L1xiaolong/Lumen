@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QThread>
+#include <QThreadPool>
 #include <QTranslator>
 #include <QUrl>
 #include <QVariantList>
@@ -240,7 +241,9 @@ class AppSettings final : public QObject {
     qint64 downloadedBytes_ = 0;
     int updateDownloadProgress_ = -1;
     bool cancelUpdateRequested_ = false;
+    bool verifyingUpdate_ = false;
     QThread updateCheckThread_;
+    QThreadPool updateVerifyPool_;
     QObject* updateCheckWorker_ = nullptr;
     QNetworkAccessManager* networkManager_ = nullptr;
     QPointer<QNetworkReply> activeUpdateReply_;

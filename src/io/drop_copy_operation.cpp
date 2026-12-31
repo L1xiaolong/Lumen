@@ -262,7 +262,9 @@ FileTransferResult FileTransferOperation::execute(const QStringList& sourcePaths
                 const QFileInfo existing(destination);
                 // Never replace an ancestor of a source, a link or an earlier batch result.
                 if (!existing.exists() || existing.isSymLink() || existing.isJunction() ||
-                    existing.isDir() != source.isDir() || result.destinationPaths.contains(destination) ||
+                    existing.isDir() != source.isDir() ||
+                    std::any_of(result.destinationPaths.cbegin(), result.destinationPaths.cend(),
+                                [&](const QString& seen) { return PlatformPath::samePath(seen, destination); }) ||
                     std::any_of(sourcePaths.cbegin(), sourcePaths.cend(), [&](const QString& path) {
                         return isInside(QFileInfo(path).canonicalFilePath(), existing.canonicalFilePath());
                     })) {

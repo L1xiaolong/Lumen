@@ -25,13 +25,12 @@ void main() {
     vec2 location = vec2(fract(0.5 + longitude / (2.0 * pi)),
                          clamp(0.5 - latitude / pi, 0.0, 1.0));
     int count = int(panorama.atlasInfo.w);
+    vec3 rayDir = normalize(viewRay);
+    float angularFootprint = max(length(dFdx(rayDir)), length(dFdy(rayDir)));
     if (count > 0) {
-        vec2 dx = dFdx(location);
-        vec2 dy = dFdy(location);
-        dx.x -= floor(dx.x + 0.5);
-        dy.x -= floor(dy.x + 0.5);
         vec2 sourceSize = panorama.levels[0].xy;
-        float footprint = max(length(dx * sourceSize), length(dy * sourceSize));
+        float texelsPerRadian = max(sourceSize.x / (2.0 * pi), sourceSize.y / pi);
+        float footprint = angularFootprint * texelsPerRadian;
         int first = int(max(panorama.atlasInfo.z, floor(log2(max(1.0, footprint)))));
         for (int level = first; level < count; ++level) {
             vec4 detail = panorama.levels[level];
@@ -47,5 +46,8 @@ void main() {
             }
         }
     }
-    color = vec4(textureLod(previewTexture, location, 0.0).rgb, 1.0);
+    vec2 previewSize = vec2(textureSize(previewTexture, 0));
+    float previewTexelsPerRadian = max(previewSize.x / (2.0 * pi), previewSize.y / pi);
+    float previewLod = max(0.0, log2(max(1.0, angularFootprint * previewTexelsPerRadian)));
+    color = vec4(textureLod(previewTexture, location, previewLod).rgb, 1.0);
 }

@@ -78,6 +78,9 @@ class ImageLoader final : public QObject {
     void prefetchAdjacentRawFrames(const QString& path, const RawImageParameters& current,
                                    const QSize& previewSize);
     void setRawParameters(const QString& path, const std::optional<RawImageParameters>& parameters);
+    void setRawParametersBatch(const QStringList& paths,
+                               const std::optional<RawImageParameters>& parameters,
+                               const QString& primaryPath = {});
     // File-derived defaults fill an empty entry; they do not change the rendered pixels.
     bool adoptRawParameters(const QString& path, const RawImageParameters& parameters);
     [[nodiscard]] QString rawParametersRevision(const QString& path) const;

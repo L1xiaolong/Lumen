@@ -8,6 +8,8 @@
 #include <QQuickRhiItem>
 #include <QVariantMap>
 #include <array>
+#include <atomic>
+#include <memory>
 
 namespace mvpview {
 
@@ -48,6 +50,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool preventFitUpscale() const { return preventFitUpscale_; }
     bool preventZoomBelowFit() const { return preventZoomBelowFit_; }
     bool viewportTextureEnabled() const { return viewportTextureEnabled_; }
+    const std::shared_ptr<std::atomic_int>& rgba16fSupport() const { return rgba16fSupport_; }
+    void updateColorBufferFormat();
     const QVector<ImageFramePtr>& frames() const { return frames_; }
     const RasterViewport& rasterViewport(int slot) const { return rasterViewports_[size_t(slot)]; }
 
@@ -129,6 +133,8 @@ class QmlImageCanvas : public QQuickRhiItem {
     bool preventZoomBelowFit_ = false;
     bool sampleRasterOnHover_ = true;
     bool viewportTextureEnabled_ = false;
+    // Written on the render thread in Renderer::initialize(): -1 unknown, 0 unsupported, 1 supported.
+    std::shared_ptr<std::atomic_int> rgba16fSupport_ = std::make_shared<std::atomic_int>(-1);
     std::array<RasterViewport, 4> rasterViewports_;
     RasterPixelProbe rasterProbe_;
     QPointer<QWindow> hoverWindow_;
@@ -148,7 +154,6 @@ class QmlImageCanvas : public QQuickRhiItem {
                       bool synchronizeViews = true);
     void notifyNavigationChanged();
     void refreshRasterViewports();
-    void updateColorBufferFormat();
     void handleItemGeometryChanged();
     void attachHoverWindow(QWindow* window);
     void updateHoverPolling();

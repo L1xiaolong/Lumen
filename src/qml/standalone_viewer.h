@@ -134,6 +134,8 @@ private:
     bool firstPreviewReady_ = false;
     bool sessionImageDrawn_ = false;
     bool initialImagePending_ = false;
+    bool waitingForComponent_ = false;
+    std::optional<QPair<QStringList, QFileInfo>> queuedOpen_;
 };
 
 } // namespace mvpview

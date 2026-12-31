@@ -381,10 +381,14 @@ bool ThumbnailDiskCache::refreshPackLocked() const {
     if (!openPack(packFile_, packPath_)) return false;
     const auto rollback = qScopeGuard([this] { if (!opened_) closePackLocked(); });
     PackFileHeader hdr{};
+    bool validHeader = false;
     if (packFile_.size() >= qint64(sizeof(hdr))) {
-        if (packFile_.read(reinterpret_cast<char*>(&hdr), sizeof(hdr)) != sizeof(hdr)) return false;
-        if (hdr.magic != kPackMagic || hdr.version != kPackVersion) return false;
-    } else {
+        if (packFile_.read(reinterpret_cast<char*>(&hdr), sizeof(hdr)) == sizeof(hdr) &&
+            hdr.magic == kPackMagic && hdr.version == kPackVersion) {
+            validHeader = true;
+        }
+    }
+    if (!validHeader) {
         hdr = {kPackMagic, kPackVersion, 0};
         if (!packFile_.resize(0) || !packFile_.seek(0) ||
             packFile_.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr)) != sizeof(hdr) ||
@@ -444,7 +448,11 @@ QByteArray ThumbnailDiskCache::readPayload(qint64 offset, quint32 size) const {
             const ssize_t n = ::pread(posixReadFd_, data.data() + total,
                                       static_cast<std::size_t>(data.size() - total),
                                       static_cast<off_t>(offset + total));
-            if (n <= 0) return {};
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                return {};
+            }
+            if (n == 0) return {};
             total += n;
         }
         return data;
@@ -466,8 +474,15 @@ QImage ThumbnailDiskCache::load(const QString& key) const {
             lock.unlock();
             {
                 const QWriteLocker writeLock(&lock_);
-                PackLock guard(guardFile_);
-                if (!guard.acquired || !refreshPackLocked()) return {};
+                if (!missRefreshClock_.isValid()) missRefreshClock_.start();
+                const qint64 now = missRefreshClock_.elapsed();
+                if (!opened_ || now - lastMissRefreshMs_ >= 1000) {
+                    PackLock guard(guardFile_);
+                    if (guard.acquired) {
+                        lastMissRefreshMs_ = now;
+                        if (!refreshPackLocked()) return {};
+                    }
+                }
             }
             lock.relock();
         }

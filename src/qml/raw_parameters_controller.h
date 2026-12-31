@@ -4,6 +4,7 @@
 
 #include <QObject>
 #include <QStringList>
+#include <QThreadPool>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -35,6 +36,7 @@ class RawParametersController final : public QObject {
 
   public:
     explicit RawParametersController(ImageLoader* loader, QObject* parent = nullptr);
+    ~RawParametersController() override;
 
     [[nodiscard]] QString path() const { return path_; }
     [[nodiscard]] QString fileName() const;
@@ -71,6 +73,7 @@ class RawParametersController final : public QObject {
     void applyEditedParameters();
 
     ImageLoader* loader_ = nullptr;
+    QThreadPool folderApplyPool_;
     QTimer* changeTimer_ = nullptr;
     QString path_;
     bool layoutAvailable_ = false;

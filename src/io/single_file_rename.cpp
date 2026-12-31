@@ -74,7 +74,8 @@ bool SingleFileRename::execute(const QString& sourcePath, const QString& destina
                                QString* error) {
     const QFileInfo source(sourcePath);
     const QFileInfo destination(destinationPath);
-    if (!source.exists() || (!source.isFile() && !source.isDir())) {
+    if (!source.exists() || source.isSymLink() || source.isJunction() ||
+        (!source.isFile() && !source.isDir())) {
         setError(error, QCoreApplication::translate("FileOperations", "The source item no longer exists. Refresh the folder and select it again."));
         return false;
     }

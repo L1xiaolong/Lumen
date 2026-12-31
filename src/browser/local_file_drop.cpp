@@ -79,9 +79,16 @@ QStringList localFileDropPaths(const QMimeData* mimeData) {
     // Some drag sources publish file URLs or absolute paths only as plain text. Never interpret
     // arbitrary relative text as a path: it would turn normal text drags into unexpected folder
     // navigation. Bound plain-text probing so pasting large code/log buffers never stalls UI.
-    if (paths.isEmpty() && mimeData->hasText()) {
-        const QString text = mimeData->text();
-        if (text.size() <= kMaxPlainTextBytes) {
+    if (paths.isEmpty() && (mimeData->hasText() ||
+                            mimeData->hasFormat(QStringLiteral("text/plain;charset=utf-8")))) {
+        QString text;
+        if (mimeData->hasText()) {
+            text = mimeData->text();
+        } else {
+            const QByteArray utf8 = mimeData->data(QStringLiteral("text/plain;charset=utf-8"));
+            if (utf8.size() <= kMaxPlainTextBytes) text = QString::fromUtf8(utf8);
+        }
+        if (!text.isEmpty() && text.size() <= kMaxPlainTextBytes) {
             const QStringView view(text);
             qsizetype pos = 0;
             int inspectedLines = 0;

@@ -175,19 +175,25 @@ bool readJxlNativeMetadata(const QString& path, ImageMetadata& metadata) {
             JxlDecoderSubscribeEvents(decoder.get(), JXL_DEC_BASIC_INFO | JXL_DEC_COLOR_ENCODING) != JXL_DEC_SUCCESS)
             throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not initialize JPEG XL metadata reader"));
         QByteArray input;
+        qint64 totalRead = 0;
+        constexpr qint64 kMaxTotalMetadataBytes = 16LL * 1024 * 1024;
         bool container = false;
         bool eof = false;
         for (;;) {
             const auto status = JxlDecoderProcessInput(decoder.get());
             if (status == JXL_DEC_NEED_MORE_INPUT && !eof) {
                 const auto remaining = static_cast<qsizetype>(JxlDecoderReleaseInput(decoder.get()));
-                if (remaining > 16 * 1024 * 1024)
+                if (remaining > kMaxTotalMetadataBytes || totalRead >= kMaxTotalMetadataBytes)
                     throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "JPEG XL header exceeds the metadata read limit"));
-                input = input.right(remaining) + file.read(maximumValueBytes);
+                const qsizetype consumed = input.size() - remaining;
+                if (consumed > 0) input.remove(0, consumed);
+                const QByteArray chunk = file.read(std::min<qint64>(maximumValueBytes, kMaxTotalMetadataBytes - totalRead));
+                totalRead += chunk.size();
+                input.append(chunk);
                 if (JxlDecoderSetInput(decoder.get(), reinterpret_cast<const uint8_t*>(input.constData()),
                                        static_cast<size_t>(input.size())) != JXL_DEC_SUCCESS)
                     throw std::runtime_error(QT_TRANSLATE_NOOP("ImageProperties", "Could not read JPEG XL input"));
-                eof = file.atEnd();
+                eof = file.atEnd() || totalRead >= kMaxTotalMetadataBytes;
                 if (eof) JxlDecoderCloseInput(decoder.get());
             } else if (status == JXL_DEC_BASIC_INFO) {
                 JxlBasicInfo info{};

@@ -2,6 +2,7 @@
 #include "qml/file_operations_service.h"
 #include "qml/compare_controller.h"
 #include "qml/file_catalog_bus.h"
+#include "qml/preferences_store.h"
 #include "render/qml_image_canvas.h"
 
 #include "core/comparison_pixel_probe.h"
@@ -23,7 +24,6 @@
 #include <QLocale>
 #include <QPointer>
 #include <QQuickWindow>
-#include <QSettings>
 #include <QThreadPool>
 #include <QTimer>
 
@@ -109,16 +109,15 @@ CompareController::CompareController(ImageLoader* loader, QObject* parent)
     automaticFullLoadTimer_.setInterval(250);
     connect(&automaticFullLoadTimer_, &QTimer::timeout, this,
             &CompareController::requestAutomaticFullFrames);
-    const QSettings settings;
     fileInformationVisible_ =
-        settings.value(QStringLiteral("compare/fileInformationVisible"), true).toBool();
-    exifVisible_ = settings.value(QStringLiteral("compare/exifVisible"), false).toBool();
+        PreferencesStore::value(PreferencesStore::Keys::kCompareFileInfoVisible, true).toBool();
+    exifVisible_ = PreferencesStore::value(PreferencesStore::Keys::kCompareExifVisible, false).toBool();
     histogramVisible_ =
-        settings.value(QStringLiteral("compare/histogramVisible"), false).toBool();
+        PreferencesStore::value(PreferencesStore::Keys::kCompareHistogramVisible, false).toBool();
     pixelValueVisible_ =
-        settings.value(QStringLiteral("compare/pixelValueVisible"), false).toBool();
+        PreferencesStore::value(PreferencesStore::Keys::kComparePixelValueVisible, false).toBool();
     thumbnailVisible_ =
-        settings.value(QStringLiteral("compare/thumbnailVisible"), true).toBool();
+        PreferencesStore::value(PreferencesStore::Keys::kCompareThumbnailVisible, true).toBool();
 }
 
 CompareController::~CompareController() {
@@ -504,7 +503,7 @@ void CompareController::setHoldCandidate(bool active) {
 void CompareController::setFileInformationVisible(bool visible) {
     if (fileInformationVisible_ == visible) return;
     fileInformationVisible_ = visible;
-    QSettings().setValue(QStringLiteral("compare/fileInformationVisible"), visible);
+    PreferencesStore::setValue(PreferencesStore::Keys::kCompareFileInfoVisible, visible);
     emit fileInformationVisibleChanged();
 }
 
@@ -527,7 +526,7 @@ void CompareController::setExifVisible(bool visible) {
     exifVisible_ = visible;
     if (visible) for (int slot = 0; slot < frames_.size(); ++slot) requestMetadata(slot);
     else for (const auto& handle : metadataHandles_) handle.cancel();
-    QSettings().setValue(QStringLiteral("compare/exifVisible"), visible);
+    PreferencesStore::setValue(PreferencesStore::Keys::kCompareExifVisible, visible);
     emit exifVisibleChanged();
 }
 
@@ -537,7 +536,7 @@ void CompareController::setHistogramVisible(bool visible) {
     if (visible) {
         ensureFullFrames();
     }
-    QSettings().setValue(QStringLiteral("compare/histogramVisible"), visible);
+    PreferencesStore::setValue(PreferencesStore::Keys::kCompareHistogramVisible, visible);
     emit histogramVisibleChanged();
 }
 
@@ -549,14 +548,14 @@ void CompareController::setPixelValueVisible(bool visible) {
     } else {
         clearPixelTexts();
     }
-    QSettings().setValue(QStringLiteral("compare/pixelValueVisible"), visible);
+    PreferencesStore::setValue(PreferencesStore::Keys::kComparePixelValueVisible, visible);
     emit pixelValueVisibleChanged();
 }
 
 void CompareController::setThumbnailVisible(bool visible) {
     if (thumbnailVisible_ == visible) return;
     thumbnailVisible_ = visible;
-    QSettings().setValue(QStringLiteral("compare/thumbnailVisible"), visible);
+    PreferencesStore::setValue(PreferencesStore::Keys::kCompareThumbnailVisible, visible);
     emit thumbnailVisibleChanged();
 }
 

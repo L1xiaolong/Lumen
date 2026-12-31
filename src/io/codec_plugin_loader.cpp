@@ -47,6 +47,7 @@ QString locatePlugin(const char* baseName) {
 struct LoadedLibrary {
     QMutex loadMutex;
     std::unique_ptr<QLibrary> library;
+    QHash<QByteArray, QFunctionPointer> symbols;
     bool attempted = false;
 };
 
@@ -63,8 +64,8 @@ QFunctionPointer resolvePluginSymbol(const char* baseName, const char* symbolNam
         slot = entry;
     }
 
-    // Serialize first load per plugin (different plugins can load concurrently if needed,
-    // while avoiding double dlopen on the same library).
+    // Serialize first load and symbol cache lookup per plugin (different plugins can load
+    // concurrently while avoiding repeated dlsym/GetProcAddress calls on hot paths).
     const QMutexLocker loadLock(&slot->loadMutex);
     if (!slot->attempted) {
         slot->attempted = true;
@@ -80,7 +81,13 @@ QFunctionPointer resolvePluginSymbol(const char* baseName, const char* symbolNam
             }
         }
     }
-    return slot->library ? slot->library->resolve(symbolName) : nullptr;
+    if (!slot->library) return nullptr;
+    const QByteArray symKey(symbolName);
+    const auto found = slot->symbols.constFind(symKey);
+    if (found != slot->symbols.cend()) return found.value();
+    const QFunctionPointer fn = slot->library->resolve(symbolName);
+    if (fn) slot->symbols.insert(symKey, fn);
+    return fn;
 }
 
 } // namespace

@@ -107,8 +107,8 @@ QString RenamePlan::validate() const {
             if (existing.contains(key) && !owned.contains(key)) {
                 return conflict(path);
             }
-#ifdef Q_OS_MACOS
-            // On case-insensitive APFS volumes, a differently cased sibling can exist on disk
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+            // On case-insensitive APFS/NTFS volumes, a differently cased sibling can exist on disk
             // without matching the exact NFC key; check canonicalFilePath() against owned files.
             if (!owned.contains(key)) {
                 const QFileInfo targetInfo(path);

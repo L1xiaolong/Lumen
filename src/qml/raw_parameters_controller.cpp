@@ -63,6 +63,8 @@ void copyNumbers(const QVariantList& source, std::array<double, Size>& destinati
 RawParametersController::RawParametersController(ImageLoader* loader, QObject* parent)
     : QObject(parent), loader_(loader), changeTimer_(new QTimer(this)) {
     Q_ASSERT(loader_);
+    folderApplyPool_.setMaxThreadCount(1);
+    folderApplyPool_.setExpiryTimeout(10'000);
     changeTimer_->setSingleShot(true);
     changeTimer_->setInterval(150);
     connect(changeTimer_, &QTimer::timeout, this, &RawParametersController::applyEditedParameters);
@@ -82,6 +84,11 @@ RawParametersController::RawParametersController(ImageLoader* loader, QObject* p
         loadPath(path_);
     });
     refreshPresets();
+}
+
+RawParametersController::~RawParametersController() {
+    folderApplyPool_.clear();
+    folderApplyPool_.waitForDone();
 }
 
 QString RawParametersController::fileName() const { return QFileInfo(path_).fileName(); }
@@ -241,7 +248,7 @@ QString RawParametersController::applyToFolder() {
     const QString suffix = source.suffix();
     const QString appliedPath = path_;
     const QPointer<RawParametersController> self(this);
-    QThreadPool::globalInstance()->start([self, folderPath, suffix, appliedPath, value] {
+    folderApplyPool_.start([self, folderPath, suffix, appliedPath, value] {
         const QFileInfoList candidates = QDir(folderPath).entryInfoList(
             QDir::Files | QDir::Readable | QDir::NoDotAndDotDot, QDir::Name);
         QStringList matchedPaths;
@@ -254,9 +261,7 @@ QString RawParametersController::applyToFolder() {
         QMetaObject::invokeMethod(self, [self, matchedPaths = std::move(matchedPaths), appliedPath, suffix, value] {
             if (!self || !self->loader_) return;
             self->updatingSelf_ = true;
-            for (const QString& candidatePath : matchedPaths) {
-                self->loader_->setRawParameters(candidatePath, value);
-            }
+            self->loader_->setRawParametersBatch(matchedPaths, value, appliedPath);
             self->updatingSelf_ = false;
             emit self->parametersApplied(appliedPath);
             emit self->notificationRequested(

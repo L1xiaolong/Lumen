@@ -81,7 +81,7 @@ inline bool isAsciiDigit(char16_t c) noexcept {
 
 // Fast natural case-insensitive comparison matching QCollator(numericMode=true, CaseInsensitive)
 // on ASCII filenames, seamlessly falling back to QCollator::compare for any non-ASCII character.
-int fastNaturalCompare(const QString& a, const QString& b, const QCollator& collator) {
+int fastNaturalCompareImpl(const QString& a, const QString& b, const QCollator& collator) {
     const auto& ranks = asciiCollatorRanks();
     const QChar* pa = a.constData();
     const QChar* pb = b.constData();
@@ -89,6 +89,7 @@ int fastNaturalCompare(const QString& a, const QString& b, const QCollator& coll
     const qsizetype lb = b.size();
     qsizetype ia = 0;
     qsizetype ib = 0;
+    bool deferredLeadingZero = false;
     while (ia < la && ib < lb) {
         const char16_t ca = pa[ia].unicode();
         const char16_t cb = pb[ib].unicode();
@@ -113,9 +114,9 @@ int fastNaturalCompare(const QString& a, const QString& b, const QCollator& coll
                 const char16_t db = pb[zb + k].unicode();
                 if (da != db) return da < db ? -1 : 1;
             }
-            const qsizetype runA = ea - ia;
-            const qsizetype runB = eb - ib;
-            if (runA != runB) return runA < runB ? -1 : 1;
+            // Defer leading-zero tie breaking until the rest of both strings match,
+            // matching ICU QCollator numeric collation order.
+            if (ea - ia != eb - ib) deferredLeadingZero = true;
             ia = ea;
             ib = eb;
             continue;
@@ -126,7 +127,9 @@ int fastNaturalCompare(const QString& a, const QString& b, const QCollator& coll
         ++ia;
         ++ib;
     }
-    if (ia == la && ib == lb) return 0;
+    if (ia == la && ib == lb) {
+        return deferredLeadingZero ? collator.compare(a, b) : 0;
+    }
     return ia == la ? -1 : 1;
 }
 
@@ -620,9 +623,14 @@ QVector<ImageFileRecord> DirectoryScanner::scanBatched(
         if (left.isDirectory != right.isDirectory) {
             return left.isDirectory;
         }
-        return fastNaturalCompare(left.fileName, right.fileName, collator) < 0;
+        return DirectoryScanner::fastNaturalCompare(left.fileName, right.fileName, collator) < 0;
     });
     return result;
+}
+
+int DirectoryScanner::fastNaturalCompare(const QString& a, const QString& b,
+                                         const QCollator& collator) {
+    return fastNaturalCompareImpl(a, b, collator);
 }
 
 bool DirectoryScanner::isSupportedImageFile(const QString& path) {

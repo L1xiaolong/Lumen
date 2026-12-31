@@ -1,6 +1,7 @@
 #include "browser/thumbnail_filter_proxy_model.h"
 
 #include "browser/thumbnail_model.h"
+#include "io/directory_scanner.h"
 
 #include <QSet>
 #include <algorithm>
@@ -168,8 +169,9 @@ bool ThumbnailFilterProxyModel::filterAcceptsRow(int sourceRow,
 
 bool ThumbnailFilterProxyModel::naturalNameLessThan(const QModelIndex& left,
                                                     const QModelIndex& right) const {
-    return collator_.compare(left.data(Qt::DisplayRole).toString(),
-                             right.data(Qt::DisplayRole).toString()) < 0;
+    return DirectoryScanner::fastNaturalCompare(
+               left.data(Qt::DisplayRole).toString(),
+               right.data(Qt::DisplayRole).toString(), collator_) < 0;
 }
 
 bool ThumbnailFilterProxyModel::lessThan(const QModelIndex& left, const QModelIndex& right) const {
@@ -205,7 +207,8 @@ bool ThumbnailFilterProxyModel::lessThan(const QModelIndex& left, const QModelIn
             return left.row() < right.row();
         }
         return a.nameSortKey && b.nameSortKey
-            ? a.nameSortKey->compare(*b.nameSortKey) < 0 : collator_.compare(a.fileName, b.fileName) < 0;
+            ? a.nameSortKey->compare(*b.nameSortKey) < 0
+            : DirectoryScanner::fastNaturalCompare(a.fileName, b.fileName, collator_) < 0;
     }
     const bool leftDirectory = left.data(ThumbnailModel::DirectoryRole).toBool();
     const bool rightDirectory = right.data(ThumbnailModel::DirectoryRole).toBool();

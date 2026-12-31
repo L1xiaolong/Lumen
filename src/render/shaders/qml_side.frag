@@ -215,8 +215,12 @@ void main() {
     bool hasDetail = detailRect.z > 0.0 && all(greaterThanEqual(detailUv, vec2(0.0))) &&
                      all(lessThanEqual(detailUv, vec2(1.0)));
     vec4 source = hasDetail ? texture(detailTexture, detailUv) : texture(encodedTexture, uv);
+    vec3 rgb = source.rgb;
+    if (any(isnan(rgb)) || any(isinf(rgb)))
+        rgb = mix(clamp(rgb, vec3(-65504.0), vec3(65504.0)), vec3(0.0), vec3(isnan(rgb)));
+    float alpha = (isnan(source.a) || isinf(source.a)) ? 1.0 : clamp(source.a, 0.0, 1.0);
     float dpr = max(sourceParameters.y, 1.0);
     vec2 cell = floor(gl_FragCoord.xy / (10.0 * dpr));
     vec3 background = mix(vec3(0.20), vec3(0.28), mod(cell.x + cell.y, 2.0));
-    fragColor = vec4(mix(background, source.rgb, source.a), 1.0);
+    fragColor = vec4(mix(background, rgb, alpha), 1.0);
 }

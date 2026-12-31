@@ -519,6 +519,11 @@ void StandaloneViewer::preloadWindow() {
 
 bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile) {
     if (paths.isEmpty()) return false;
+    if (waitingForComponent_) {
+        // Defer re-entrant open() calls arriving while the nested QEventLoop waits for QML.
+        queuedOpen_.emplace(paths, firstFile);
+        return true;
+    }
 #ifdef Q_OS_MACOS
     if (window_ && !window_->isVisible() &&
         (presentation_.isNativeSystemFullScreen(window_.get()) ||
@@ -575,6 +580,7 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
         if (windowComponent_ && windowComponent_->isLoading()) {
             // Reuse the in-flight asynchronous compilation started by preloadWindow()
             // instead of discarding it and re-parsing ViewerWindow.qml synchronously.
+            waitingForComponent_ = true;
             QEventLoop waitLoop;
             const auto connection = connect(
                 windowComponent_.get(), &QQmlComponent::statusChanged, &waitLoop,
@@ -586,6 +592,10 @@ bool StandaloneViewer::open(const QStringList& paths, const QFileInfo& firstFile
                 waitLoop.exec(QEventLoop::ExcludeUserInputEvents);
             }
             disconnect(connection);
+            waitingForComponent_ = false;
+            if (auto pending = std::exchange(queuedOpen_, std::nullopt)) {
+                return open(pending->first, pending->second);
+            }
         }
     }
     if (!window_) {
@@ -893,7 +903,7 @@ void StandaloneViewer::applyHistory(bool redo) {
     options.onCompleted = [self](const FileHistoryResult& result) {
         if (!self) return;
         if (result.imageEdit) {
-            for (const auto& path : result.editedPaths) self->reloadIfCurrent(path);
+            // FileCatalogBus::fileEdited already reloads the current viewer image once.
         } else {
             bool relevant = false;
             for (const auto& pair : result.pathChanges) {

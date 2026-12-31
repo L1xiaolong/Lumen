@@ -11,6 +11,7 @@
 #endif
 
 #ifdef Q_OS_WIN
+#include "core/platform_path.h"
 #include "diagnostics/crash_shared_win.h"
 #elif defined(Q_OS_MACOS) && MVPVIEW_HAS_CRASHPAD
 #include <client/crashpad_client.h>
@@ -22,28 +23,32 @@
 namespace mvpview::diagnostics {
 #ifdef Q_OS_WIN
 namespace {
-CrashShared* shared = nullptr;
-HANDLE requestEvent = nullptr, doneEvent = nullptr;
+std::atomic<CrashShared*> shared{nullptr};
+std::atomic<HANDLE> requestEvent{nullptr};
+std::atomic<HANDLE> doneEvent{nullptr};
 volatile LONG crashingThreadId = 0;
 LONG WINAPI capture(EXCEPTION_POINTERS* exception) {
-    if (!shared) return EXCEPTION_CONTINUE_SEARCH;
+    CrashShared* current = shared.load(std::memory_order_acquire);
+    if (!current || !exception || !exception->ExceptionRecord || !exception->ContextRecord)
+        return EXCEPTION_CONTINUE_SEARCH;
     const DWORD tid = GetCurrentThreadId();
     const DWORD owner = static_cast<DWORD>(
         InterlockedCompareExchange(&crashingThreadId, static_cast<LONG>(tid), 0));
+    HANDLE doneHandle = doneEvent.load(std::memory_order_acquire);
     if (owner != 0) {
         if (owner == tid) return EXCEPTION_CONTINUE_SEARCH;
         // Another thread is writing the minidump; wait for completion instead of
         // letting the OS terminate the process mid-capture.
-        if (doneEvent) WaitForSingleObject(doneEvent, 10000);
+        if (doneHandle) WaitForSingleObject(doneHandle, 10000);
         return EXCEPTION_EXECUTE_HANDLER;
     }
-    shared->threadId = tid;
-    shared->exception = *exception->ExceptionRecord;
-    shared->exception.ExceptionRecord = nullptr;
-    shared->context = *exception->ContextRecord;
+    current->threadId = tid;
+    current->exception = *exception->ExceptionRecord;
+    current->exception.ExceptionRecord = nullptr;
+    current->context = *exception->ContextRecord;
     MemoryBarrier();
-    SetEvent(requestEvent);
-    WaitForSingleObject(doneEvent, 10000);
+    if (HANDLE reqHandle = requestEvent.load(std::memory_order_acquire)) SetEvent(reqHandle);
+    if (doneHandle) WaitForSingleObject(doneHandle, 10000);
     return EXCEPTION_EXECUTE_HANDLER;
 }
 void fatalSignal(int signal) {
@@ -79,10 +84,10 @@ struct CrashCapture::Impl {
             std::signal(SIGABRT, abortHandler);
             installed = false;
         }
-        if (shared == data) {
-            shared = nullptr;
-            requestEvent = nullptr;
-            doneEvent = nullptr;
+        if (shared.load(std::memory_order_acquire) == data) {
+            shared.store(nullptr, std::memory_order_release);
+            requestEvent.store(nullptr, std::memory_order_release);
+            doneEvent.store(nullptr, std::memory_order_release);
         }
         if (data) {
             data->shutdown = 1;
@@ -120,7 +125,7 @@ struct CrashCapture::Impl {};
 void captureFatalMessage() {
 #ifdef Q_OS_WIN
     // Qt may use fast-fail after returning from its message handler, bypassing SEH/SIGABRT.
-    if (shared) fatalSignal(SIGABRT);
+    if (shared.load(std::memory_order_acquire)) fatalSignal(SIGABRT);
 #endif
 }
 CrashCapture::CrashCapture() : impl_(std::make_unique<Impl>()) {}
@@ -160,7 +165,7 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
         .arg(reinterpret_cast<quintptr>(d.mapping)).arg(reinterpret_cast<quintptr>(d.request))
         .arg(reinterpret_cast<quintptr>(d.done)).arg(reinterpret_cast<quintptr>(d.ready))
         .arg(reinterpret_cast<quintptr>(parentProcess))
-        .arg(QDir::toNativeSeparators(directory + QStringLiteral("/crash.dmp")));
+        .arg(PlatformPath::toWin32LongPath(directory + QStringLiteral("/crash.dmp")));
     auto wide = command.toStdWString();
     STARTUPINFOEXW startup{}; startup.StartupInfo.cb = sizeof(startup); PROCESS_INFORMATION pi{};
     SIZE_T attributeBytes = 0;
@@ -192,7 +197,10 @@ QString CrashCapture::start(const QString& directory, const QString& executableD
         d.reset(true);
         return QStringLiteral(QT_TRANSLATE_NOOP("mvpview::DiagnosticsController", "Crash helper failed to initialize"));
     }
-    shared = d.data; requestEvent = d.request; doneEvent = d.done; crashingThreadId = 0;
+    shared.store(d.data, std::memory_order_release);
+    requestEvent.store(d.request, std::memory_order_release);
+    doneEvent.store(d.done, std::memory_order_release);
+    crashingThreadId = 0;
     d.previous = SetUnhandledExceptionFilter(capture);
     d.terminate = std::set_terminate(terminateHandler);
     d.abortHandler = std::signal(SIGABRT, fatalSignal);

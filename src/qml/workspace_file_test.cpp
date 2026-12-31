@@ -1,5 +1,8 @@
 #include "qml/workspace_file_test.h"
 #include "browser/thumbnail_model.h"
+#include "core/result_buffer_budget.h"
+#include "core/view_state.h"
+#include "io/directory_scanner.h"
 #include "io/image_transformer.h"
 #include "io/raw_preset_store.h"
 #include "qml/icon_image_provider.h"
@@ -557,6 +560,83 @@ int testWorkspaceFiles(BrowseWorkspaceController& workspace) {
         if (!restoreError.isEmpty() || !restoredFile.open(QIODevice::ReadOnly) ||
             restoredFile.readAll() != originalBytes) {
             qCritical() << "Restoring preserved RAW backup failed:" << restoreError;
+            return failed(__LINE__);
+        }
+    }
+
+    // Regression Phase 3 PERF-07: fastNaturalCompare leading-zero tie-breaking matches QCollator.
+    {
+        QCollator collator;
+        collator.setNumericMode(true);
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        const std::pair<QString, QString> pairs[]{
+            {QStringLiteral("01a.png"), QStringLiteral("1b.png")},
+            {QStringLiteral("01_2.png"), QStringLiteral("1_1.png")},
+            {QStringLiteral("001.png"), QStringLiteral("01.png")},
+            {QStringLiteral("img10.png"), QStringLiteral("img2.png")},
+        };
+        for (const auto& [a, b] : pairs) {
+            const int expected = collator.compare(a, b);
+            const int actual = DirectoryScanner::fastNaturalCompare(a, b, collator);
+            const int signExp = (expected > 0) - (expected < 0);
+            const int signAct = (actual > 0) - (actual < 0);
+            if (signExp != signAct) {
+                qCritical() << "fastNaturalCompare mismatch for" << a << b
+                            << "expected=" << expected << "actual=" << actual;
+                return failed(__LINE__);
+            }
+        }
+    }
+
+    // Regression Phase 3 IO-03: ResultBufferBudget removes stack waiter if priority callback throws.
+    {
+        auto budget = std::make_shared<ResultBufferBudget>(1024);
+        bool caught = false;
+        try {
+            (void)budget->reserve(64, [] { return false; },
+                                  []() -> int { throw std::runtime_error("boom"); });
+        } catch (const std::runtime_error&) {
+            caught = true;
+        }
+        auto next = budget->reserve(64, [] { return false; }, [] { return 1; });
+        if (!caught || !next) {
+            qCritical("ResultBufferBudget failed exception-safety regression");
+            return failed(__LINE__);
+        }
+    }
+
+    // Regression Phase 3 IO-05: RawPresetStore preserves channelBlackOffsets in sidecar round-trip.
+    {
+        const QString cboRaw = root.filePath(QStringLiteral("cbo_test.raw"));
+        QFile f(cboRaw);
+        if (!f.open(QIODevice::WriteOnly) || f.write(QByteArray(16 * 16 * 2, '\0')) != 512)
+            return failed(__LINE__);
+        RawImageParameters params;
+        params.format = RawPixelFormat::Raw16;
+        params.size = QSize(16, 16);
+        params.blackLevel = 64;
+        params.channelBlackOffsets = {1, 2, 3, 4};
+        if (!RawPresetStore::saveSidecar(cboRaw, params)) return failed(__LINE__);
+        const auto loaded = RawPresetStore::loadForFile(cboRaw);
+        if (!loaded || loaded->channelBlackOffsets != params.channelBlackOffsets) {
+            qCritical("RawPresetStore dropped channelBlackOffsets on sidecar round-trip");
+            return failed(__LINE__);
+        }
+    }
+
+    // Regression Phase 3 PERF-06: fractional QSizeF fitScale and zoomAt above kMaximumZoom.
+    {
+        const double scale = ViewTransform::fitScale(QSize(100, 100), QSizeF(100.5, 200.0));
+        if (std::abs(scale - 1.005) > 1e-6) {
+            qCritical() << "ViewTransform::fitScale lost fractional precision:" << scale;
+            return failed(__LINE__);
+        }
+        ViewState highFit;
+        highFit.fitMode = FitMode::Fit;
+        highFit.pixelsPerImagePixel = 100.0;
+        const ViewState zoomed = ViewTransform::zoomAt(highFit, 95.0, {50, 50}, {100, 100}, {1, 1});
+        if (std::abs(zoomed.pixelsPerImagePixel - 95.0) > 1e-6) {
+            qCritical() << "ViewTransform::zoomAt snapped high fitScale down:" << zoomed.pixelsPerImagePixel;
             return failed(__LINE__);
         }
     }

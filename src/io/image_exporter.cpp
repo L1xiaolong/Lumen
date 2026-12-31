@@ -1,5 +1,6 @@
 #include "io/image_exporter.h"
 
+#include "core/platform_path.h"
 #include "io/default_image_decoder.h"
 #include "io/image_decoder.h"
 #include "io/qt_image_decoder.h"
@@ -43,6 +44,21 @@ QString readPixels(const ImageExportSource& source, const IImageDecoder& decoder
         if (QtImageDecoder::isDisabledFormat(reader.format()))
             return message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."));
         reader.setAutoTransform(true);
+        const QSize probed = reader.size();
+        const int allocLimitMb = QImageReader::allocationLimit();
+        const bool hugePng = QFileInfo(source.path).suffix().compare(QStringLiteral("png"), Qt::CaseInsensitive) == 0 &&
+            allocLimitMb > 0 && probed.isValid() &&
+            qint64(probed.width()) * probed.height() * 8 > qint64(allocLimitMb) * 1024 * 1024;
+        if (hugePng) {
+            request.requireDisplayImage = true;
+            const DecodeResult result = decoder.decode(request);
+            if (result.frame) {
+                if (const QImage* pixels = result.frame->qImage(); pixels && !pixels->isNull()) {
+                    image = *pixels;
+                    return {};
+                }
+            }
+        }
         if (index && !QtImageDecoder::seekFrame(reader, *index, request))
             return message(QT_TRANSLATE_NOOP("ImageExport", "Could not decode the requested image frame."));
         image = reader.read();
@@ -362,7 +378,7 @@ QString imageExportDestinationError(const QString& source, const QString& destin
     const QString extension = target.suffix().toLower();
     if (extension != format && !(format == QStringLiteral("jpg") && extension == QStringLiteral("jpeg")))
         return message(QT_TRANSLATE_NOOP("ImageExport", "Use the .%1 extension for the selected format.")).arg(format);
-    if (target == QFileInfo(source))
+    if (PlatformPath::samePath(target.absoluteFilePath(), source))
         return message(QT_TRANSLATE_NOOP("ImageExport", "Choose a different name to keep the original image."));
     if (target.isSymLink() || (target.exists() && !target.isFile()))
         return message(QT_TRANSLATE_NOOP("ImageExport", "Choose a regular file as the destination."));

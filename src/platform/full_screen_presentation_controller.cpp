@@ -205,6 +205,7 @@ void FullScreenPresentationController::observeNativeWindow(void* rawWindow) {
         self->borderlessFullScreen_ = false;
         self->hasSavedFrame_ = false;
         self->setActive(false);
+        self->clearNativeWindowObservers();
     });
 }
 #endif
@@ -321,8 +322,25 @@ void FullScreenPresentationController::exitNativeBorderlessFullScreen(QWindow* w
     }
     configureStandardViewerWindow(window);
     if (hasSavedFrame_) {
-        const NSRect restore = NSMakeRect(savedFrameX_, savedFrameY_, savedFrameW_, savedFrameH_);
+        NSRect restore = NSMakeRect(savedFrameX_, savedFrameY_, savedFrameW_, savedFrameH_);
         hasSavedFrame_ = false;
+        bool visibleOnAnyScreen = false;
+        for (NSScreen* screen in [NSScreen screens]) {
+            if (!NSIsEmptyRect(NSIntersectionRect(restore, screen.visibleFrame))) {
+                visibleOnAnyScreen = true;
+                break;
+            }
+        }
+        if (!visibleOnAnyScreen) {
+            NSScreen* fallback = nsWindow.screen ? nsWindow.screen : [NSScreen mainScreen];
+            if (fallback) {
+                const NSRect vf = fallback.visibleFrame;
+                const CGFloat w = MIN(restore.size.width, vf.size.width);
+                const CGFloat h = MIN(restore.size.height, vf.size.height);
+                restore = NSMakeRect(vf.origin.x + (vf.size.width - w) * 0.5,
+                                     vf.origin.y + (vf.size.height - h) * 0.5, w, h);
+            }
+        }
         [nsWindow setFrame:restore display:YES];
     }
     borderlessFullScreen_ = false;
@@ -410,7 +428,20 @@ void FullScreenPresentationController::setActive(bool active) {
         if (!screen) screen = QGuiApplication::primaryScreen();
         if (screen) {
             const QRect bounds = screen->geometry();
-            window_->setGeometry(bounds.adjusted(-1, -1, 1, 1));
+            // Overhang only on an outer edge that does not touch another monitor so we
+            // still avoid DWM independent-flip freezes without bleeding 1 px onto neighbors.
+            int dl = -1, dt = -1, dr = 1, db = 1;
+            const auto screens = QGuiApplication::screens();
+            for (const QScreen* other : screens) {
+                if (other == screen) continue;
+                const QRect og = other->geometry();
+                if (og.right() + 1 == bounds.left() && og.intersects(QRect(bounds.left() - 1, bounds.top(), 1, bounds.height()))) dl = 0;
+                if (og.bottom() + 1 == bounds.top() && og.intersects(QRect(bounds.left(), bounds.top() - 1, bounds.width(), 1))) dt = 0;
+                if (og.left() == bounds.right() + 1 && og.intersects(QRect(bounds.right() + 1, bounds.top(), 1, bounds.height()))) dr = 0;
+                if (og.top() == bounds.bottom() + 1 && og.intersects(QRect(bounds.left(), bounds.bottom() + 1, bounds.width(), 1))) db = 0;
+            }
+            if (dl == 0 && dt == 0 && dr == 0 && db == 0) db = 1;
+            window_->setGeometry(bounds.adjusted(dl, dt, dr, db));
         }
     }
 #else

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QHash>
 #include <QImage>
@@ -57,6 +58,8 @@ class ThumbnailDiskCache final {
     mutable QFile packFile_;
     mutable QFile guardFile_;
     mutable quint64 generation_ = 0;
+    mutable QElapsedTimer missRefreshClock_;
+    mutable qint64 lastMissRefreshMs_ = -1000;
     mutable qint64 nextQuotaCheck_ = 0;
     mutable qint64 packSize_ = 0;
     mutable QMutex readerMutex_;

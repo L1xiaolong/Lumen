@@ -95,7 +95,11 @@ void FileOperationsService::unregisterPane(QObject* owner) {
                            return !entry.owner || entry.owner == owner;
                        }),
         paneObservers_.end());
-    if (hadPanes && paneObservers_.isEmpty()) {
+    historyObservers_.erase(
+        std::remove_if(historyObservers_.begin(), historyObservers_.end(),
+                       [](const GlobalHistoryObserver& entry) { return !entry.context; }),
+        historyObservers_.end());
+    if (hadPanes && paneObservers_.isEmpty() && historyObservers_.isEmpty()) {
         undoHistory_.clear();
         redoHistory_.clear();
     }
@@ -116,13 +120,13 @@ void FileOperationsService::notifyAvailabilityChanged() {
     for (const auto& pane : panes) {
         if (pane.owner && pane.notifySelectionChanged) pane.notifySelectionChanged();
     }
-    for (auto it = historyObservers_.begin(); it != historyObservers_.end();) {
-        if (!it->context) {
-            it = historyObservers_.erase(it);
-        } else {
-            it->notify();
-            ++it;
-        }
+    historyObservers_.erase(
+        std::remove_if(historyObservers_.begin(), historyObservers_.end(),
+                       [](const GlobalHistoryObserver& entry) { return !entry.context; }),
+        historyObservers_.end());
+    const auto observers = historyObservers_;
+    for (const auto& observer : observers) {
+        if (observer.context && observer.notify) observer.notify();
     }
 }
 
@@ -440,46 +444,51 @@ bool FileOperationsService::renameFileWithUndo(const QString& source, const QStr
     return true;
 }
 
+int FileOperationsService::trashFilesOnly(const QStringList& paths, QStringList& errors,
+                                          FileUndoItems& outItems) {
+    for (const QString& path : paths) {
+        auto trashed = trashItem(path, errors);
+        if (trashed.isEmpty()) continue;
+        const bool directory = trashed.first().trashEntry.isDir();
+        outItems.append({{}, path,
+                         [path, saved = std::move(trashed), restored = false]() mutable {
+                             if (!restored) {
+                                 const auto error = restoreTrashedItem(saved);
+                                 if (error.isEmpty()) restored = true;
+                                 return error;
+                             }
+                             for (const auto& item : saved) {
+                                 const QFileInfo current(item.originalPath);
+                                 if (current.isSymLink() || !current.exists() ||
+                                     current.birthTime() != item.trashEntry.birthTime() ||
+                                     current.lastModified() != item.trashEntry.lastModified() ||
+                                     current.size() != item.trashEntry.size()) {
+                                     return QCoreApplication::translate(
+                                         "FileOperations", "The restored item has changed.");
+                                 }
+                             }
+                             QStringList failures;
+                             auto next = trashItem(path, failures);
+                             if (!failures.isEmpty()) {
+                                 if (!next.isEmpty()) failures.append(restoreTrashedItem(next));
+                                 return failures.join(QLatin1Char('\n'));
+                             }
+                             saved = std::move(next);
+                             restored = false;
+                             return QString{};
+                         },
+                         {}, {}, directory});
+    }
+    return static_cast<int>(outItems.size());
+}
+
 int FileOperationsService::trashFilesWithUndo(const QStringList& paths, QStringList& errors) {
     if (conflictsWithActiveOperations(paths)) {
         errors.append(transformInProgressMessage());
         return 0;
     }
     FileUndoItems items;
-    for (const QString& path : paths) {
-        auto trashed = trashItem(path, errors);
-        if (trashed.isEmpty()) continue;
-        const bool directory = trashed.first().trashEntry.isDir();
-        items.append({{}, path,
-                      [path, saved = std::move(trashed), restored = false]() mutable {
-                          if (!restored) {
-                              const auto error = restoreTrashedItem(saved);
-                              if (error.isEmpty()) restored = true;
-                              return error;
-                          }
-                          for (const auto& item : saved) {
-                              const QFileInfo current(item.originalPath);
-                              if (current.isSymLink() || !current.exists() ||
-                                  current.birthTime() != item.trashEntry.birthTime() ||
-                                  current.lastModified() != item.trashEntry.lastModified() ||
-                                  current.size() != item.trashEntry.size()) {
-                                  return QCoreApplication::translate(
-                                      "FileOperations", "The restored item has changed.");
-                              }
-                          }
-                          QStringList failures;
-                          auto next = trashItem(path, failures);
-                          if (!failures.isEmpty()) {
-                              if (!next.isEmpty()) failures.append(restoreTrashedItem(next));
-                              return failures.join(QLatin1Char('\n'));
-                          }
-                          saved = std::move(next);
-                          restored = false;
-                          return QString{};
-                      },
-                      {}, {}, directory});
-    }
-    const int count = static_cast<int>(items.size());
+    const int count = trashFilesOnly(paths, errors, items);
     recordUndo(FileUndoKind::Trash, std::move(items));
     return count;
 }

@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QReadLocker>
 #include <QReadWriteLock>
 #include <QRegularExpression>
@@ -61,6 +63,10 @@ QVariantMap toMap(const RawImageParameters& parameters) {
     values.insert(QStringLiteral("range"), static_cast<int>(parameters.range));
     values.insert(QStringLiteral("orientation"), static_cast<int>(parameters.orientation));
     values.insert(QStringLiteral("blackLevel"), parameters.blackLevel);
+    values.insert(QStringLiteral("cbo0"), parameters.channelBlackOffsets[0]);
+    values.insert(QStringLiteral("cbo1"), parameters.channelBlackOffsets[1]);
+    values.insert(QStringLiteral("cbo2"), parameters.channelBlackOffsets[2]);
+    values.insert(QStringLiteral("cbo3"), parameters.channelBlackOffsets[3]);
     values.insert(QStringLiteral("whiteLevel"), parameters.whiteLevel);
     values.insert(QStringLiteral("demosaic"), parameters.demosaic);
     values.insert(QStringLiteral("colorRendering"), parameters.colorRendering);
@@ -134,6 +140,12 @@ std::optional<RawImageParameters> fromMap(const QVariantMap& values) {
     result.orientation =
         static_cast<ImageOrientation>(values.value(QStringLiteral("orientation"), 0).toInt());
     result.blackLevel = values.value(QStringLiteral("blackLevel")).toInt();
+    result.channelBlackOffsets = {
+        values.value(QStringLiteral("cbo0"), 0).toInt(),
+        values.value(QStringLiteral("cbo1"), 0).toInt(),
+        values.value(QStringLiteral("cbo2"), 0).toInt(),
+        values.value(QStringLiteral("cbo3"), 0).toInt(),
+    };
     result.whiteLevel = values.value(QStringLiteral("whiteLevel")).toInt();
     result.demosaic = values.value(QStringLiteral("demosaic"), false).toBool();
     result.colorRendering = values.value(QStringLiteral("colorRendering"), true).toBool();
@@ -265,9 +277,11 @@ void RawPresetStore::preload() {
 
 std::optional<RawImageParameters> RawPresetStore::loadForFile(const QString& path) {
     QFile sidecar(sidecarPath(path));
-    if (sidecar.open(QIODevice::ReadOnly)) {
+    constexpr qint64 kMaxSidecarBytes = 1024 * 1024;
+    if (sidecar.open(QIODevice::ReadOnly) && sidecar.size() > 0 &&
+        sidecar.size() <= kMaxSidecarBytes) {
         QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(sidecar.readAll(), &parseError);
+        const QJsonDocument document = QJsonDocument::fromJson(sidecar.read(kMaxSidecarBytes), &parseError);
         if (parseError.error == QJsonParseError::NoError && document.isObject()) {
             const QJsonObject root = document.object();
             if (root.value(QStringLiteral("version")).toInt() == 1) {
@@ -347,7 +361,19 @@ std::optional<RawImageParameters> matchFilenameRule(
         if (!rule.enabled) {
             continue;
         }
-        const QRegularExpression expression(QRegularExpression::anchoredPattern(rule.pattern));
+        static QMutex regexMutex;
+        static QHash<QString, QRegularExpression> regexCache;
+        QRegularExpression expression;
+        {
+            const QMutexLocker lock(&regexMutex);
+            auto it = regexCache.constFind(rule.pattern);
+            if (it == regexCache.cend()) {
+                if (regexCache.size() >= 128) regexCache.clear();
+                it = regexCache.insert(
+                    rule.pattern, QRegularExpression(QRegularExpression::anchoredPattern(rule.pattern)));
+            }
+            expression = it.value();
+        }
         const auto match = expression.match(fileName);
         if (!expression.isValid() || !match.hasMatch()) {
             continue;

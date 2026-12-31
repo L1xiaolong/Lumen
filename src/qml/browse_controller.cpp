@@ -4,6 +4,7 @@
 #include "qml/directory_session_service.h"
 #include "qml/file_catalog_bus.h"
 #include "qml/file_operations_service.h"
+#include "qml/preferences_store.h"
 
 #include "core/comparison_pixel_probe.h"
 #include "core/format_utils.h"
@@ -120,8 +121,9 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     connect(scanBatchTimer_, &QTimer::timeout, this, [this] {
         QElapsedTimer budget; budget.start();
         const bool firstContent = thumbnailModel_->rowCount() == 0;
+        filterModel_->setDynamicSortFilter(false);
         do {
-            const qsizetype count = std::min<qsizetype>(32, pendingScanFiles_.size() - pendingScanOffset_);
+            const qsizetype count = std::min<qsizetype>(64, pendingScanFiles_.size() - pendingScanOffset_);
             if (count <= 0) break;
             thumbnailModel_->appendFiles(pendingScanFiles_.mid(pendingScanOffset_, count));
 
@@ -137,7 +139,7 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                 diagnostics::startupContext({{"items", thumbnailModel_->rowCount()}}), true);
         }
         if (pendingScanOffset_ < pendingScanFiles_.size()) {
-            if (pendingScanOffset_ >= 192) {
+            if (pendingScanOffset_ >= 256) {
                 pendingScanFiles_ = pendingScanFiles_.mid(pendingScanOffset_);
                 for (auto& end : pendingScanBatchEnds_) end -= pendingScanOffset_;
                 pendingScanOffset_ = 0;
@@ -145,7 +147,12 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
             scanBatchTimer_->start(0);
         }
         else {
+            filterModel_->setDynamicSortFilter(true);
             pendingScanFiles_.clear(); pendingScanOffset_ = 0; pendingScanBatchEnds_.clear();
+            if (auto pending = std::exchange(pendingScanFinish_, std::nullopt)) {
+                finishScan(pending->directory, pending->files, pending->generation);
+                return;
+            }
             if (snapshotReconcilePending_ || rescanAfterDrain_) {
                 snapshotReconcilePending_ = false;
                 rescanAfterDrain_ = false;
@@ -250,57 +257,11 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
                     return;
                 }
                 if (incrementalScan_ && pendingScanOffset_ < pendingScanFiles_.size()) {
-                    QTimer::singleShot(0, this, [this, directory, files, generation] {
-                        emit scanner_->scanFinished(directory, files, generation);
-                    });
+                    pendingScanFinish_ = PendingScanFinish{directory, files, generation};
+                    if (!scanBatchTimer_->isActive()) scanBatchTimer_->start(0);
                     return;
                 }
-
-                diagnostics::event(diagnostics::Level::Info, diagnostics::browse(), QStringLiteral("directory.scan_complete"),
-                    {{"directory", diagnostics::fileId(directory)}, {"generation", static_cast<qint64>(generation)},
-                     {"items", files.size()}, {"elapsedMs", diagnostics::startupElapsedMs()}}, true);
-                // Persist the confirmed listing so the next launch can present this folder
-                // instantly while this same scan reconciles it. Remote folders stay uncached:
-                // their listings arrive through the network path with preparedFiles instead.
-                if (!networkAccess_->isRemote(directory)) {
-                    snapshotStore_->saveAsync(directory, files);
-                }
-                registerPendingDirectoryWatcher();
-                setScanning(false);
-                emit contentSettled();
-                if (!incrementalScan_) {
-                    bool galleryFileChanged = false;
-                    if (!galleryPath_.isEmpty()) {
-                        const auto& previous = thumbnailModel_->files();
-                        const auto old = std::find_if(previous.cbegin(), previous.cend(),
-                            [this](const ImageFileRecord& file) { return file.path == galleryPath_; });
-                        const auto updated = std::find_if(files.cbegin(), files.cend(),
-                            [this](const ImageFileRecord& file) { return file.path == galleryPath_; });
-                        galleryFileChanged = old != previous.cend() &&
-                            (updated == files.cend() || old->fileSize != updated->fileSize ||
-                             old->modifiedAt != updated->modifiedAt);
-                    }
-                    thumbnailModel_->updateFiles(files);
-                    if (galleryFileChanged) {
-                        const QString path = galleryPath_;
-                        setGalleryPath({});
-                        if (QFileInfo::exists(path)) setGalleryPath(path);
-                    }
-                    if (!galleryPath_.isEmpty() && QFileInfo::exists(galleryPath_) &&
-                        !directoryWatcher_->files().contains(galleryPath_)) {
-                        directoryWatcher_->addPath(galleryPath_);
-                    }
-                }
-                QStringList existing;
-                for (const QString& path : std::as_const(selectedPaths_)) {
-                    if (QFileInfo::exists(path)) {
-                        existing.append(path);
-                    }
-                }
-                updateSelection(existing);
-                setStatusText(selectionStatusText());
-
-                rememberRecentImageFolder(files);
+                finishScan(directory, files, generation);
             });
     refreshTimer_->setSingleShot(true);
     refreshTimer_->setInterval(250);
@@ -341,6 +302,18 @@ void BrowseController::initialize(const QString& initialDirectory, bool startEmp
     connect(loader_, &ImageLoader::rawPresetsChanged, this, [this, reloadGallery] {
         if (RawPresetStore::isHeaderlessImage(galleryPath_) && !loader_->rawParameters(galleryPath_))
             reloadGallery();
+    });
+    connect(&FileCatalogBus::instance(), &FileCatalogBus::fileEdited, this,
+            [this](const QString& editedPath) {
+        if (publishingEditedPaths_.contains(editedPath)) return;
+        const QString clean = QFileInfo(editedPath).absoluteFilePath();
+        if (thumbnailModel_->rowForPath(clean) >= 0) {
+            thumbnailModel_->invalidateThumbnail(clean);
+        }
+        if (galleryPath_ == clean) {
+            setGalleryPath({});
+            setGalleryPath(clean);
+        }
     });
 
     if (startEmpty) {
@@ -474,16 +447,8 @@ QSize BrowseController::selectedImageSize() const {
     if (galleryPath_ == path && galleryImageSize_.isValid()) return galleryImageSize_;
     if (const QSize cached = thumbnailModel_->dimensionsForPath(path); cached.isValid()) return cached;
     if (selectedProbePath_ == path && selectedProbeSize_.isValid()) return selectedProbeSize_;
-    if (RawImageDecoder::isRockchipRaw(path)) {
-        const auto raw = RawImageDecoder::rockchipParameters(path);
-        return raw ? raw->size : QSize{};
-    }
-    if (RawPresetStore::isHeaderlessImage(path)) {
-        auto raw = loader_->rawParameters(path);
-        if (!raw) raw = RawPresetStore::resolveForFile(QFileInfo(path));
-        return raw ? raw->size : QSize{};
-    }
-    return QImageReader(path).size();
+    // probeSingleSelectionAsync() resolves RAW/RKRAW/QImageReader headers off the GUI thread.
+    return {};
 }
 
 void BrowseController::openDirectory(const QString& path) {
@@ -498,9 +463,11 @@ void BrowseController::clearDirectory() {
     ++scanGeneration_;
     scanner_->cancel();
     scanBatchTimer_->stop();
+    filterModel_->setDynamicSortFilter(true);
     pendingScanFiles_.clear();
     pendingScanOffset_ = 0;
     pendingScanBatchEnds_.clear();
+    pendingScanFinish_.reset();
     snapshotReconcilePending_ = false;
     rescanAfterDrain_ = false;
     setScanning(false);
@@ -554,13 +521,12 @@ void BrowseController::openRecentDirectory(const QString& path) {
 }
 
 void BrowseController::removeRecentDirectory(const QString& path) {
-    QSettings settings;
     if (recentFolders_.removeAll(path) > 0) {
-        settings.setValue(QStringLiteral("browser/recentFolders"), recentFolders_);
+        PreferencesStore::setValue(PreferencesStore::Keys::kBrowserRecentFolders, recentFolders_);
         emit recentFoldersChanged();
     }
     if (recentLocations_.removeAll(path) > 0) {
-        settings.setValue(QStringLiteral("browser/recentLocations"), recentLocations_);
+        PreferencesStore::setValue(PreferencesStore::Keys::kBrowserRecentLocations, recentLocations_);
         emit recentLocationsChanged();
     }
 }
@@ -685,7 +651,9 @@ QString BrowseController::findMatchingFileInDirectory(const QString& sourcePath)
         if (file.fileName.compare(exactName, Qt::CaseInsensitive) == 0)
             return file.path;
         if (stemMatch.isEmpty() && !baseName.isEmpty()) {
-            const QString candidateBase = QFileInfo(file.fileName).completeBaseName();
+            const qsizetype dot = file.fileName.lastIndexOf(QLatin1Char('.'));
+            const QStringView candidateBase = dot > 0
+                ? QStringView(file.fileName).left(dot) : QStringView(file.fileName);
             if (candidateBase.compare(baseName, Qt::CaseInsensitive) == 0)
                 stemMatch = file.path;
         }
@@ -698,8 +666,7 @@ void BrowseController::restoreInitialDirectoryAsync(const QString& initialDirect
     if (directoryRequestGeneration_ != 0) return;
     QString startupDirectory = initialDirectory;
     if (startupDirectory.isEmpty()) {
-        startupDirectory =
-            QSettings().value(QStringLiteral("browser/lastDirectory"), QDir::homePath()).toString();
+        startupDirectory = PreferencesStore::lastDirectory(QDir::homePath());
     }
     diagnostics::event(diagnostics::Level::Info, diagnostics::startup(),
         QStringLiteral("directory.restore_start"),
@@ -821,7 +788,7 @@ QString BrowseController::navigateToTypedPath(const QString& path) {
 void BrowseController::clearRecentLocations() {
     if (recentLocations_.isEmpty()) return;
     recentLocations_.clear();
-    QSettings().remove(QStringLiteral("browser/recentLocations"));
+    PreferencesStore::remove(PreferencesStore::Keys::kBrowserRecentLocations);
     emit recentLocationsChanged();
 }
 
@@ -1020,12 +987,10 @@ void BrowseController::setDetailsColumnWidth(int column, int width) {
         if (detailsColumnWidths_.value(columnKey).toInt() == width) return;
         detailsColumnWidths_.insert(columnKey, width);
     }
-    QSettings settings;
-    const QString settingsKey = QStringLiteral("browser/detailsColumnWidths");
-    auto savedWidths = settings.value(settingsKey).toMap();
+    auto savedWidths = PreferencesStore::value(PreferencesStore::Keys::kBrowserDetailsColumnWidths).toMap();
     if (width <= 0) savedWidths.remove(columnKey);
     else savedWidths.insert(columnKey, width);
-    settings.setValue(settingsKey, savedWidths);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserDetailsColumnWidths, savedWidths);
     emit detailsColumnWidthsChanged();
 }
 
@@ -1036,9 +1001,8 @@ void BrowseController::applySorting(int mode, bool descending) {
     }
     filterModel_->setSorting(static_cast<BrowserSortMode>(mode),
                              descending ? Qt::DescendingOrder : Qt::AscendingOrder);
-    QSettings settings;
-    settings.setValue(QStringLiteral("browser/sortMode"), mode);
-    settings.setValue(QStringLiteral("browser/sortDescending"), descending);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserSortMode, mode);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserSortDescending, descending);
     emit currentSubfoldersChanged();
     emit sortModeChanged();
 }
@@ -1236,28 +1200,55 @@ bool BrowseController::copyModifierPressed() const {
 }
 
 int BrowseController::fileDropAction(const QList<QUrl>& urls, const QString& directory, bool copy) const {
-    const auto paths = DirectorySessionService::localDropPaths(urls);
-    if (paths.isEmpty() || !isAvailableFolder(directory)) return Qt::IgnoreAction;
-    const auto target = DirectorySessionService::dropPathIdentity(directory);
-    bool allAlreadyHere = true;
-    for (const auto& path : paths) {
-        const QFileInfo source(path);
-        if (!source.exists()) return Qt::IgnoreAction;
-        if (source.isDir()) {
-            const auto key = DirectorySessionService::dropPathIdentity(path);
-            const auto prefix = key.endsWith('/') ? key : key + '/';
-            if (target == key || target.startsWith(prefix)) return Qt::IgnoreAction;
-        }
-        if (DirectorySessionService::dropPathIdentity(source.absolutePath()) != target) allAlreadyHere = false;
+    const auto dragKeys = FileOperationsService::instance().activeFileDragPaths();
+    if (!dropActionClock_.isValid()) dropActionClock_.start();
+    const qint64 now = dropActionClock_.elapsed();
+    if (!dragKeys.isEmpty() && dropActionCache_.timestampMs > 0 &&
+        now - dropActionCache_.timestampMs < 250 &&
+        dropActionCache_.directory == directory &&
+        dropActionCache_.copy == copy &&
+        dropActionCache_.dragKeys == dragKeys) {
+        return dropActionCache_.action;
     }
-    if (allAlreadyHere) return Qt::IgnoreAction;
-    // Native drags may have a null QML source. Only move a live, in-process selection.
-    if (copy || !isInternalFileDrag(urls)) return Qt::CopyAction;
-    const QStorageInfo volume(directory);
-    if (!volume.isValid() || !volume.isReady()) return Qt::CopyAction;
-    for (const auto& path : paths)
-        if (QStorageInfo(path) != volume) return Qt::CopyAction;
-    return Qt::MoveAction;
+    int action = Qt::IgnoreAction;
+    const auto paths = DirectorySessionService::localDropPaths(urls);
+    if (!paths.isEmpty() && isAvailableFolder(directory)) {
+        const auto target = DirectorySessionService::dropPathIdentity(directory);
+        bool allAlreadyHere = true;
+        bool valid = true;
+        for (const auto& path : paths) {
+            const QFileInfo source(path);
+            if (!source.exists()) { valid = false; break; }
+            if (source.isDir()) {
+                const auto key = DirectorySessionService::dropPathIdentity(path);
+                const auto prefix = key.endsWith('/') ? key : key + '/';
+                if (target == key || target.startsWith(prefix)) { valid = false; break; }
+            }
+            if (DirectorySessionService::dropPathIdentity(source.absolutePath()) != target)
+                allAlreadyHere = false;
+        }
+        if (valid && !allAlreadyHere) {
+            // Native drags may have a null QML source. Only move a live, in-process selection.
+            if (copy || !isInternalFileDrag(urls)) {
+                action = Qt::CopyAction;
+            } else {
+                const QStorageInfo volume(directory);
+                action = (volume.isValid() && volume.isReady()) ? Qt::MoveAction : Qt::CopyAction;
+                if (action == Qt::MoveAction) {
+                    for (const auto& path : paths) {
+                        if (QStorageInfo(path) != volume) {
+                            action = Qt::CopyAction;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!dragKeys.isEmpty()) {
+        dropActionCache_ = {directory, dragKeys, copy, action, now};
+    }
+    return action;
 }
 
 void BrowseController::dropFiles(const QList<QUrl>& urls, const QString& directory, bool copy) {
@@ -1420,36 +1411,73 @@ void BrowseController::moveSelectedToTrash() {
 }
 
 QString BrowseController::moveSelectedToTrashConfirmed() {
-    if (FileOperationsService::instance().conflictsWithActiveOperations(selectedPaths_)) {
+    auto& fileOps = FileOperationsService::instance();
+    if (fileOps.conflictsWithActiveOperations(selectedPaths_)) {
         const QString msg = FileOperationsService::transformInProgressMessage();
         setStatusText(msg);
         return msg;
     }
     if (selectedPaths_.isEmpty()) return {};
-    const int requestedCount = static_cast<int>(selectedPaths_.size());
+    const QStringList paths = selectedPaths_;
+    const int requestedCount = static_cast<int>(paths.size());
     const QString operation = diagnostics::operationId();
-    diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("trash.begin"), {{"operation", operation}, {"count", requestedCount}}, true);
-    QStringList failures;
-    QStringList directories;
-    QStringList filesToTrash;
-    for (const auto& path : std::as_const(selectedPaths_)) {
-        if (QFileInfo(path).isDir()) directories.append(path);
-        else filesToTrash.append(path);
-    }
-    const int trashed = trashFilesWithUndo(selectedPaths_, failures);
-    for (const auto& path : directories)
-        if (!QFileInfo::exists(path)) emit folderRelocated(path, {});
-    for (const auto& path : filesToTrash)
-        if (!QFileInfo::exists(path)) FileCatalogBus::instance().publishRemoved(path);
-    clearSelection();
-    rescanCurrentDirectory();
-    if (!failures.isEmpty()) {
-        const QString message = failures.join(QLatin1Char('\n'));
-        setStatusText(message);
-        return message;
-    }
-    diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("trash.complete"), {{"operation", operation}, {"count", requestedCount}}, true);
-    setStatusText(QCoreApplication::translate("mvpview::BrowseController", "Moved %1 item(s) to Trash").arg(trashed));
+    diagnostics::event(diagnostics::Level::Info, diagnostics::files(), QStringLiteral("trash.begin"),
+                       {{"operation", operation}, {"count", requestedCount}}, true);
+    beginImageOperation(paths, tr("Moving %1 item(s) to Trash…").arg(requestedCount));
+    const auto guard = dispatchGuard_;
+    transferPool_.start([guard, paths, operation, requestedCount] {
+        QStringList failures;
+        QStringList directories;
+        QStringList filesToTrash;
+        for (const auto& path : paths) {
+            if (QFileInfo(path).isDir()) directories.append(path);
+            else filesToTrash.append(path);
+        }
+        FileUndoItems undoItems;
+        const int trashed = FileOperationsService::trashFilesOnly(paths, failures, undoItems);
+        QStringList removedDirectories;
+        for (const auto& path : directories) {
+            if (!QFileInfo::exists(path)) removedDirectories.append(path);
+        }
+        QStringList removedFiles;
+        for (const auto& path : filesToTrash) {
+            if (!QFileInfo::exists(path)) removedFiles.append(path);
+        }
+        auto* app = QCoreApplication::instance();
+        if (!app) return;
+        QMetaObject::invokeMethod(app,
+            [guard, operation, requestedCount, trashed,
+             failures = std::move(failures),
+             undoItems = std::move(undoItems),
+             removedDirectories = std::move(removedDirectories),
+             removedFiles = std::move(removedFiles)]() mutable {
+                BrowseController* self = nullptr;
+                {
+                    const QMutexLocker lock(&guard->mutex);
+                    self = guard->target;
+                }
+                auto& service = FileOperationsService::instance();
+                if (self) self->finishImageOperation();
+                else service.clearImageOperationPaths();
+                if (!undoItems.isEmpty()) service.recordUndo(FileUndoKind::Trash, std::move(undoItems));
+                else service.notifyAvailabilityChanged();
+                if (!self) return;
+                for (const auto& path : removedDirectories) emit self->folderRelocated(path, {});
+                for (const auto& path : removedFiles) FileCatalogBus::instance().publishRemoved(path);
+                self->clearSelection();
+                self->rescanCurrentDirectory();
+                if (!failures.isEmpty()) {
+                    const QString message = failures.join(QLatin1Char('\n'));
+                    self->setStatusText(message);
+                    return;
+                }
+                diagnostics::event(diagnostics::Level::Info, diagnostics::files(),
+                                   QStringLiteral("trash.complete"),
+                                   {{"operation", operation}, {"count", requestedCount}}, true);
+                self->setStatusText(QCoreApplication::translate("mvpview::BrowseController",
+                                                                "Moved %1 item(s) to Trash").arg(trashed));
+            }, Qt::QueuedConnection);
+    });
     return {};
 }
 
@@ -1838,7 +1866,9 @@ void BrowseController::refreshTransformedPaths(const QStringList& paths) {
             setGalleryPath(path);
         }
         emit imageTransformed(path);
+        publishingEditedPaths_.insert(path);
         FileCatalogBus::instance().publishEdited(path);
+        publishingEditedPaths_.remove(path);
     }
     rescanCurrentDirectory();
 }
@@ -1993,7 +2023,7 @@ void BrowseController::setGridCellWidth(int width) {
         return;
     }
     gridCellWidth_ = width;
-    QSettings().setValue(QStringLiteral("browser/qmlGridCellWidth"), gridCellWidth_);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserGridCellWidth, gridCellWidth_);
     emit gridCellWidthChanged();
 }
 
@@ -2134,9 +2164,8 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     recentLocations_.prepend(currentDirectory_);
     while (recentLocations_.size() > 12) recentLocations_.removeLast();
     {
-        QSettings settings;
-        settings.setValue(QStringLiteral("browser/lastDirectory"), currentDirectory_);
-        settings.setValue(QStringLiteral("browser/recentLocations"), recentLocations_);
+        PreferencesStore::setLastDirectory(currentDirectory_);
+        PreferencesStore::setValue(PreferencesStore::Keys::kBrowserRecentLocations, recentLocations_);
         // The previous folder's offset was the last one reported before this navigation.
         persistViewportScrollPositions();
     }
@@ -2173,7 +2202,9 @@ void BrowseController::applyDirectory(const QString& path, bool addToHistory,
     // cover any change inside this window.
     pendingWatcherDirectory_ = currentDirectory_;
     scanBatchTimer_->stop();
+    filterModel_->setDynamicSortFilter(true);
     pendingScanFiles_.clear(); pendingScanOffset_ = 0; pendingScanBatchEnds_.clear();
+    pendingScanFinish_.reset();
     thumbnailModel_->setFiles({});
     incrementalScan_ = true;
     snapshotReconcilePending_ = false;
@@ -2225,8 +2256,56 @@ void BrowseController::rememberRecentImageFolder(const QVector<ImageFileRecord>&
     recentFolders_.removeAll(currentDirectory_);
     recentFolders_.prepend(currentDirectory_);
     while (recentFolders_.size() > 8) recentFolders_.removeLast();
-    QSettings().setValue(QStringLiteral("browser/recentFolders"), recentFolders_);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserRecentFolders, recentFolders_);
     emit recentFoldersChanged();
+}
+
+void BrowseController::finishScan(const QString& directory, const QVector<ImageFileRecord>& files,
+                                quint64 generation) {
+    diagnostics::event(diagnostics::Level::Info, diagnostics::browse(), QStringLiteral("directory.scan_complete"),
+        {{"directory", diagnostics::fileId(directory)}, {"generation", static_cast<qint64>(generation)},
+         {"items", files.size()}, {"elapsedMs", diagnostics::startupElapsedMs()}}, true);
+    if (!networkAccess_->isRemote(directory)) {
+        snapshotStore_->saveAsync(directory, files);
+    }
+    registerPendingDirectoryWatcher();
+    setScanning(false);
+    emit contentSettled();
+    if (!incrementalScan_) {
+        bool galleryFileChanged = false;
+        bool galleryStillExists = false;
+        if (!galleryPath_.isEmpty()) {
+            const auto& previous = thumbnailModel_->files();
+            const auto old = std::find_if(previous.cbegin(), previous.cend(),
+                [this](const ImageFileRecord& file) { return file.path == galleryPath_; });
+            const auto updated = std::find_if(files.cbegin(), files.cend(),
+                [this](const ImageFileRecord& file) { return file.path == galleryPath_; });
+            galleryStillExists = updated != files.cend();
+            galleryFileChanged = old != previous.cend() &&
+                (!galleryStillExists || old->fileSize != updated->fileSize ||
+                 old->modifiedAt != updated->modifiedAt);
+        }
+        thumbnailModel_->updateFiles(files);
+        if (galleryFileChanged) {
+            const QString path = galleryPath_;
+            setGalleryPath({});
+            if (galleryStillExists) setGalleryPath(path);
+        }
+        if (!galleryPath_.isEmpty() && galleryStillExists &&
+            !directoryWatcher_->files().contains(galleryPath_)) {
+            directoryWatcher_->addPath(galleryPath_);
+        }
+    }
+    QStringList existing;
+    existing.reserve(selectedPaths_.size());
+    for (const QString& path : std::as_const(selectedPaths_)) {
+        if (thumbnailModel_->rowForPath(path) >= 0) {
+            existing.append(path);
+        }
+    }
+    updateSelection(existing);
+    setStatusText(selectionStatusText());
+    rememberRecentImageFolder(files);
 }
 
 void BrowseController::rescanCurrentDirectory() {

@@ -10,6 +10,7 @@
 #include "io/raw_preset_store.h"
 #include "io/sequence_image_codec.h"
 #include "io/jxl_exr_decoder.h"
+#include "qml/file_catalog_bus.h"
 #include "qml/properties_export.h"
 
 #include <QDir>
@@ -530,6 +531,10 @@ ImagePropertiesController::ImagePropertiesController(ImageLoader* loader, QObjec
     });
     connect(loader_, &ImageLoader::displayRevisionChanged, this, [this] {
         if (!path_.isEmpty()) reload();
+    });
+    connect(&FileCatalogBus::instance(), &FileCatalogBus::fileEdited, this,
+            [this](const QString& editedPath) {
+        if (!path_.isEmpty() && QFileInfo(editedPath).absoluteFilePath() == path_) reload();
     });
 }
 

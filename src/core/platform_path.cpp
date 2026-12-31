@@ -134,9 +134,9 @@ QString formatWin32LongPath(const QString& path) {
 QString toWin32LongPath(const QString& path) {
     if (path.isEmpty()) return {};
 #ifdef Q_OS_WIN
-    return formatWin32LongPath(QFileInfo(path).absoluteFilePath());
+    return formatWin32LongPath(QDir::cleanPath(QFileInfo(path).absoluteFilePath()));
 #else
-    return QDir::toNativeSeparators(path);
+    return QDir::toNativeSeparators(QDir::cleanPath(path));
 #endif
 }
 

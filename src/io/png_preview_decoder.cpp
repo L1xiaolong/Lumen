@@ -452,6 +452,7 @@ private:
 
 static QImage sampleRaster(const QImage& pixels, QRect region, QSize size) {
     const int bytes = pixels.depth() / 8;
+    if (bytes <= 0) return {};
     QImage image(size, pixels.format());
     if (image.isNull()) return {};
     if (bytes == 1) image.setColorTable(pixels.colorTable());
@@ -471,6 +472,7 @@ static QImage sampleRaster(const QImage& pixels, QRect region, QSize size) {
         }
     }
     if (bytes == 1) image.convertTo(QImage::Format_RGBA8888);
+    if (image.isNull()) return {};
     return image;
 }
 

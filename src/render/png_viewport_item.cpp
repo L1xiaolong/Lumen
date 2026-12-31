@@ -1,8 +1,12 @@
 #include "render/png_viewport_item.h"
 
+#include "core/nominal_gpu_bytes.h"
+#include "core/pixel_memory_ledger.h"
+
 #include <QQuickWindow>
 #include <QSGImageNode>
 #include <QSGTexture>
+#include <rhi/qrhi.h>
 #include <array>
 
 namespace mvpview {
@@ -12,11 +16,34 @@ class TextureLayer : public QSGNode {
 public:
     ~TextureLayer() override { clear(); }
 
-    void setImage(QQuickWindow* window, const QImage& image) {
-        if (key_ == image.cacheKey()) return;
+    void setImage(QQuickWindow* window, const QImage& image, bool smooth,
+                  const std::shared_ptr<PixelMemoryLedger>& gpuLedger) {
+        const bool wantMipmap = smooth && image.width() > 1 && image.height() > 1;
+        if (key_ == image.cacheKey() && mipmapped_ == wantMipmap) return;
         clear();
         key_ = image.cacheKey();
-        if (!image.isNull()) texture_.reset(window->createTextureFromImage(image));
+        mipmapped_ = wantMipmap;
+        if (image.isNull() || !window) return;
+        QImage upload = image;
+        if (auto* rhi = window->rhi()) {
+            const int maxSize = rhi->resourceLimit(QRhi::TextureSizeMax);
+            if (maxSize > 0 && (upload.width() > maxSize || upload.height() > maxSize)) {
+                upload = upload.scaled(QSize(maxSize, maxSize), Qt::KeepAspectRatio,
+                                       Qt::SmoothTransformation);
+            }
+        }
+        const QQuickWindow::CreateTextureOptions opts =
+            wantMipmap ? QQuickWindow::TextureHasMipmaps : QQuickWindow::CreateTextureOptions{};
+        texture_.reset(window->createTextureFromImage(upload, opts));
+        if (texture_) {
+            texture_->setMipmapFiltering(wantMipmap ? QSGTexture::Linear : QSGTexture::None);
+            if (gpuLedger) {
+                PixelStorageFootprint footprint;
+                footprint.addResource(texture_.get(),
+                                      nominalTextureBytes(texture_->textureSize(), 4, 1, wantMipmap));
+                gpuOwnership_.attach(gpuLedger, std::move(footprint));
+            }
+        }
     }
 
     bool available() const { return bool(texture_); }
@@ -50,10 +77,13 @@ private:
             node = nullptr;
         }
         texture_.reset();
+        gpuOwnership_ = {};
     }
 
     qint64 key_ = 0;
+    bool mipmapped_ = false;
     std::unique_ptr<QSGTexture> texture_;
+    PixelMemoryOwnership gpuOwnership_;
     std::array<QSGImageNode*, 4> nodes_{};
 };
 
@@ -82,6 +112,10 @@ PngViewportItem::~PngViewportItem() {
     disconnect(this, &QQuickItem::windowChanged, this, &PngViewportItem::refreshViewport);
 }
 
+void PngViewportItem::releaseResources() {
+    viewport_.setView({}, 0, 0);
+}
+
 void PngViewportItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) {
     QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) refreshViewport();
@@ -93,6 +127,7 @@ void PngViewportItem::itemChange(ItemChange change, const ItemChangeData& data) 
 }
 
 void PngViewportItem::refreshViewport() {
+    viewport_.setPixelLedger(raster_.pixelLedger.lock());
     viewport_.setSource(raster_);
     QRect region;
     double scale = 0;
@@ -110,12 +145,14 @@ void PngViewportItem::refreshViewport() {
 
 QSGNode* PngViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
     const QRectF target = imageRect_.intersected(boundingRect());
-    if (target.isEmpty()) {
+    if (!isVisible() || target.isEmpty()) {
         delete oldNode;
         return nullptr;
     }
+    const auto ledger = raster_.pixelLedger.lock();
+    const auto gpuLedger = ledger ? ledger->gpuResources() : nullptr;
     auto* node = oldNode ? static_cast<ViewportNode*>(oldNode) : new ViewportNode;
-    node->overview().setImage(window(), preview_);
+    node->overview().setImage(window(), preview_, smooth(), gpuLedger);
     const auto& detail = viewport_.detail();
     QRectF detailRect;
     const bool showDetail = !detail.image.isNull() && !raster_.isNull() &&
@@ -126,10 +163,10 @@ QSGNode* PngViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*
         const auto& r = detail.region;
         detailRect = QRectF(imageRect_.x() + r.x() * sx, imageRect_.y() + r.y() * sy,
                             r.width() * sx, r.height() * sy);
-        node->detail().setImage(window(), detail.image);
+        node->detail().setImage(window(), detail.image, smooth(), gpuLedger);
     } else {
         // Release the GPU detail texture immediately whenever zoomed back out to overview.
-        node->detail().setImage(window(), {});
+        node->detail().setImage(window(), {}, false, nullptr);
     }
     const QRectF patch = node->detail().available() ? detailRect.intersected(target) : QRectF{};
     const auto filter = smooth() ? QSGTexture::Linear : QSGTexture::Nearest;

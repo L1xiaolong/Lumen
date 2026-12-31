@@ -283,10 +283,10 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
     const int dstW = size.width();
     const int dstH = size.height();
     if (input.depth() > 32) {
-        const QImage source = input.format() == QImage::Format_RGBA64
-            ? input : input.convertToFormat(QImage::Format_RGBA64);
+        const QImage source = input.format() == QImage::Format_RGBA64_Premultiplied
+            ? input : input.convertToFormat(QImage::Format_RGBA64_Premultiplied);
         if (source.isNull()) return {};
-        QImage result(size, QImage::Format_RGBA64);
+        QImage result(size, QImage::Format_RGBA64_Premultiplied);
         if (result.isNull()) return {};
         const auto xTaps = buildCubicTaps(source.width(), dstW);
         const auto yTaps = buildCubicTaps(source.height(), dstH);
@@ -343,13 +343,16 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
             }
         });
         result.setColorSpace(source.colorSpace());
-        return result;
+        result.setDotsPerMeterX(input.dotsPerMeterX());
+        result.setDotsPerMeterY(input.dotsPerMeterY());
+        return input.format() == QImage::Format_RGBA64_Premultiplied
+            ? result : result.convertToFormat(QImage::Format_RGBA64);
     }
 
-    const QImage source = input.format() == QImage::Format_RGBA8888
-        ? input : input.convertToFormat(QImage::Format_RGBA8888);
+    const QImage source = input.format() == QImage::Format_RGBA8888_Premultiplied
+        ? input : input.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
     if (source.isNull()) return {};
-    QImage result(size, QImage::Format_RGBA8888);
+    QImage result(size, QImage::Format_RGBA8888_Premultiplied);
     if (result.isNull()) return {};
     const auto xTaps = buildCubicTaps(source.width(), dstW);
     const auto yTaps = buildCubicTaps(source.height(), dstH);
@@ -407,7 +410,10 @@ QImage bicubicImage(const QImage& input, const QSize& size) {
         }
     });
     result.setColorSpace(source.colorSpace());
-    return result;
+    result.setDotsPerMeterX(input.dotsPerMeterX());
+    result.setDotsPerMeterY(input.dotsPerMeterY());
+    return input.format() == QImage::Format_RGBA8888_Premultiplied
+        ? result : result.convertToFormat(QImage::Format_RGBA8888);
 }
 
 QString writeEncoded(const QString& path, const QImage& image) {
@@ -897,9 +903,11 @@ QString ImageTransformer::rotate(const QString& path, QuarterTurn direction,
                                  const std::optional<RawImageParameters>& raw) {
     if (!supportsEditing(path))
         return QCoreApplication::translate("FileOperations", "This image format is read-only.");
+    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
+    if (!rockchip && !raw && RawPresetStore::isHeaderlessImage(path))
+        return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
     const bool createdBackup = !canRestore(path);
     if (const QString error = ensureBackup(path); !error.isEmpty()) return error;
-    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
     if (!rockchip && raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
         QString backupError;
         if (!RawPresetStore::saveSidecar(backupPath(path), *raw, &backupError)) {
@@ -950,9 +958,11 @@ QString ImageTransformer::resize(const QString& path, const QSize& size,
     if (size.isEmpty()) return QCoreApplication::translate("FileOperations", "Width and height must be greater than zero.");
     if (static_cast<qint64>(size.width()) * size.height() > 250'000'000)
         return QCoreApplication::translate("FileOperations", "The requested image exceeds the 250-megapixel safety limit.");
+    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
+    if (!rockchip && !raw && RawPresetStore::isHeaderlessImage(path))
+        return QCoreApplication::translate("FileOperations", "Configure the RAW/YUV dimensions and pixel format first.");
     const bool createdBackup = !canRestore(path);
     if (const QString error = ensureBackup(path); !error.isEmpty()) return error;
-    const bool rockchip = RawImageDecoder::isRockchipRaw(path);
     if (!rockchip && raw && !QFileInfo::exists(RawPresetStore::sidecarPath(backupPath(path)))) {
         QString backupError;
         if (!RawPresetStore::saveSidecar(backupPath(path), *raw, &backupError)) {

@@ -131,7 +131,13 @@ class BrowseController final : public QObject {
     [[nodiscard]] QImage galleryRasterPreview() const {
         return galleryHasRasterPreview() ? *galleryFrame_->qImage() : QImage{};
     }
-    [[nodiscard]] QVariant galleryRaster() const { return QVariant::fromValue(galleryFrame_ ? galleryFrame_->mappedPixels : PngRaster{}); }
+    [[nodiscard]] QVariant galleryRaster() const {
+        if (!galleryFrame_) return QVariant::fromValue(PngRaster{});
+        PngRaster raster = galleryFrame_->mappedPixels;
+        if (const auto ledger = galleryFrame_->pixelOwnership.ledger())
+            raster.pixelLedger = ledger;
+        return QVariant::fromValue(raster);
+    }
     [[nodiscard]] bool galleryFullResolution() const { return galleryFullResolution_; }
     [[nodiscard]] QString galleryInfoText() const { return galleryInfoText_; }
     [[nodiscard]] bool canEditRaw() const;
@@ -364,9 +370,27 @@ class BrowseController final : public QObject {
     ThumbnailFilterProxyModel* filterModel_ = nullptr;
     QFileSystemWatcher* directoryWatcher_ = nullptr;
     QTimer* scanBatchTimer_ = nullptr;
+    void finishScan(const QString& directory, const QVector<ImageFileRecord>& files,
+                    quint64 generation);
+    struct PendingScanFinish {
+        QString directory;
+        QVector<ImageFileRecord> files;
+        quint64 generation = 0;
+    };
+    struct DropActionCache {
+        QString directory;
+        QStringList dragKeys;
+        bool copy = false;
+        int action = Qt::IgnoreAction;
+        qint64 timestampMs = 0;
+    };
     QVector<ImageFileRecord> pendingScanFiles_;
     std::deque<qsizetype> pendingScanBatchEnds_;
     qsizetype pendingScanOffset_ = 0;
+    std::optional<PendingScanFinish> pendingScanFinish_;
+    QSet<QString> publishingEditedPaths_;
+    mutable DropActionCache dropActionCache_;
+    mutable QElapsedTimer dropActionClock_;
     QTimer* filterTimer_ = nullptr;
     QTimer* derivedSignalsTimer_ = nullptr;
     bool pendingSubfoldersSignal_ = false;

@@ -41,6 +41,7 @@ struct CachedMetadata {
 };
 
 QString cacheKey(const ImageMetadata& metadata) {
+    if (metadata.path.isEmpty()) return {};
     return QStringLiteral("%1:%2:%3:%4")
         .arg(metadata.path.size())
         .arg(metadata.path)
@@ -436,7 +437,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     // decoding deterministic until profiling justifies a narrower lock.
     static QCache<QString, CachedMetadata> cache(kMaximumCachedMetadataKiB);
     const QString key = cacheKey(metadata);
-    {
+    if (!key.isEmpty()) {
         const std::scoped_lock lock(exiv2MetadataMutex());
         if (const CachedMetadata* cached = cache.object(key)) {
             applyCached(*cached, metadata);
@@ -445,15 +446,17 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     }
     const bool readTags = readNativeMetadata(path, metadata);
     const std::scoped_lock lock(exiv2MetadataMutex());
-    if (const CachedMetadata* cached = cache.object(key)) {
-        applyCached(*cached, metadata);
-        return;
+    if (!key.isEmpty()) {
+        if (const CachedMetadata* cached = cache.object(key)) {
+            applyCached(*cached, metadata);
+            return;
+        }
     }
     const auto suffix = QFileInfo(path).suffix().toLower();
     if (!readTags ||
         ((suffix == QStringLiteral("raw") || suffix == QStringLiteral("yuv")) &&
          metadata.decoderName != QStringLiteral("LibRaw"))) {
-        cache.insert(key, new CachedMetadata(cachedFrom(metadata)), cacheCost(metadata));
+        if (!key.isEmpty()) cache.insert(key, new CachedMetadata(cachedFrom(metadata)), cacheCost(metadata));
         return;
     }
     const auto nativeWarning = metadata.metadataWarning;
@@ -498,7 +501,7 @@ void MetadataReader::enrich(const QString& path, ImageMetadata& metadata) {
     }
     if (!nativeWarning.isEmpty() && !metadata.metadataWarning.startsWith(nativeWarning))
         metadata.metadataWarning.prepend(nativeWarning + QLatin1Char('\n'));
-    cache.insert(key, new CachedMetadata(cachedFrom(metadata)), cacheCost(metadata));
+    if (!key.isEmpty()) cache.insert(key, new CachedMetadata(cachedFrom(metadata)), cacheCost(metadata));
 }
 
 } // namespace mvpview

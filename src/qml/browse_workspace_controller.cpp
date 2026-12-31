@@ -5,6 +5,8 @@
 #include "io/image_loader.h"
 #include "platform/platform_services.h"
 #include "qml/browse_controller.h"
+#include "qml/file_catalog_bus.h"
+#include "qml/preferences_store.h"
 
 #include <QCollator>
 #include <QCoreApplication>
@@ -14,7 +16,7 @@
 #include <QFileSystemWatcher>
 #include <QMutexLocker>
 #include <QPointer>
-#include <QSettings>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 
@@ -179,6 +181,8 @@ BrowseWorkspaceController::BrowseWorkspaceController(
     connect(this, &BrowseWorkspaceController::imageTransformed, this, [bumpThumbnailRevision](const QString&) {
         bumpThumbnailRevision();
     });
+    connect(&FileCatalogBus::instance(), &FileCatalogBus::fileEdited, this,
+            [bumpThumbnailRevision](const QString&) { bumpThumbnailRevision(); });
 
     loadSavedProjects();
 
@@ -665,10 +669,9 @@ QString BrowseWorkspaceController::lastRemovedProjectName() const {
 }
 
 void BrowseWorkspaceController::loadSavedProjects() {
-    QSettings settings;
     projects_.clear();
-    if (settings.contains(projectsKey)) {
-        const QVariantList saved = settings.value(projectsKey).toList();
+    if (PreferencesStore::contains(QLatin1String(PreferencesStore::Keys::kBrowserProjects))) {
+        const QVariantList saved = PreferencesStore::value(PreferencesStore::Keys::kBrowserProjects).toList();
         for (const QVariant& item : saved) {
             const QVariantMap map = item.toMap();
             const QString clean = favoriteFolderPath(map.value(QStringLiteral("path")).toString());
@@ -688,7 +691,7 @@ void BrowseWorkspaceController::loadSavedProjects() {
         }
     } else {
         // First upgrade: seed from existing pinned favorites if any.
-        const QStringList favs = settings.value(favoriteFoldersKey).toStringList();
+        const QStringList favs = PreferencesStore::value(PreferencesStore::Keys::kBrowserFavoriteFoldersLegacy).toStringList();
         for (const QString& fav : favs) {
             const QString clean = favoriteFolderPath(fav);
             if (clean.isEmpty() || isTooBroadWorkspaceRoot(clean) || projectIndex(clean) >= 0)
@@ -716,7 +719,7 @@ void BrowseWorkspaceController::saveProjects() const {
             {QStringLiteral("hasSubfolders"), entry.hasSubfolders}
         });
     }
-    QSettings().setValue(projectsKey, serialized);
+    PreferencesStore::setValue(PreferencesStore::Keys::kBrowserProjects, serialized);
 }
 
 void BrowseWorkspaceController::sortProjectsByPinned() {
@@ -861,10 +864,9 @@ void BrowseWorkspaceController::removeProject(const QString& path) {
         }
     }
 
-    QSettings settings;
-    const QString lastDir = settings.value(QStringLiteral("browser/lastDirectory")).toString();
+    const QString lastDir = PreferencesStore::lastDirectory();
     if (!lastDir.isEmpty() && (pathsEqual(lastDir, removed.path) || pathWithinRoot(lastDir, removed.path))) {
-        settings.remove(QStringLiteral("browser/lastDirectory"));
+        PreferencesStore::remove(PreferencesStore::Keys::kBrowserLastDirectory);
     }
 
     undoRemoveTimer_->start();
@@ -1173,19 +1175,30 @@ void BrowseWorkspaceController::recomputeSelection() {
     if (!preferredSelectionOrder_.isEmpty()) {
         QStringList ordered;
         ordered.reserve(imagesOrdered.size());
+        QSet<QString> seenOrdered;
+        seenOrdered.reserve(imagesOrdered.size());
         for (const QString& preferred : std::as_const(preferredSelectionOrder_)) {
-            if (seenImages.contains(preferred) && !ordered.contains(preferred))
+            if (seenImages.contains(preferred) && !seenOrdered.contains(preferred)) {
+                seenOrdered.insert(preferred);
                 ordered.append(preferred);
+            }
         }
         for (const QString& path : std::as_const(imagesOrdered)) {
-            if (!ordered.contains(path)) ordered.append(path);
+            if (!seenOrdered.contains(path)) {
+                seenOrdered.insert(path);
+                ordered.append(path);
+            }
         }
         imagesOrdered = ordered;
         preferredSelectionOrder_ = ordered;
 
         QStringList orderedAll = imagesOrdered;
+        QSet<QString> seenOrderedAll = seenOrdered;
         for (const QString& path : std::as_const(allOrdered)) {
-            if (!orderedAll.contains(path)) orderedAll.append(path);
+            if (!seenOrderedAll.contains(path)) {
+                seenOrderedAll.insert(path);
+                orderedAll.append(path);
+            }
         }
         allOrdered = orderedAll;
     }

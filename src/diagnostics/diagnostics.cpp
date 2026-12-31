@@ -40,7 +40,7 @@ Q_LOGGING_CATEGORY(updates, "isp.updates")
 namespace {
 std::shared_mutex globalMutex;
 Service* current = nullptr;
-QtMessageHandler oldHandler = nullptr;
+std::atomic<QtMessageHandler> oldHandler{nullptr};
 thread_local bool handling = false;
 constexpr int slotSize = 2048, slotCount = 128;
 QString now() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
@@ -154,11 +154,12 @@ void messageHandler(QtMsgType type, const QMessageLogContext& ctx, const QString
         if (current) {
             current->record(level, ctx.category ? ctx.category : "qt", QStringLiteral("qt.message"),
                             {{QStringLiteral("message"), redact(message)}}, level >= Level::Warning);
-            if (type == QtFatalMsg) current->flush(2000);
+            if (type == QtFatalMsg) current->flush(500);
         }
     }
     // Preserve debugger/console output; the previous handler is never invoked under our locks.
-    if (oldHandler) oldHandler(type, ctx, message);
+    if (const auto previous = oldHandler.load(std::memory_order_acquire))
+        previous(type, ctx, message);
     handling = false;
     if (type == QtFatalMsg) captureFatalMessage();
 }
@@ -176,7 +177,8 @@ QString redact(QString text) {
     // on these hot-path values while retaining identical filtering for paths/URLs/emails/secrets.
     if (!text.contains(QLatin1Char('/')) && !text.contains(QLatin1Char('\\'))
         && !text.contains(QLatin1Char(':')) && !text.contains(QLatin1Char('='))
-        && !text.contains(QLatin1Char('@')) && !text.contains(QLatin1Char(' '))) return text.left(4096);
+        && !text.contains(QLatin1Char('@')) && !text.contains(QLatin1Char(' '))
+        && !text.contains(QLatin1Char('\t'))) return text.left(4096);
     // Unstructured external diagnostics are best-effort sanitized; structured events never use paths.
     static const QRegularExpression url(QStringLiteral(R"(\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s<>"']+)"));
     static const QRegularExpression email(QStringLiteral(R"(\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)"));
@@ -242,7 +244,7 @@ struct Service::Impl {
     CrashCapture crash;
     std::atomic<bool> enabled;
     std::atomic<Level> level;
-    std::mutex queueMutex, ioMutex, statusMutex, crumbMutex;
+    std::mutex queueMutex, ioMutex, statusMutex, crumbMutex, crashMutex;
     std::condition_variable wake, drained;
     struct Entry { Level level; QByteArray bytes; };
     std::deque<Entry> queue;
@@ -363,10 +365,14 @@ Service::Service(Options options) : impl_(std::make_unique<Impl>(std::move(optio
     // DiagnosticsController schedules maintenance on its owned background worker.
     std::unique_lock lock(globalMutex);
     current = this;
-    oldHandler = qInstallMessageHandler(messageHandler);
+    oldHandler.store(qInstallMessageHandler(messageHandler), std::memory_order_release);
 }
 Service::~Service() {
-    { std::unique_lock lock(globalMutex); qInstallMessageHandler(oldHandler); current = nullptr; }
+    {
+        std::unique_lock lock(globalMutex);
+        qInstallMessageHandler(oldHandler.load(std::memory_order_acquire));
+        current = nullptr;
+    }
     auto& d = *impl_;
     if (d.crashStartWorker.joinable()) d.crashStartWorker.join();
     { std::lock_guard lock(d.queueMutex); d.stopping = true; }
@@ -455,7 +461,11 @@ void Service::startCrashCapture(const QString& executableDirectory) {
         std::lock_guard lock(d.ioMutex);
         d.ensureStorageInitialized(true);
     }
-    const QString result = d.crash.start(d.dir, executableDirectory, d.id);
+    QString result;
+    {
+        std::lock_guard lock(d.crashMutex);
+        result = d.crash.start(d.dir, executableDirectory, d.id);
+    }
     {
         std::lock_guard lock(d.statusMutex);
         d.crashStatus = result.isEmpty() ? QStringLiteral("active") : QStringLiteral("unavailable");
@@ -479,6 +489,7 @@ QString Service::sessionDirectory() const { return impl_->dir; }
 QString Service::error() const { std::lock_guard lock(impl_->statusMutex); return impl_->error; }
 QString Service::crashStatus() const {
     auto& d = *impl_;
+    std::lock_guard crashLock(d.crashMutex);
     std::lock_guard lock(d.statusMutex);
     // A helper that exited after startup must not keep reporting an active crash capture.
     if (d.crashStatus == QStringLiteral("active") && !d.crash.alive()) {

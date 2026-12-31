@@ -220,7 +220,7 @@ HeaderMetadata readHeaderMetadata(const QString& path, bool readProfile = false)
         if (file.read(reinterpret_cast<char*>(length.data()), 2) != 2) break;
         const int size = int(qFromBigEndian<quint16>(length.data())) - 2;
         if (size < 0 || file.pos() + size > file.size() || file.pos() + size > maximumMetadataBytes) break;
-        if (uchar(marker) != (readProfile ? 0xe2 : 0xe1)) {
+        if (uchar(marker) != 0xe1 && (!readProfile || uchar(marker) != 0xe2)) {
             if (!file.seek(file.pos() + size)) break;
             continue;
         }
@@ -395,10 +395,14 @@ void downsampleRow(const uchar* a, const uchar* b, int width, uchar* output) {
     }
 }
 
+} // namespace
+
 QReadWriteLock& panoramaCacheLock() {
     static QReadWriteLock lock;
     return lock;
 }
+
+namespace {
 
 QString profilePath(const QString& directory) { return directory + QStringLiteral("/profile.icc"); }
 

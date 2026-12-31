@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QReadWriteLock>
 #include <QSize>
 #include <QSet>
 #include <QString>
@@ -59,6 +60,7 @@ void savePanoramaPreview(const QString& directory, const QImage& preview);
 [[nodiscard]] QSet<int> availablePanoramaRows(const QString& directory);
 [[nodiscard]] int panoramaRowKey(int level, int row);
 void invalidatePanoramaCache(const QString& directory);
+QReadWriteLock& panoramaCacheLock();
 [[nodiscard]] QImage readPanoramaTile(const QString& directory, PanoramaTile tile);
 [[nodiscard]] bool buildPanoramaTiles(const QString& path, const PanoramaInfo& info,
                                       const QString& directory, const PanoramaCancelled& cancelled,

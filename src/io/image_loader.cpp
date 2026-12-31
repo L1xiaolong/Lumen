@@ -295,7 +295,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                     candidate.purpose = DecodePurpose::Full;
                     candidate.maximumSize = {};
                     hit = fullCache_.get(candidateKey(candidate));
-                    if (!hit) {
+                    if (!hit && probe.maximumSize.isValid()) {
                         for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
                             if (bucket < probe.maximumSize.width()) continue;
                             candidate = probe;
@@ -303,7 +303,7 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
                             if ((hit = previewCache_.get(candidateKey(candidate)))) break;
                         }
                     }
-                } else if (probe.purpose == DecodePurpose::Thumbnail) {
+                } else if (probe.purpose == DecodePurpose::Thumbnail && probe.maximumSize.isValid()) {
                     const int edge = std::max(probe.maximumSize.width(), probe.maximumSize.height());
                     for (const int bucket : {128, 256, 384, 512}) {
                         if (bucket < edge) continue;
@@ -445,13 +445,13 @@ LoadHandle ImageLoader::requestImpl(quint64 requestId, DecodeRequest request, Ca
     if (request.purpose == DecodePurpose::Preview) {
         DecodeRequest candidate = request; candidate.purpose = DecodePurpose::Full; candidate.maximumSize = {};
         reusable = fullCache_.get(candidateKey(candidate));
-        if (!reusable) for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
+        if (!reusable && request.maximumSize.isValid()) for (const int bucket : {512, 1024, 1536, 2048, 2560}) {
             if (bucket < request.maximumSize.width()) continue;
             candidate = request; candidate.maximumSize = QSize(bucket, bucket);
             if ((reusable = previewCache_.get(candidateKey(candidate)))) break;
         }
     }
-    if (!reusable && request.purpose == DecodePurpose::Thumbnail) {
+    if (!reusable && request.purpose == DecodePurpose::Thumbnail && request.maximumSize.isValid()) {
         for (const int bucket : {128, 256, 384, 512}) {
             if (bucket < std::max(request.maximumSize.width(), request.maximumSize.height())) continue;
             auto candidate = request; candidate.maximumSize = QSize(bucket, bucket);
@@ -1055,7 +1055,7 @@ void ImageLoader::scheduleJpegStripes(const QString& path, QSize size) {
             const auto reservation = budget->reserve(workingBytes, [] { return false; }, [] { return -50; });
             if (reservation) JpegStripeCache::build(path, size);
         });
-        if (!started) scheduleJpegStripes(path, size);
+        Q_UNUSED(started);
     });
 #else
     Q_UNUSED(path);
@@ -1274,6 +1274,50 @@ void ImageLoader::setRawParameters(const QString& path, const std::optional<RawI
         }
     }
     emit rawParametersChanged(normalized);
+}
+
+void ImageLoader::setRawParametersBatch(const QStringList& paths,
+                                        const std::optional<RawImageParameters>& parameters,
+                                        const QString& primaryPath) {
+    if (paths.isEmpty()) return;
+    bool anyChanged = false;
+    bool primaryChanged = false;
+    const QString primaryNormalized = primaryPath.isEmpty()
+        ? QString{} : PlatformPath::normalizeAbsolutePath(primaryPath);
+    const QString primaryKey = primaryNormalized.isEmpty()
+        ? QString{} : PlatformPath::canonicalKey(primaryNormalized);
+    {
+        QWriteLocker lock(&rawParametersLock_);
+        for (const QString& path : paths) {
+            const QString normalized = PlatformPath::normalizeAbsolutePath(path);
+            const QString key = PlatformPath::canonicalKey(normalized);
+            bool changed = false;
+            if (!parameters) {
+                if (rawParameters_.remove(key) > 0) {
+                    rawParameterRevisions_.remove(key);
+                    changed = true;
+                }
+            } else {
+                const auto existing = rawParameters_.constFind(key);
+                if (existing == rawParameters_.cend() ||
+                    existing->cacheKey() != parameters->cacheKey()) {
+                    rawParameters_.insert(key, *parameters);
+                    rawParameterRevisions_.insert(key, parameters->cacheKey());
+                    changed = true;
+                }
+            }
+            if (changed) {
+                anyChanged = true;
+                if (key == primaryKey) primaryChanged = true;
+            }
+        }
+    }
+    if (primaryChanged && !primaryNormalized.isEmpty()) {
+        emit rawParametersChanged(primaryNormalized);
+    }
+    if (anyChanged) {
+        emit displayRevisionChanged();
+    }
 }
 
 bool ImageLoader::adoptRawParameters(const QString& path, const RawImageParameters& parameters) {

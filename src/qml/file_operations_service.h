@@ -108,6 +108,7 @@ class FileOperationsService final {
                            const std::function<QString()>& work);
     bool renameFileWithUndo(const QString& source, const QString& destination, QString& error);
     int trashFilesWithUndo(const QStringList& paths, QStringList& errors);
+    static int trashFilesOnly(const QStringList& paths, QStringList& errors, FileUndoItems& outItems);
 
     // Pure reusable file-edit helpers.
     [[nodiscard]] static QString transformInProgressMessage();

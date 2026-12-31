@@ -5,12 +5,12 @@
 
 namespace mvpview {
 
-double ViewTransform::fitScale(const QSize& imageSize, const QSize& viewportSize) {
+double ViewTransform::fitScale(const QSize& imageSize, const QSizeF& viewportSize) {
     if (imageSize.isEmpty() || viewportSize.isEmpty()) {
         return 1.0;
     }
-    const double horizontal = static_cast<double>(viewportSize.width()) / imageSize.width();
-    const double vertical = static_cast<double>(viewportSize.height()) / imageSize.height();
+    const double horizontal = viewportSize.width() / imageSize.width();
+    const double vertical = viewportSize.height() / imageSize.height();
     return std::max(kMinimumZoom, std::min(horizontal, vertical));
 }
 
@@ -54,7 +54,8 @@ ViewState ViewTransform::zoomAt(const ViewState& state, double newScale,
     }
 
     ViewState result = state;
-    newScale = std::clamp(newScale, kMinimumZoom, kMaximumZoom);
+    const double maxZoom = std::max(kMaximumZoom, state.pixelsPerImagePixel);
+    newScale = std::clamp(newScale, kMinimumZoom, maxZoom);
     const QPointF anchorImage = widgetToImage(anchorInWidget, viewportSize, imageSize, state);
     const QPointF viewportCenter(viewportSize.width() * 0.5, viewportSize.height() * 0.5);
     const QPointF newCenterImage = anchorImage - (anchorInWidget - viewportCenter) / newScale;

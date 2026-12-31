@@ -142,13 +142,14 @@ const wchar_t* wide(const QString& value) {
 
 struct ComApartment {
     const HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool usable() const { return SUCCEEDED(status) || status == RPC_E_CHANGED_MODE; }
     ~ComApartment() { if (SUCCEEDED(status)) CoUninitialize(); }
 };
 
 ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPickerOptions& options) {
     const ImageExportPickerResult failure{{}, {}, true};
     const ComApartment apartment;
-    if (FAILED(apartment.status)) return failure;
+    if (!apartment.usable()) return failure;
 
     IFileDialog* rawDialog = nullptr;
     const auto& classId = options.batch ? CLSID_FileOpenDialog : CLSID_FileSaveDialog;
@@ -197,7 +198,9 @@ ImageExportPickerResult showWindowsPicker(QWindow* parent, const ImageExportPick
     }
 
     IShellItem* rawFolder = nullptr;
-    if (SUCCEEDED(SHCreateItemFromParsingName(wide(options.directory), nullptr, IID_PPV_ARGS(&rawFolder)))) {
+    const QString nativeDirectory = QDir::toNativeSeparators(options.directory);
+    if (!nativeDirectory.isEmpty() &&
+        SUCCEEDED(SHCreateItemFromParsingName(wide(nativeDirectory), nullptr, IID_PPV_ARGS(&rawFolder)))) {
         const ComPtr<IShellItem> folder(rawFolder);
         dialog->SetFolder(folder.get());
     }
@@ -346,7 +349,9 @@ void showImageExportPicker(QWindow* parent, const ImageExportPickerOptions& opti
     NSOpenPanel* openPanel = options.batch ? [NSOpenPanel openPanel] : nil;
     NSSavePanel* panel = openPanel ? openPanel : [NSSavePanel savePanel];
     panel.title = options.title.toNSString();
-    panel.directoryURL = [NSURL fileURLWithPath:options.directory.toNSString() isDirectory:YES];
+    if (!options.directory.isEmpty()) {
+        panel.directoryURL = [NSURL fileURLWithPath:options.directory.toNSString() isDirectory:YES];
+    }
     panel.canCreateDirectories = YES;
     if (openPanel) {
         openPanel.canChooseDirectories = YES;
